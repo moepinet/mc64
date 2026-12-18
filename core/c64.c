@@ -27,60 +27,16 @@ static uint8_t port_read(const c64 *m)
     return (uint8_t)((m->port_data & m->port_ddr) | ((uint8_t)~m->port_ddr & 0x17));
 }
 
-/* ---------- VIC-II-Stummel ---------- */
+/* ---------- Speicher aus Sicht des VIC-II ---------- */
 
-static void vic_update_irq(c64 *m)
+/* Bank von CIA2 PA0/PA1 (invertiert); in den Banks 0 und 2 liegt bei
+ * $1000-$1FFF das Zeichen-ROM. Der VIC sieht sonst immer RAM. */
+static uint8_t vic_mem(void *ctx, uint16_t a14)
 {
-    cpu_set_irq(&m->cpu, C64_IRQ_VIC, (m->vic_irq & m->vic_irq_mask & 0x0F) != 0);
-}
-
-static uint8_t vic_read(const c64 *m, uint8_t r)
-{
-    switch (r) {
-    case 0x11: return (uint8_t)((m->vic[0x11] & 0x7F) | ((m->raster & 0x100) >> 1));
-    case 0x12: return (uint8_t)(m->raster & 0xFF);
-    case 0x19: return (uint8_t)(0x70 | m->vic_irq
-                                | ((m->vic_irq & m->vic_irq_mask & 0x0F) ? 0x80 : 0));
-    case 0x1A: return (uint8_t)(0xF0 | m->vic_irq_mask);
-    default:
-        if (r >= 0x2F) return 0xFF;
-        return m->vic[r];
-    }
-}
-
-static void vic_write(c64 *m, uint8_t r, uint8_t v)
-{
-    switch (r) {
-    case 0x11:
-        m->vic[r] = v;
-        m->raster_cmp = (uint16_t)((m->raster_cmp & 0xFF) | ((v & 0x80) << 1));
-        break;
-    case 0x12:
-        m->raster_cmp = (uint16_t)((m->raster_cmp & 0x100) | v);
-        break;
-    case 0x19:
-        m->vic_irq &= (uint8_t)~(v & 0x0F);   /* 1 schreiben = quittieren */
-        vic_update_irq(m);
-        break;
-    case 0x1A:
-        m->vic_irq_mask = v & 0x0F;
-        vic_update_irq(m);
-        break;
-    default:
-        if (r < 0x2F) m->vic[r] = v;
-        break;
-    }
-}
-
-static void vic_tick(c64 *m)
-{
-    if (++m->raster_x < C64_PAL_LINE_CYCLES) return;
-    m->raster_x = 0;
-    if (++m->raster >= C64_PAL_LINES) m->raster = 0;
-    if (m->raster == m->raster_cmp) {
-        m->vic_irq |= 0x01;
-        vic_update_irq(m);
-    }
+    const c64 *m = ctx;
+    uint16_t bank = (uint16_t)((~cia_pa_out(&m->cia2) & 0x03) << 14);
+    if ((a14 & 0x3000) == 0x1000 && !(bank & 0x4000)) return m->chargen[a14 & 0x0FFF];
+    return m->ram[bank | (a14 & 0x3FFF)];
 }
 
 /* ---------- I/O-Bereich $D000-$DFFF ---------- */
@@ -89,7 +45,7 @@ static uint8_t io_read(const c64 *m, uint16_t a)
 {
     switch ((a >> 8) & 0x0F) {
     case 0x0: case 0x1: case 0x2: case 0x3:
-        return vic_read(m, a & 0x3F);
+        return vic_peek(&m->vic, a & 0x3F);
     case 0x4: case 0x5: case 0x6: case 0x7: {
         uint8_t r = a & 0x1F;
         if (r == 0x19 || r == 0x1A) return 0xFF;   /* Paddles */
@@ -110,7 +66,7 @@ static void io_write(c64 *m, uint16_t a, uint8_t v)
 {
     switch ((a >> 8) & 0x0F) {
     case 0x0: case 0x1: case 0x2: case 0x3:
-        vic_write(m, a & 0x3F, v);
+        vic_write(&m->vic, a & 0x3F, v);
         break;
     case 0x4: case 0x5: case 0x6: case 0x7:
         m->sid[a & 0x1F] = v;
@@ -147,6 +103,7 @@ static uint8_t bus_read(void *ctx, uint16_t a)
             if (!(m->bank & 0x04)) return m->chargen[a & 0x0FFF];
             if ((a & 0x0F00) == 0x0C00) return cia_read(&m->cia1, a & 0x0F);
             if ((a & 0x0F00) == 0x0D00) return cia_read(&m->cia2, a & 0x0F);
+            if ((a & 0x0F00) < 0x0400) return vic_read(&m->vic, a & 0x3F);
             return io_read(m, a);
         }
         break;
@@ -171,6 +128,11 @@ static void bus_write(void *ctx, uint16_t a, uint8_t v)
         return;
     }
     m->ram[a] = v;
+}
+
+void c64_poke(c64 *m, uint16_t a, uint8_t v)
+{
+    bus_write(m, a, v);
 }
 
 uint8_t c64_peek(const c64 *m, uint16_t a)
@@ -227,7 +189,7 @@ void c64_reset(c64 *m)
     /* Einschaltmuster des RAMs: abwechselnd 64 Byte $00 und $FF */
     for (unsigned i = 0; i < sizeof m->ram; i++) m->ram[i] = (i & 0x40) ? 0xFF : 0x00;
     memset(m->color, 0, sizeof m->color);
-    memset(m->vic, 0, sizeof m->vic);
+    vic_init(&m->vic, vic_mem, m, m->color);
     cia_init(&m->cia1, cia1_port, m);
     cia_init(&m->cia2, cia2_port, m);
     memset(m->sid, 0, sizeof m->sid);
@@ -236,21 +198,17 @@ void c64_reset(c64 *m)
     m->port_ddr = 0;
     m->port_data = 0;
     port_update(m);
-    m->raster = 0;
-    m->raster_x = 0;
-    m->raster_cmp = 0;
-    m->vic_irq = 0;
-    m->vic_irq_mask = 0;
     m->cycle = 0;
     cpu_init(&m->cpu, bus_read, bus_write, m);
 }
 
 void c64_tick(c64 *m)
 {
-    cpu_step(&m->cpu);
+    vic_tick(&m->vic);                 /* Phase 1: VIC-Zugriffe, BA */
+    m->cpu.rdy = !m->vic.ba;
+    cpu_step(&m->cpu);                 /* Phase 2: CPU */
     cia_tick(&m->cia1);
     cia_tick(&m->cia2);
-    vic_tick(m);
     m->tod_acc += 50;
     if (m->tod_acc >= C64_PAL_HZ) {          /* 50-Hz-Netzfrequenz */
         m->tod_acc -= C64_PAL_HZ;
@@ -258,6 +216,7 @@ void c64_tick(c64 *m)
         cia_tod_pulse(&m->cia2);
     }
     cpu_set_irq(&m->cpu, C64_IRQ_CIA1, m->cia1.irq);
+    cpu_set_irq(&m->cpu, C64_IRQ_VIC, m->vic.irq);
     cpu_set_nmi(&m->cpu, C64_NMI_CIA2, m->cia2.irq);
     cpu_end_cycle(&m->cpu);
     m->cycle++;
@@ -304,7 +263,7 @@ int c64_load_prg(c64 *m, const uint8_t *data, size_t len, uint16_t *start, uint1
 uint16_t c64_screen_addr(const c64 *m)
 {
     uint16_t bank = (uint16_t)((~cia_pa_out(&m->cia2) & 0x03) * 0x4000);
-    return (uint16_t)(bank + (m->vic[0x18] >> 4) * 0x0400);
+    return (uint16_t)(bank + (m->vic.reg[0x18] >> 4) * 0x0400);
 }
 
 void c64_run(c64 *m, uint64_t cycles)

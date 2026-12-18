@@ -1,13 +1,14 @@
 /*
  * c64cli.c – der C64 auf der Kommandozeile (ohne Grafik).
  *
- *   c64cli [-r romdir] [-p datei.prg] [-t text] [-s sekunden] [-i]
+ *   c64cli [-r romdir] [-p datei.prg] [-t text] [-s sekunden] [-o bild.png] [-i]
  *
  *   -r  Verzeichnis mit basic, kernal, chargen (Vorgabe: roms)
  *   -p  .prg nach dem Start direkt in den Speicher laden
  *   -t  Text tippen, sobald READY. da ist; \n = RETURN, \e = RUN/STOP,
  *       \w = 1 s warten
  *   -s  ohne -t/-p/-i: so lange laufen; mit -t: danach noch so lange
+ *   -o  am Ende das letzte fertige Bild als PNG speichern (384 × 272)
  *   -i  interaktiv in Echtzeit im Terminal (Esc = RUN/STOP,
  *       Strg-R = RESTORE, Pfeiltasten = Cursor, F1-F4 = F1/F3/F5/F7,
  *       Strg-C = Ende)
@@ -16,6 +17,7 @@
  */
 #include "c64.h"
 #include "c64keys.h"
+#include "png.h"
 
 #include <signal.h>
 #include <stdio.h>
@@ -81,7 +83,7 @@ static int screen_has_ready(const c64 *m)
 
 static void print_screen(const c64 *m, int ansi)
 {
-    int lowercase = (m->vic[0x18] & 0x02) != 0;
+    int lowercase = (m->vic.reg[0x18] & 0x02) != 0;
     const uint8_t *s = screen_ram(m);
     char buf[2];
     printf("+----------------------------------------+\n");
@@ -103,6 +105,23 @@ static void run_frame(void)
 {
     typer_frame(&typer, &machine);
     c64_run(&machine, FRAME_CYCLES);
+}
+
+static int save_png(const char *path)
+{
+    static uint8_t rgb[VIC_VIEW_W * VIC_VIEW_H * 3];
+    const uint8_t *fb = vic_frame(&machine.vic);
+    for (int y = 0; y < VIC_VIEW_H; y++) {
+        for (int x = 0; x < VIC_VIEW_W; x++) {
+            uint8_t c = fb[(VIC_VIEW_Y0 + y) * VIC_LINE_PIXELS + VIC_VIEW_X0 + x] & 0x0F;
+            memcpy(&rgb[(y * VIC_VIEW_W + x) * 3], vic_palette[c], 3);
+        }
+    }
+    if (png_write_rgb(path, VIC_VIEW_W, VIC_VIEW_H, rgb) != 0) {
+        fprintf(stderr, "%s: kann nicht schreiben\n", path);
+        return -1;
+    }
+    return 0;
 }
 
 /* ---------- interaktiv ---------- */
@@ -287,19 +306,20 @@ static int load_prg_file(const char *path)
 
 int main(int argc, char **argv)
 {
-    const char *romdir = "roms", *prg = NULL, *text = NULL;
+    const char *romdir = "roms", *prg = NULL, *text = NULL, *png = NULL;
     double seconds = 0;
     int inter = 0, opt;
-    while ((opt = getopt(argc, argv, "r:p:t:s:ih")) != -1) {
+    while ((opt = getopt(argc, argv, "r:p:t:s:o:ih")) != -1) {
         switch (opt) {
         case 'r': romdir = optarg; break;
         case 'p': prg = optarg; break;
         case 't': text = optarg; break;
         case 's': seconds = atof(optarg); break;
+        case 'o': png = optarg; break;
         case 'i': inter = 1; break;
         default:
             fprintf(stderr, "Aufruf: %s [-r romdir] [-p datei.prg] [-t text] "
-                            "[-s sekunden] [-i]\n", argv[0]);
+                            "[-s sekunden] [-o bild.png] [-i]\n", argv[0]);
             return opt == 'h' ? 0 : 2;
         }
     }
@@ -345,6 +365,7 @@ int main(int argc, char **argv)
     double host = (double)(clock() - t0) / CLOCKS_PER_SEC;
 
     print_screen(&machine, isatty(STDOUT_FILENO));
+    if (png && save_png(png) != 0) return 1;
     const cpu6510 *c = &machine.cpu;
     fprintf(stderr, "%.2f s emuliert (%llu Takte) in %.3f s; PC=$%04X A=%02X X=%02X Y=%02X "
             "S=%02X P=%02X%s\n",

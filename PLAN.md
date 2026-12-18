@@ -37,28 +37,37 @@ Der Kern ist portables C (C11) ohne Abhängigkeiten; die App kommt später in Sw
 
 - Etappe 1 fertig (Commit 0ad63d6): CPU mit Takttabelle, Interrupt-/RDY-Tests und
   Dormann-Test; mit den Original-ROMs erscheint `READY.`.
-- Etappe 2 fertig: CIA 1/2 (Timer, Interrupts, TOD-Uhr, Ports), Tastaturmatrix,
-  Joystick-Leitungen, RESTORE (NMI). BASIC ist über die Kommandozeile bedienbar,
-  `.prg` wird direkt in den Speicher geladen. Offen: feine CIA-Grenzfälle gegen
-  Wolfgang Lorenz' Testsuite prüfen (braucht Download und Zustimmung, sinnvoll ab
-  Etappe 5); das Schieberegister kann nur senden.
-- Nächste Etappe: 3 (VIC-II).
+- Etappe 2 fertig (Commit 1f5820c): CIA 1/2 (Timer, Interrupts, TOD-Uhr, Ports),
+  Tastaturmatrix, Joystick-Leitungen, RESTORE (NMI). BASIC ist über die
+  Kommandozeile bedienbar, `.prg` wird direkt in den Speicher geladen. Offen: feine
+  CIA-Grenzfälle gegen Wolfgang Lorenz' Testsuite prüfen (braucht Download und
+  Zustimmung, sinnvoll ab Etappe 5); das Schieberegister kann nur senden.
+- Etappe 3 fertig: VIC-II (6569) nach Bauer, taktgenau: Badlines und Sprite-DMA
+  halten die CPU über BA an, Rand-Flipflops, alle Grafikmodi, Sprites mit
+  Vergrößerung, Priorität und Kollisionen, Raster-IRQ. Ausgabe als PNG.
+  Abweichung von Bauers Regel 7: die Sprite-Anzeige endet erst in Takt 58.
+  Offen: Lightpen, NTSC (6567), Feinheiten wie die ersten drei c-Zugriffe einer
+  mitten in der Zeile erzwungenen Badline ($FF), Pixelverzögerung bei
+  Farbregisterwechseln; Rahmentricks (Rand öffnen, FLI) noch ungetestet.
+- Nächste Etappe: 4 (SID).
 
 ## Aufbau
 
 - `core/cpu6510.[ch]` – CPU, ein Takt pro `cpu_tick()`.
 - `core/cia6526.[ch]` – CIA 6526, ein Takt pro `cia_tick()`.
-- `core/c64.[ch]` – Speicher, Banking, ROMs, Tastatur, `.prg`; Stummel für VIC-II/SID.
+- `core/vic6569.[ch]` – VIC-II, ein Takt pro `vic_tick()`, Bildspeicher 504 × 312.
+- `core/c64.[ch]` – Speicher, Banking, ROMs, Tastatur, `.prg`; Stummel für den SID.
 - `core/c64keys.[ch]` – Text in Tastendrücke übersetzen und im Bildtakt tippen.
-- `tools/c64cli.c` – Kommandozeilenprogramm.
+- `tools/c64cli.c` – Kommandozeilenprogramm; `tools/png.c` – PNG ohne Bibliotheken.
 - `tests/` – eigene Tests; `tests/ext/` – fremde Testdateien (nicht im Repo).
 
 ## Benutzung
 
     make                                # baut build/c64cli und die Tests
-    make test                           # CPU, Dormann (tests/ext/), CIA, BASIC über die Tastatur
+    make test                           # CPU, Dormann (tests/ext/), CIA, VIC, BASIC über die Tastatur
     build/c64cli                        # startet bis READY., gibt den Bildschirm aus
     build/c64cli -t 'PRINT 2+3\n'       # tippt Text (\n = RETURN, \e = RUN/STOP, \w = 1 s warten)
     build/c64cli -p spiel.prg -t 'RUN\n' # lädt ein .prg und startet es
+    build/c64cli -o bild.png            # speichert am Ende das Bild (384 × 272)
     build/c64cli -i                     # interaktiv in Echtzeit im Terminal
                                         # (Esc = RUN/STOP, Strg-R = RESTORE, Strg-C = Ende)

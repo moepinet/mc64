@@ -1,7 +1,6 @@
 /*
  * c64.h – C64 (PAL): Speicher, Banking über den Prozessorport, ROMs.
- * CIA 1/2 vollständig, Tastatur und Joysticks; VIC-II und SID sind noch
- * Stummel (Register, Rasterzähler).
+ * CPU, CIA 1/2, VIC-II, Tastatur und Joysticks; SID ist noch ein Stummel.
  */
 #ifndef C64_H
 #define C64_H
@@ -11,6 +10,7 @@
 
 #include "cia6526.h"
 #include "cpu6510.h"
+#include "vic6569.h"
 
 #define C64_PAL_HZ          985248
 #define C64_PAL_LINES       312
@@ -60,13 +60,7 @@ typedef struct c64 {
     uint8_t port_data;     /* $01 */
     uint8_t bank;          /* Bits 0-2: LORAM, HIRAM, CHAREN an den Leitungen */
 
-    /* VIC-II-Stummel */
-    uint8_t vic[64];
-    uint16_t raster;       /* aktuelle Rasterzeile */
-    uint8_t raster_x;      /* Takt in der Zeile, 0..62 */
-    uint16_t raster_cmp;   /* Vergleichswert für den Raster-IRQ */
-    uint8_t vic_irq;       /* $D019 */
-    uint8_t vic_irq_mask;  /* $D01A */
+    vic6569 vic;           /* $D000: Videochip */
 
     cia6526 cia1;          /* $DC00: Tastatur, Joysticks, IRQ */
     cia6526 cia2;          /* $DD00: VIC-Bank, serieller Bus, NMI */
@@ -102,6 +96,9 @@ int c64_load_prg(c64 *m, const uint8_t *data, size_t len, uint16_t *start, uint1
 
 /* Adresse des Bildschirmspeichers, den der VIC-II gerade zeigt */
 uint16_t c64_screen_addr(const c64 *m);
+
+/* Schreiben wie die CPU (mit Banking und I/O) */
+void c64_poke(c64 *m, uint16_t addr, uint8_t val);
 
 /* Speicher aus Sicht der CPU, ohne Nebenwirkungen (I/O liefert Registerkopie). */
 uint8_t c64_peek(const c64 *m, uint16_t addr);
