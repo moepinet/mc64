@@ -66,6 +66,29 @@ int c64host_load_prg(c64host *h, const uint8_t *data, size_t len, int run);
  * die Bilder (0 = noch keins). */
 const uint8_t *c64host_frame(c64host *h, uint64_t *seq);
 
+/* Diskette in Laufwerk 8 (.d64, wird kopiert). Mit autostart = 1 wird nach
+ * READY. LOAD"*",8,1 und RUN getippt. 0 = gut, -1 = kein gültiges Abbild. */
+int c64host_insert_disk(c64host *h, const uint8_t *data, size_t len, int autostart);
+int c64host_new_disk(c64host *h, const char *name);   /* leere Diskette */
+void c64host_eject_disk(c64host *h);
+int c64host_disk_name(c64host *h, char *out, size_t len);   /* 0 = keine Diskette */
+
+/* Nach SAVE geändertes Abbild (malloc, zum Zurückschreiben in die Datei)
+ * oder NULL, wenn sich nichts geändert hat. */
+uint8_t *c64host_take_dirty_disk(c64host *h, size_t *len);
+
+/* Ergebnis des letzten SAVE (einmal abholen): 0 = keins, 1 = gespeichert,
+ * -1 = Diskette voll, -2 = Name ungültig */
+int c64host_disk_event(c64host *h);
+
+/* Joystick in Port 1 oder 2: C64_JOY_UP | ... | C64_JOY_FIRE */
+void c64host_joystick(c64host *h, int port, int bits);
+
+/* Spielstand (ohne ROMs und Diskette): malloc-Puffer bzw. laden.
+ * Laden: 0 = gut, -1 = passt nicht zu dieser Programmversion. */
+uint8_t *c64host_snapshot_save(c64host *h, size_t *len);
+int c64host_snapshot_load(c64host *h, const uint8_t *data, size_t len);
+
 int c64host_ready(c64host *h);          /* READY. steht auf dem Schirm */
 uint64_t c64host_frames(c64host *h);    /* emulierte Bilder seit dem Start */
 

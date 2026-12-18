@@ -13,6 +13,7 @@ import AppKit
 final class C64View: NSView {
     let host: OpaquePointer
     var onOpenFile: ((URL) -> Void)?
+    var joystick: JoystickInput?
 
     private let imageLayer = CALayer()
     private var link: CADisplayLink?
@@ -140,8 +141,23 @@ final class C64View: NSView {
         return (k & C64View.forceShift) != 0 ? k : k | C64View.noShift
     }
 
+    private func joystickBit(_ code: UInt16) -> Int32? {
+        guard let j = joystick, j.keyboardEnabled else { return nil }
+        switch code {
+        case 123: return JoystickInput.left
+        case 124: return JoystickInput.right
+        case 125: return JoystickInput.down
+        case 126: return JoystickInput.up
+        default: return nil
+        }
+    }
+
     override func keyDown(with event: NSEvent) {
         if event.modifierFlags.contains(.command) || event.isARepeat { return }
+        if let bit = joystickBit(event.keyCode) {
+            joystick?.setKey(bit, true)
+            return
+        }
         if event.keyCode == C64View.restoreKeyCode {
             c64host_restore(host, 1)
             return
@@ -151,6 +167,10 @@ final class C64View: NSView {
     }
 
     override func keyUp(with event: NSEvent) {
+        if let bit = joystickBit(event.keyCode) {
+            joystick?.setKey(bit, false)
+            return
+        }
         if event.keyCode == C64View.restoreKeyCode {
             c64host_restore(host, 0)
             return
@@ -160,6 +180,9 @@ final class C64View: NSView {
 
     override func flagsChanged(with event: NSEvent) {
         let flags = event.modifierFlags
+        if let j = joystick, j.keyboardEnabled {
+            j.setKey(JoystickInput.fire, flags.contains(.option))      // ⌥ = Feuer
+        }
         c64host_shift(host, flags.contains(.shift) ? 1 : 0)
         let control = flags.contains(.control)
         if control != controlDown {
@@ -170,6 +193,7 @@ final class C64View: NSView {
 
     func releaseAll() {
         controlDown = false
+        joystick?.releaseKeys()
         c64host_release_all(host)
     }
 

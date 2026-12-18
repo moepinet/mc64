@@ -1,6 +1,7 @@
 /*
  * c64.h – C64 (PAL): Speicher, Banking über den Prozessorport, ROMs.
- * CPU, CIA 1/2, VIC-II, SID, Tastatur und Joysticks.
+ * CPU, CIA 1/2, VIC-II, SID, Tastatur, Joysticks, Diskette in Laufwerk 8
+ * (LOAD/SAVE über das KERNAL, ohne 1541-Emulation) und Spielstände.
  */
 #ifndef C64_H
 #define C64_H
@@ -73,6 +74,9 @@ typedef struct c64 {
     uint32_t tod_acc;      /* Teiler für die 50-Hz-Impulse der TOD-Uhren */
 
     uint64_t cycle;
+
+    struct d64 *disk;      /* Diskette in Laufwerk 8 (gehört dem Aufrufer) oder NULL */
+    int disk_result;       /* letztes SAVE: 1 = gespeichert, -1 = voll, -2 = Name ungültig */
 } c64;
 
 void c64_init(c64 *m);
@@ -95,6 +99,18 @@ void c64_joystick(c64 *m, int port, uint8_t bits);
  * BASIC-Startadresse werden die BASIC-Zeiger gesetzt (wie nach LOAD).
  * Gibt 0 zurück, sonst -1. start/end: belegter Bereich (end exklusiv). */
 int c64_load_prg(c64 *m, const uint8_t *data, size_t len, uint16_t *start, uint16_t *end);
+
+/* Diskette einlegen (NULL = auswerfen). LOAD und SAVE auf Gerät 8 laufen
+ * dann sofort über das Abbild: Das KERNAL zeigt noch "SEARCHING FOR" und
+ * "LOADING"/"SAVING", die Daten kommen ohne seriellen Bus. Andere Zugriffe
+ * (OPEN, eigene Schnelllader der Spiele) sehen weiter kein Laufwerk. */
+void c64_attach_disk(c64 *m, struct d64 *d);
+
+/* Spielstand: der ganze Zustand außer ROMs und Diskette. Nur mit derselben
+ * Programmversion lesbar (Größe und Version stehen im Kopf). */
+size_t c64_snapshot_size(void);
+int c64_snapshot_save(const c64 *m, uint8_t *out, size_t len);   /* 0 = gut */
+int c64_snapshot_load(c64 *m, const uint8_t *in, size_t len);    /* 0 = gut, -1 = passt nicht */
 
 /* Adresse des Bildschirmspeichers, den der VIC-II gerade zeigt */
 uint16_t c64_screen_addr(const c64 *m);

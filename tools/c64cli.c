@@ -1,9 +1,11 @@
 /*
  * c64cli.c – der C64 auf der Kommandozeile (ohne Grafik).
  *
- *   c64cli [-r romdir] [-p datei.prg] [-t text] [-s sekunden] [-o bild.png] [-w ton.wav] [-i]
+ *   c64cli [-r romdir] [-d disk.d64] [-p datei.prg] [-t text] [-s sekunden] [-o bild.png]
+ *          [-w ton.wav] [-i]
  *
  *   -r  Verzeichnis mit basic, kernal, chargen (Vorgabe: roms)
+ *   -d  Diskette in Laufwerk 8 (LOAD/SAVE; die Datei selbst bleibt unverändert)
  *   -p  .prg nach dem Start direkt in den Speicher laden
  *   -t  Text tippen, sobald READY. da ist; \n = RETURN, \e = RUN/STOP,
  *       \w = 1 s warten
@@ -18,6 +20,7 @@
  */
 #include "c64.h"
 #include "c64keys.h"
+#include "d64.h"
 #include "png.h"
 
 #include <signal.h>
@@ -324,6 +327,26 @@ static void unescape(const char *in, char *out, size_t outlen)
     out[o] = 0;
 }
 
+static d64 disk;
+
+static int insert_disk_file(const char *path)
+{
+    FILE *f = fopen(path, "rb");
+    if (!f) {
+        fprintf(stderr, "%s: nicht lesbar\n", path);
+        return -1;
+    }
+    static uint8_t buf[D64_SIZE_40_ERR + 1];
+    size_t n = fread(buf, 1, sizeof buf, f);
+    fclose(f);
+    if (d64_open(&disk, buf, n) != 0) {
+        fprintf(stderr, "%s: kein .d64-Abbild (%zu Byte)\n", path, n);
+        return -1;
+    }
+    c64_attach_disk(&machine, &disk);
+    return 0;
+}
+
 static int load_prg_file(const char *path)
 {
     static uint8_t buf[65536 + 2];
@@ -346,11 +369,13 @@ static int load_prg_file(const char *path)
 int main(int argc, char **argv)
 {
     const char *romdir = "roms", *prg = NULL, *text = NULL, *png = NULL, *wavpath = NULL;
+    const char *diskpath = NULL;
     double seconds = 0;
     int inter = 0, opt;
-    while ((opt = getopt(argc, argv, "r:p:t:s:o:w:ih")) != -1) {
+    while ((opt = getopt(argc, argv, "r:d:p:t:s:o:w:ih")) != -1) {
         switch (opt) {
         case 'r': romdir = optarg; break;
+        case 'd': diskpath = optarg; break;
         case 'p': prg = optarg; break;
         case 't': text = optarg; break;
         case 's': seconds = atof(optarg); break;
@@ -358,7 +383,7 @@ int main(int argc, char **argv)
         case 'w': wavpath = optarg; break;
         case 'i': inter = 1; break;
         default:
-            fprintf(stderr, "Aufruf: %s [-r romdir] [-p datei.prg] [-t text] "
+            fprintf(stderr, "Aufruf: %s [-r romdir] [-d disk.d64] [-p datei.prg] [-t text] "
                             "[-s sekunden] [-o bild.png] [-w ton.wav] [-i]\n", argv[0]);
             return opt == 'h' ? 0 : 2;
         }
@@ -374,6 +399,7 @@ int main(int argc, char **argv)
         return 1;
     }
     c64_reset(&machine);
+    if (diskpath && insert_disk_file(diskpath) != 0) return 1;
     if (wavpath) {
         wav = fopen(wavpath, "wb");
         if (!wav) {

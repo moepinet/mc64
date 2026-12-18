@@ -12,7 +12,10 @@
 #include "c64.h"
 
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
+
+#include "d64.h"
 
 /* ---------- Prozessorport ---------- */
 
@@ -199,10 +202,163 @@ void c64_reset(c64 *m)
     cpu_init(&m->cpu, bus_read, bus_write, m);
 }
 
+/* ---------- Laufwerk 8: LOAD und SAVE über das KERNAL ---------- */
+
+/* Ruft eine KERNAL-Routine auf, die mit RTS nach return_to zurückkehrt */
+static void kernal_call(c64 *m, uint16_t routine, uint16_t return_to)
+{
+    uint16_t r = (uint16_t)(return_to - 1);
+    m->ram[0x100 + m->cpu.s--] = (uint8_t)(r >> 8);
+    m->ram[0x100 + m->cpu.s--] = (uint8_t)(r & 0xFF);
+    m->cpu.pc = routine;
+}
+
+static int file_name(const c64 *m, uint8_t *name)
+{
+    int len = m->ram[0xB7];
+    uint16_t p = (uint16_t)(m->ram[0xBB] | m->ram[0xBC] << 8);
+    for (int i = 0; i < len; i++) name[i] = c64_peek(m, (uint16_t)(p + i));
+    return len;
+}
+
+/* bei $F4C4: "SEARCHING FOR" steht schon da, $B9 = Sekundäradresse */
+static void trap_load(c64 *m)
+{
+    uint8_t name[256];
+    int len = file_name(m, name);
+    uint8_t *data = NULL;
+    size_t n = 0;
+    if (len == 1 && name[0] == '$') {
+        data = d64_dir_program(m->disk, &n);
+    } else {
+        d64_entry e;
+        if (d64_find(m->disk, name, len, &e) == 0) data = d64_read_file(m->disk, &e, &n);
+    }
+    if (!data || n < 2) {
+        free(data);
+        m->cpu.pc = 0xF704;                     /* ?FILE NOT FOUND */
+        return;
+    }
+    uint16_t addr = m->ram[0xB9] == 0 ? (uint16_t)(m->ram[0xC3] | m->ram[0xC4] << 8)
+                                      : (uint16_t)(data[0] | data[1] << 8);
+    int verify = m->ram[0x93] != 0;
+    uint8_t status = 0x40;                      /* Dateiende */
+    for (size_t i = 2; i < n; i++, addr++) {
+        if (!verify) c64_poke(m, addr, data[i]);
+        else if (c64_peek(m, addr) != data[i]) status |= 0x10;
+    }
+    free(data);
+    m->ram[0xAE] = (uint8_t)(addr & 0xFF);
+    m->ram[0xAF] = (uint8_t)(addr >> 8);
+    m->ram[0x90] = status;
+    kernal_call(m, 0xF5D2, 0xF5A9);             /* "LOADING", dann CLC, LDX $AE, LDY $AF, RTS */
+}
+
+/* bei $F605: Start in $C1/$C2, Ende (exklusiv) in $AE/$AF */
+static void trap_save(c64 *m)
+{
+    uint8_t name[256];
+    int len = file_name(m, name);
+    uint16_t start = (uint16_t)(m->ram[0xC1] | m->ram[0xC2] << 8);
+    uint16_t end = (uint16_t)(m->ram[0xAE] | m->ram[0xAF] << 8);
+    size_t n = (uint16_t)(end - start);
+    uint8_t *buf = malloc(n + 2);
+    if (buf) {
+        buf[0] = (uint8_t)(start & 0xFF);
+        buf[1] = (uint8_t)(start >> 8);
+        for (size_t i = 0; i < n; i++) buf[2 + i] = c64_peek(m, (uint16_t)(start + i));
+        int rc = d64_save(m->disk, name, len, buf, n + 2);
+        m->disk_result = rc == 0 ? 1 : rc;
+        free(buf);
+    }
+    m->ram[0x90] = 0;
+    kernal_call(m, 0xF68F, 0xF657);             /* "SAVING name", dann CLC, RTS */
+}
+
+static void disk_trap(c64 *m)
+{
+    if (!cpu_at_fetch(&m->cpu) || !(m->bank & 0x02) || m->ram[0xBA] != 8) return;
+    const uint8_t *k = m->kernal;
+    if (m->cpu.pc == 0xF4C4 && k[0x14C4] == 0xA9 && k[0x14C5] == 0x60) trap_load(m);
+    else if (m->cpu.pc == 0xF605 && k[0x1605] == 0x20 && k[0x1606] == 0xD5 && k[0x1607] == 0xF3)
+        trap_save(m);
+}
+
+void c64_attach_disk(c64 *m, struct d64 *d)
+{
+    m->disk = d;
+}
+
+/* ---------- Spielstände ---------- */
+
+#define SNAP_MAGIC   "C64SNAP\0"
+#define SNAP_VERSION 1u
+#define SNAP_HEADER  16
+
+static void put32(uint8_t *p, uint32_t v)
+{
+    p[0] = (uint8_t)v; p[1] = (uint8_t)(v >> 8); p[2] = (uint8_t)(v >> 16); p[3] = (uint8_t)(v >> 24);
+}
+
+static uint32_t get32(const uint8_t *p)
+{
+    return (uint32_t)p[0] | (uint32_t)p[1] << 8 | (uint32_t)p[2] << 16 | (uint32_t)p[3] << 24;
+}
+
+size_t c64_snapshot_size(void)
+{
+    return SNAP_HEADER + sizeof(c64);
+}
+
+int c64_snapshot_save(const c64 *m, uint8_t *out, size_t len)
+{
+    if (len < c64_snapshot_size()) return -1;
+    memcpy(out, SNAP_MAGIC, 8);
+    put32(out + 8, (uint32_t)sizeof(c64));
+    put32(out + 12, SNAP_VERSION);
+    c64 *copy = (c64 *)malloc(sizeof *copy);
+    if (!copy) return -1;
+    memcpy(copy, m, sizeof *copy);
+    /* keine ROMs (Urheberrecht) und keine Zeiger in die Datei */
+    memset(copy->basic, 0, sizeof copy->basic);
+    memset(copy->kernal, 0, sizeof copy->kernal);
+    memset(copy->chargen, 0, sizeof copy->chargen);
+    copy->cpu.read = NULL; copy->cpu.write = NULL; copy->cpu.ctx = NULL;
+    copy->vic.mem = NULL; copy->vic.ctx = NULL; copy->vic.color_ram = NULL;
+    copy->cia1.port_in = NULL; copy->cia1.ctx = NULL;
+    copy->cia2.port_in = NULL; copy->cia2.ctx = NULL;
+    copy->disk = NULL;
+    memcpy(out + SNAP_HEADER, copy, sizeof *copy);
+    free(copy);
+    return 0;
+}
+
+int c64_snapshot_load(c64 *m, const uint8_t *in, size_t len)
+{
+    if (len != c64_snapshot_size() || memcmp(in, SNAP_MAGIC, 8) != 0 ||
+        get32(in + 8) != sizeof(c64) || get32(in + 12) != SNAP_VERSION)
+        return -1;
+    c64 *s = (c64 *)malloc(sizeof *s);
+    if (!s) return -1;
+    memcpy(s, in + SNAP_HEADER, sizeof *s);
+    memcpy(s->basic, m->basic, sizeof s->basic);
+    memcpy(s->kernal, m->kernal, sizeof s->kernal);
+    memcpy(s->chargen, m->chargen, sizeof s->chargen);
+    s->disk = m->disk;
+    memcpy(m, s, sizeof *m);
+    free(s);
+    m->cpu.read = bus_read; m->cpu.write = bus_write; m->cpu.ctx = m;
+    m->vic.mem = vic_mem; m->vic.ctx = m; m->vic.color_ram = m->color;
+    m->cia1.port_in = cia1_port; m->cia1.ctx = m;
+    m->cia2.port_in = cia2_port; m->cia2.ctx = m;
+    return 0;
+}
+
 void c64_tick(c64 *m)
 {
     vic_tick(&m->vic);                 /* Phase 1: VIC-Zugriffe, BA */
     m->cpu.rdy = !m->vic.ba;
+    if (m->disk && (m->cpu.pc == 0xF4C4 || m->cpu.pc == 0xF605)) disk_trap(m);
     cpu_step(&m->cpu);                 /* Phase 2: CPU */
     cia_tick(&m->cia1);
     cia_tick(&m->cia2);

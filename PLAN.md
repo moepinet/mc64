@@ -62,8 +62,20 @@ Der Kern ist portables C (C11) ohne Abhängigkeiten; die App kommt später in Sw
   sieht. Die App `build/C64.app` (Swift, AppKit, gebaut mit swiftc aus den Command
   Line Tools) zeigt das Bild ohne Glättung, nimmt die Tastatur nach Zeichen an,
   spielt den Ton und lädt `.prg` (Menü, Ziehen aufs Fenster). Ohne Tonausgabe
-  übernimmt ein Zeitgeber den Takt.
-- Nächste Etappe: 5 (.d64, Joystick, Spielstände).
+  übernimmt ein Zeitgeber den Takt. (Commit 9c3683f, zusammen mit Etappe 4.)
+- Etappe 5 fertig: `core/d64.[ch]` liest und schreibt `.d64` (35 und 40 Spuren),
+  Verzeichnis, Muster (`*`, `?`), Verzeichnis als BASIC-Programm für `LOAD"$",8`.
+  Laufwerk 8 ohne 1541-Emulation: Fallen in der KERNAL-Routine LOAD ($F4C4) und
+  SAVE ($F605) laden bzw. speichern sofort über das Abbild; „SEARCHING FOR“,
+  „LOADING“, „SAVING“, `?FILE NOT FOUND` und VERIFY verhalten sich wie gewohnt.
+  Nur beim Original-KERNAL (Bytes werden geprüft). Autostart: `LOAD"*",8,1` und
+  `RUN`. Joystick über Pfeiltasten + ⌥ oder Gamepad (GameController), Port 1/2.
+  Spielstände: ganzer Zustand ohne ROMs und Diskette, mit Kopf (Größe, Version).
+  Offen: echte 1541-Emulation für Spiele mit eigenem Schnelllader und für
+  OPEN/GET/PRINT# auf Gerät 8 (bisher `?DEVICE NOT PRESENT`); SAVE ersetzt eine
+  vorhandene Datei gleichen Namens (die echte 1541 nur mit `@0:`); Spielstände sind
+  nur mit derselben Programmversion lesbar; Gamepad ungetestet (keins vorhanden).
+- Nächste Etappe: 6 (iOS-App, braucht Xcode auf dem moeppro).
 
 ## Aufbau
 
@@ -73,21 +85,25 @@ Der Kern ist portables C (C11) ohne Abhängigkeiten; die App kommt später in Sw
 - `core/sid6581.[ch]` – SID, ein Takt pro `sid_tick()`, Samples im Ringpuffer.
 - `core/c64.[ch]` – Speicher, Banking, ROMs, Tastatur, `.prg`.
 - `core/c64keys.[ch]` – Text in Tastendrücke übersetzen und im Bildtakt tippen.
-- `core/c64host.[ch]` – Schicht für Oberflächen: Takt über den Ton, Tasten, Bild (RGBA).
-- `mac/` – macOS-Fenster in Swift (`main.swift`, `C64View.swift`, `Audio.swift`).
+- `core/d64.[ch]` – Diskettenabbild der 1541: Verzeichnis, Lesen, Speichern, Formatieren.
+- `core/c64host.[ch]` – Schicht für Oberflächen: Takt über den Ton, Tasten, Bild (RGBA),
+  Diskette, Joystick, Spielstände.
+- `mac/` – macOS-Fenster in Swift (`main.swift`, `C64View.swift`, `Audio.swift`,
+  `Joystick.swift`).
 - `tools/c64cli.c` – Kommandozeilenprogramm; `tools/png.c` – PNG ohne Bibliotheken.
 - `tests/` – eigene Tests; `tests/ext/` – fremde Testdateien (nicht im Repo).
 
 ## Benutzung
 
     make                                # baut build/c64cli und die Tests
-    make test                           # CPU, Dormann (tests/ext/), CIA, VIC, SID, Oberflächen-Schicht, BASIC
+    make test                           # CPU, Dormann (tests/ext/), CIA, VIC, SID, d64, Oberflächen-Schicht, BASIC
     make mac                            # baut build/C64.app (macOS-Fenster)
     open build/C64.app                  # startet den C64 im Fenster
-    make mactest                        # Fenster-Selbsttest: tippt, prüft die Ausgabe, speichert build/fenster.png
+    make mactest                        # Fenster-Selbsttest: tippen, Diskette laden/speichern, build/fenster*.png
     build/c64cli                        # startet bis READY., gibt den Bildschirm aus
     build/c64cli -t 'PRINT 2+3\n'       # tippt Text (\n = RETURN, \e = RUN/STOP, \w = 1 s warten)
     build/c64cli -p spiel.prg -t 'RUN\n' # lädt ein .prg und startet es
+    build/c64cli -d spiel.d64 -t 'LOAD"$",8\nLIST\n'   # Diskette: Verzeichnis zeigen
     build/c64cli -o bild.png            # speichert am Ende das Bild (384 × 272)
     build/c64cli -w ton.wav             # speichert den Ton (anhören: afplay ton.wav)
     build/c64cli -i                     # interaktiv in Echtzeit im Terminal
@@ -111,5 +127,15 @@ Die Tasten gelten nach Zeichen: Was die eigene Tastatur erzeugt, erscheint am C6
 | ⌘.                      | RUN/STOP + RESTORE                    |
 | ⇧⌘R                     | Reset (Aus und Ein)                   |
 | ⌘V                      | Text aus der Zwischenablage tippen    |
-| ⌘O oder Datei ziehen    | `.prg` laden und starten              |
+| ⌘O oder Datei ziehen    | `.prg`/`.d64` starten, Spielstand laden |
+| ⌘D                      | Diskette einlegen, ohne zu starten    |
+| ⌘N                      | leere Diskette anlegen (für SAVE)     |
+| ⌘E                      | Diskette auswerfen                    |
+| ⌘S / ⌘L                 | Spielstand speichern / laden (Schnellspeicher) |
+| ⇧⌘S                     | Spielstand sichern unter …            |
+| ⌘J                      | Pfeiltasten + ⌥ (Feuer) als Joystick  |
+| ⌘1 / ⌘2                 | Joystick an Port 1 / Port 2           |
 | ⌃⌘F                     | Vollbild                              |
+
+Nach SAVE schreibt die App das geänderte Abbild sofort in seine `.d64`-Datei zurück.
+Der Schnellspeicher liegt in `~/Library/Application Support/C64/`.

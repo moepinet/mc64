@@ -1,7 +1,7 @@
 // main.swift – C64 im macOS-Fenster.
 //
 //   open build/C64.app
-//   build/C64.app/Contents/MacOS/C64 [-r romdir] [-p datei.prg] [--selftest bild.png]
+//   build/C64.app/Contents/MacOS/C64 [-r romdir] [-d disk.d64] [-p datei.prg] [--selftest bild.png]
 //
 // ROMs: -r, sonst der zuletzt gewählte Ordner, sonst roms/ im Projekt
 // (neben build/), sonst roms/ im aktuellen Ordner. Fehlen sie, fragt die
@@ -12,8 +12,10 @@ import AppKit
 struct Options {
     var romDir: String?
     var prg: String?
+    var disk: String?
     var selftestPNG: String?
     var selftestText = "print \"hallo\",11*11"
+    var selftestExpect = ["HALLO", " 121"]
 
     init(_ args: [String]) {
         var i = 1
@@ -25,7 +27,9 @@ struct Options {
             switch args[i] {
             case "-r": romDir = next()
             case "-p": prg = next()
-            case "-t": if let t = next() { selftestText = t }
+            case "-d": disk = next()
+            case "-t": if let t = next() { selftestText = t.replacingOccurrences(of: "\\n", with: "\r") }
+            case "--expect": if let e = next() { selftestExpect = e.components(separatedBy: "|") }
             case "--selftest": selftestPNG = next()
             default: break          // z. B. -NSDocumentRevisionsDebugMode von Xcode
             }
@@ -40,6 +44,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     var window: NSWindow!
     var view: C64View!
     var audio: EmulatorAudio!
+    var joystick: JoystickInput!
 
     init(options: Options) {
         self.options = options
@@ -53,7 +58,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         }
         let size = NSSize(width: C64View.width * 2, height: C64View.height * 2)
         view = C64View(frame: NSRect(origin: .zero, size: size), host: host)
-        view.onOpenFile = { [weak self] url in self?.openProgram(url) }
+        view.onOpenFile = { [weak self] url in self?.openFile(url) }
+        joystick = JoystickInput(host: host)
+        view.joystick = joystick
         window = NSWindow(contentRect: view.frame,
                           styleMask: [.titled, .closable, .miniaturizable, .resizable],
                           backing: .buffered, defer: false)
@@ -69,10 +76,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         audio = EmulatorAudio(host: host)
         audio.start()
 
-        if let prg = options.prg { openProgram(URL(fileURLWithPath: prg)) }
+        if let disk = options.disk { openFile(URL(fileURLWithPath: disk), autostart: false) }
+        if let prg = options.prg { openFile(URL(fileURLWithPath: prg)) }
+        diskTimer = Timer.scheduledTimer(withTimeInterval: 0.5, repeats: true) { [weak self] _ in
+            self?.writeBackDisk()
+        }
         if let png = options.selftestPNG {
             window.orderFrontRegardless()       // Fokus nicht wegnehmen
-            Selftest(app: self, png: png, text: options.selftestText).start()
+            Selftest(app: self, png: png, text: options.selftestText,
+                     expect: options.selftestExpect).start()
         } else {
             window.makeKeyAndOrderFront(nil)
             NSApp.activate()
@@ -83,6 +95,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     func applicationSupportsSecureRestorableState(_ app: NSApplication) -> Bool { true }
 
     func applicationWillTerminate(_ notification: Notification) {
+        writeBackDisk()
         audio?.stop()
     }
 
@@ -135,18 +148,38 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         }
     }
 
-    // ---------- Programme ----------
+    // ---------- Dateien: Programme, Disketten, Spielstände ----------
 
-    func openProgram(_ url: URL) {
-        guard url.pathExtension.lowercased() == "prg" else {
-            showMessage("Nur .prg-Dateien", "Disketten (.d64) kommen in Etappe 5.")
-            return
+    private var diskURL: URL?
+    private var diskTimer: Timer?
+    private var portItems: [NSMenuItem] = []
+
+    private func readFile(_ url: URL) -> Data? {
+        do {
+            return try Data(contentsOf: url)
+        } catch {
+            showMessage("Kann \(url.lastPathComponent) nicht lesen", error.localizedDescription)
+            return nil
         }
-        guard let data = try? Data(contentsOf: url),
-              data.withUnsafeBytes({ raw -> Int32 in
-                  c64host_load_prg(host, raw.bindMemory(to: UInt8.self).baseAddress, raw.count, 1)
-              }) == 0
-        else {
+    }
+
+    /// .prg laden und starten, .d64 einlegen (mit Autostart) oder Spielstand laden
+    func openFile(_ url: URL, autostart: Bool = true) {
+        switch url.pathExtension.lowercased() {
+        case "prg": openProgram(url)
+        case "d64": insertDisk(url, autostart: autostart)
+        case "c64snap": loadSnapshot(from: url)
+        default:
+            showMessage("Unbekannte Datei", "Der C64 öffnet .prg, .d64 und Spielstände (.c64snap).")
+        }
+    }
+
+    private func openProgram(_ url: URL) {
+        guard let data = readFile(url) else { return }
+        let rc = data.withUnsafeBytes { raw in
+            c64host_load_prg(host, raw.bindMemory(to: UInt8.self).baseAddress, raw.count, 1)
+        }
+        guard rc == 0 else {
             showMessage("Kann \(url.lastPathComponent) nicht laden", "Die Datei ist leer oder zu kurz.")
             return
         }
@@ -154,8 +187,50 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         NSDocumentController.shared.noteNewRecentDocumentURL(url)
     }
 
+    private func insertDisk(_ url: URL, autostart: Bool) {
+        guard let data = readFile(url) else { return }
+        writeBackDisk()
+        let rc = data.withUnsafeBytes { raw in
+            c64host_insert_disk(host, raw.bindMemory(to: UInt8.self).baseAddress, raw.count,
+                                autostart ? 1 : 0)
+        }
+        guard rc == 0 else {
+            showMessage("\(url.lastPathComponent) ist kein .d64-Abbild",
+                        "Erwartet werden 174 848 Byte (35 Spuren) oder 196 608 Byte (40 Spuren).")
+            return
+        }
+        diskURL = url
+        updateTitle(url.lastPathComponent)
+        NSDocumentController.shared.noteNewRecentDocumentURL(url)
+    }
+
+    private func updateTitle(_ file: String) {
+        var buf = [CChar](repeating: 0, count: 20)
+        let disk = c64host_disk_name(host, &buf, buf.count) != 0 ? String(cString: buf) : ""
+        window?.title = disk.isEmpty ? "C64 – \(file)" : "C64 – \(file) („\(disk)“)"
+    }
+
+    /// Nach SAVE: Abbild in seine Datei zurückschreiben, Fehler melden
+    func writeBackDisk() {
+        switch c64host_disk_event(host) {
+        case -1: showMessage("Diskette voll", "Das Programm wurde nicht gespeichert.")
+        case -2: showMessage("Ungültiger Dateiname", "Der Name darf nicht leer sein und kein * ? : enthalten.")
+        default: break
+        }
+        var len = 0
+        guard let p = c64host_take_dirty_disk(host, &len) else { return }
+        let data = Data(bytes: p, count: len)
+        free(p)
+        guard let url = diskURL else { return }
+        do {
+            try data.write(to: url, options: .atomic)
+        } catch {
+            showMessage("Kann \(url.lastPathComponent) nicht schreiben", error.localizedDescription)
+        }
+    }
+
     func application(_ sender: NSApplication, openFile filename: String) -> Bool {
-        openProgram(URL(fileURLWithPath: filename))
+        openFile(URL(fileURLWithPath: filename))
         return true
     }
 
@@ -166,12 +241,112 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         alert.runModal()
     }
 
+    /// kurze Meldung unter dem Fenstertitel
+    private func note(_ text: String) {
+        window?.subtitle = text
+        DispatchQueue.main.asyncAfter(deadline: .now() + 2) { [weak self] in
+            if self?.window?.subtitle == text { self?.window?.subtitle = "" }
+        }
+    }
+
     @objc func openDocument(_ sender: Any?) {
         let panel = NSOpenPanel()
-        panel.canChooseFiles = true
-        panel.canChooseDirectories = false
-        panel.message = "Programm (.prg) laden und starten"
-        if panel.runModal() == .OK, let url = panel.url { openProgram(url) }
+        panel.message = "Programm (.prg), Diskette (.d64) oder Spielstand öffnen und starten"
+        if panel.runModal() == .OK, let url = panel.url { openFile(url) }
+    }
+
+    @objc func insertDiskMenu(_ sender: Any?) {
+        let panel = NSOpenPanel()
+        panel.message = "Diskette (.d64) einlegen, ohne zu starten"
+        if panel.runModal() == .OK, let url = panel.url { insertDisk(url, autostart: false) }
+    }
+
+    @objc func newDisk(_ sender: Any?) {
+        let panel = NSSavePanel()
+        panel.nameFieldStringValue = "Neue Diskette.d64"
+        panel.message = "Leere Diskette anlegen (SAVE \"NAME\",8 speichert darauf)"
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+        writeBackDisk()
+        let name = url.deletingPathExtension().lastPathComponent.uppercased()
+            .filter { $0.isASCII && ($0.isLetter || $0.isNumber || " -.".contains($0)) }
+        c64host_new_disk(host, String(name.prefix(16)))
+        diskURL = url
+        writeBackDisk()                 // die leere Diskette gleich als Datei anlegen
+        updateTitle(url.lastPathComponent)
+    }
+
+    @objc func ejectDisk(_ sender: Any?) {
+        writeBackDisk()
+        c64host_eject_disk(host)
+        diskURL = nil
+        window?.title = "C64"
+    }
+
+    private var quickSaveURL: URL {
+        let dir = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+            .appendingPathComponent("C64")
+        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        return dir.appendingPathComponent("Schnellspeicher.c64snap")
+    }
+
+    private func saveSnapshot(to url: URL) -> Bool {
+        var len = 0
+        guard let p = c64host_snapshot_save(host, &len) else { return false }
+        let data = Data(bytes: p, count: len)
+        free(p)
+        do {
+            try data.write(to: url, options: .atomic)
+            return true
+        } catch {
+            showMessage("Kann den Spielstand nicht speichern", error.localizedDescription)
+            return false
+        }
+    }
+
+    private func loadSnapshot(from url: URL) {
+        guard let data = readFile(url) else { return }
+        let rc = data.withUnsafeBytes { raw in
+            c64host_snapshot_load(host, raw.bindMemory(to: UInt8.self).baseAddress, raw.count)
+        }
+        if rc == 0 {
+            note("Spielstand geladen")
+        } else {
+            showMessage("Spielstand passt nicht", "Er stammt von einer anderen Version des Emulators.")
+        }
+    }
+
+    @objc func quickSave(_ sender: Any?) {
+        if saveSnapshot(to: quickSaveURL) { note("Spielstand gespeichert") }
+    }
+
+    @objc func quickLoad(_ sender: Any?) {
+        guard FileManager.default.fileExists(atPath: quickSaveURL.path) else {
+            showMessage("Noch kein Spielstand", "Mit ⌘S speichern, mit ⌘L laden.")
+            return
+        }
+        loadSnapshot(from: quickSaveURL)
+    }
+
+    @objc func saveSnapshotAs(_ sender: Any?) {
+        let panel = NSSavePanel()
+        panel.nameFieldStringValue = "Spielstand.c64snap"
+        if panel.runModal() == .OK, let url = panel.url, saveSnapshot(to: url) {
+            note("Spielstand gespeichert")
+        }
+    }
+
+    // ---------- Joystick ----------
+
+    @objc func joystickPort(_ sender: NSMenuItem) {
+        joystick.port = Int32(sender.tag)
+        portItems.forEach { $0.state = $0.tag == sender.tag ? .on : .off }
+    }
+
+    @objc func toggleKeyJoystick(_ sender: NSMenuItem) {
+        view.releaseAll()
+        joystick.keyboardEnabled.toggle()
+        sender.state = joystick.keyboardEnabled ? .on : .off
+        note(joystick.keyboardEnabled ? "Pfeiltasten und ⌥ steuern den Joystick" : "Pfeiltasten wieder Cursor")
     }
 
     // ---------- C64-Menü ----------
@@ -196,7 +371,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
 
     @objc func reset(_ sender: Any?) {
         c64host_reset(host)
-        window?.title = "C64"
+        if let url = diskURL { updateTitle(url.lastPathComponent) } else { window?.title = "C64" }
     }
 
     // ---------- Menüleiste ----------
@@ -211,9 +386,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             bar.addItem(item)
         }
         func item(_ title: String, _ action: Selector?, _ key: String,
-                  _ mods: NSEvent.ModifierFlags = .command) -> NSMenuItem {
+                  _ mods: NSEvent.ModifierFlags = .command, tag: Int = 0) -> NSMenuItem {
             let i = NSMenuItem(title: title, action: action, keyEquivalent: key)
             i.keyEquivalentModifierMask = mods
+            i.tag = tag
             return i
         }
         submenu("C64", [
@@ -223,7 +399,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             item("C64 beenden", #selector(NSApplication.terminate(_:)), "q"),
         ])
         submenu("Ablage", [
-            item("Programm öffnen …", #selector(openDocument(_:)), "o"),
+            item("Öffnen und starten …", #selector(openDocument(_:)), "o"),
+            item("Diskette einlegen …", #selector(insertDiskMenu(_:)), "d"),
+            item("Leere Diskette anlegen …", #selector(newDisk(_:)), "n"),
+            item("Diskette auswerfen", #selector(ejectDisk(_:)), "e"),
+            .separator(),
+            item("Spielstand speichern", #selector(quickSave(_:)), "s"),
+            item("Spielstand laden", #selector(quickLoad(_:)), "l"),
+            item("Spielstand sichern unter …", #selector(saveSnapshotAs(_:)), "s", [.command, .shift]),
+            .separator(),
             item("Fenster schließen", #selector(NSWindow.performClose(_:)), "w"),
         ])
         submenu("Bearbeiten", [
@@ -234,6 +418,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             item("RUN/STOP + RESTORE", #selector(stopRestore(_:)), "."),
             .separator(),
             item("Reset (Aus und Ein)", #selector(reset(_:)), "r", [.command, .shift]),
+        ])
+        portItems = [item("Port 1", #selector(joystickPort(_:)), "1", tag: 1),
+                     item("Port 2", #selector(joystickPort(_:)), "2", tag: 2)]
+        portItems[1].state = .on
+        submenu("Joystick", portItems + [
+            .separator(),
+            item("Pfeiltasten und ⌥ als Joystick", #selector(toggleKeyJoystick(_:)), "j"),
         ])
         submenu("Fenster", [
             item("Im Dock ablegen", #selector(NSWindow.performMiniaturize(_:)), "m"),
@@ -249,12 +440,14 @@ final class Selftest {
     let app: AppDelegate
     let png: String
     let text: String
+    let expect: [String]
     let started = Date()
 
-    init(app: AppDelegate, png: String, text: String) {
+    init(app: AppDelegate, png: String, text: String, expect: [String]) {
         self.app = app
         self.png = png
         self.text = text
+        self.expect = expect
     }
 
     // US-Tastencodes, damit Drücken und Loslassen zusammenpassen
@@ -264,7 +457,7 @@ final class Selftest {
         "3": 20, "4": 21, "6": 22, "5": 23, "=": 24, "9": 25, "7": 26, "-": 27, "8": 28,
         "0": 29, "o": 31, "u": 32, "i": 34, "p": 35, "l": 37, "j": 38, "\"": 39, "k": 40,
         ";": 41, ",": 43, "/": 44, "n": 45, "m": 46, ".": 47, " ": 49, "+": 24, "*": 28,
-        ":": 41, "\r": 36,
+        ":": 41, "\r": 36, "$": 21,
     ]
 
     func start() {
@@ -318,7 +511,7 @@ final class Selftest {
             try? data.write(to: URL(fileURLWithPath: png))
             print("Bild: \(png)")
         }
-        let ok = screen.contains("HALLO") && screen.contains(" 121")
+        let ok = expect.allSatisfy { screen.contains($0) }
         finish(ok: ok, reason: ok ? "Ausgabe stimmt" : "Ausgabe fehlt")
     }
 
@@ -328,6 +521,7 @@ final class Selftest {
         print(String(format: "Selbsttest: %@ – %llu Bilder in %.1f s (%.1f/s), Ton: %@",
                      reason, frames, secs, Double(frames) / secs,
                      app.audio.withSound ? "ja" : "nein (Zeitgeber)"))
+        app.writeBackDisk()
         app.audio.stop()
         exit(ok ? 0 : 3)
     }

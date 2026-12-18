@@ -4,12 +4,15 @@
  * Bild und Ton. Braucht die ROMs in roms/ (sonst übersprungen).
  */
 #include <math.h>
+#include <stddef.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 #include "c64.h"
 #include "c64host.h"
 #include "c64keys.h"
+#include "d64.h"
 
 static int errors;
 static c64host *h;
@@ -58,6 +61,13 @@ static int key_for(char ch)
     int k = c64_ascii_key((unsigned char)ch);
     if ((ch >= 'a' && ch <= 'z') || ch == ' ' || ch == '\r') return k;
     return (k & C64_SHIFTED) ? k : k | C64HOST_NOSHIFT;
+}
+
+/* Text einfügen und so lange laufen lassen, bis er getippt ist */
+static void typed(const char *s)
+{
+    c64host_paste(h, s);
+    run(strlen(s) * 0.065 + 1.0, NULL);
 }
 
 static void type_fast(const char *s)
@@ -184,6 +194,75 @@ int main(void)
     type_fast("\rprint 5+4\r");
     run(1.5, NULL);
     check(on_screen("\n 9 "), "nach Fokusverlust hängt keine Taste");
+
+    /* Diskette: SAVE, LOAD, VERIFY, Verzeichnis, Fehler */
+    typed("\r");
+    check(c64host_new_disk(h, "test") == 0, "leere Diskette eingelegt");
+    char dname[20];
+    check(c64host_disk_name(h, dname, sizeof dname) == 1 && strcmp(dname, "TEST") == 0, "Diskname TEST");
+    typed("new\n10 print \"vom laufwerk\"\nsave \"prog\",8\n");
+    check(on_screen("SAVING PROG") && c64host_disk_event(h) == 1, "SAVE \"PROG\",8 schreibt aufs Abbild");
+    size_t dlen = 0;
+    uint8_t *img = c64host_take_dirty_disk(h, &dlen);
+    check(img && dlen == D64_SIZE_35 && c64host_take_dirty_disk(h, &dlen) == NULL,
+          "geändertes Abbild einmal abholen");
+    typed("new\nload \"prog\",8\n");
+    check(on_screen("SEARCHING FOR PROG") && on_screen("LOADING"), "LOAD: SEARCHING FOR, LOADING");
+    typed("run\n");
+    check(on_screen("\nVOM LAUFWERK"), "geladenes Programm läuft");
+    typed("verify \"prog\",8\n");
+    check(on_screen("VERIFYING") && on_screen("\nOK"), "VERIFY meldet OK");
+    typed("load \"$\",8\n");
+    typed("list\n");
+    check(on_screen("\"TEST            \" 01 2A") && on_screen("\"PROG\"") && on_screen("663 BLOCKS FREE."),
+          "LOAD \"$\",8 + LIST zeigt das Verzeichnis");
+    typed("load \"fehlt\",8\n");
+    check(on_screen("?FILE NOT FOUND"), "fehlende Datei: ?FILE NOT FOUND");
+
+    /* Autostart von Diskette: LOAD"*",8,1 und RUN */
+    d64 disk = { 0 };
+    d64_format(&disk, "AUTO", "42");
+    d64_save(&disk, (const uint8_t *)"START", 5, prg, sizeof prg);
+    check(c64host_insert_disk(h, prg, sizeof prg, 1) == -1, "kein .d64: abgelehnt");
+    check(c64host_insert_disk(h, disk.data, disk.size, 1) == 0, ".d64 eingelegt");
+    d64_free(&disk);
+    free(img);
+    run(3.0, NULL);
+    check(on_screen("LOAD\"*\",8,1") && on_screen("\nPRG OK"), "Autostart: LOAD\"*\",8,1 und RUN");
+
+    c64host_eject_disk(h);
+    check(c64host_disk_name(h, dname, sizeof dname) == 0, "Diskette ausgeworfen");
+    typed("load \"x\",8\n");
+    check(on_screen("?DEVICE NOT PRESENT"), "ohne Diskette: ?DEVICE NOT PRESENT");
+
+    /* Joystick in Port 2 ($DC00). Wie am echten C64 stört ein gedrückter
+     * Joystick 2 das Tippen; daher erst das Programm, dann der Joystick. */
+    typed("new\n10 j=peek(56320) and 31:if j=31 goto 10\n20 print j\nrun\n");
+    c64host_joystick(h, 2, C64_JOY_FIRE | C64_JOY_LEFT);
+    run(0.5, NULL);
+    c64host_joystick(h, 2, 0);
+    run(0.2, NULL);
+    check(on_screen("\n 11 "), "Joystick 2 Feuer + links: PEEK(56320) AND 31 = 11");
+    typed("print peek(56320) and 31\n");
+    check(on_screen("\n 31 "), "Joystick 2 los: 31");
+
+    /* Spielstand */
+    typed("a=42\n");
+    size_t slen = 0;
+    uint8_t *snap = c64host_snapshot_save(h, &slen);
+    int no_rom = snap != NULL;
+    for (size_t i = 0; no_rom && i < 8192; i++) no_rom = snap[16 + offsetof(c64, kernal) + i] == 0;
+    for (size_t i = 0; no_rom && i < 8192; i++) no_rom = snap[16 + offsetof(c64, basic) + i] == 0;
+    for (size_t i = 0; no_rom && i < 4096; i++) no_rom = snap[16 + offsetof(c64, chargen) + i] == 0;
+    check(no_rom, "Spielstand enthält keine ROMs");
+    typed("a=7:print \"vorher\"\n");
+    check(c64host_snapshot_load(h, snap, slen - 1) == -1, "abgeschnittener Spielstand abgelehnt");
+    check(c64host_snapshot_load(h, snap, slen) == 0, "Spielstand geladen");
+    run(0.2, NULL);
+    check(!on_screen("VORHER"), "Bildschirm wie beim Speichern");
+    typed("print a\n");
+    check(on_screen("\n 42 "), "Variable wie beim Speichern (A = 42)");
+    free(snap);
 
     /* Reset */
     c64host_reset(h);

@@ -9,6 +9,7 @@
 
 #include "c64.h"
 #include "c64keys.h"
+#include "d64.h"
 
 #define HOST_QUEUE   512
 #define HOST_HELD    16
@@ -40,6 +41,10 @@ struct c64host {
     uint8_t *prg;                   /* wartendes Programm */
     size_t prg_len;
     int prg_run;
+    const char *autostart;          /* nach READY. tippen */
+
+    d64 disk;                       /* Diskette in Laufwerk 8 */
+    int joy[2];
 
     uint64_t frame, vic_frames;
     int ready_seen;
@@ -235,6 +240,10 @@ static void frame_done(c64host *h)
         free(h->prg);
         h->prg = NULL;
     }
+    if (h->autostart && h->ready_seen) {
+        typer_push_text(&h->typer, h->autostart);
+        h->autostart = NULL;
+    }
 }
 
 int c64host_render(c64host *h, float *out, int n)
@@ -286,6 +295,7 @@ void c64host_destroy(c64host *h)
     if (!h) return;
     pthread_mutex_destroy(&h->lock);
     free(h->prg);
+    d64_free(&h->disk);
     free(h);
 }
 
@@ -298,6 +308,9 @@ static void reset_locked(c64host *h)
     typer_init(&h->typer);
     h->vic_frames = h->m.vic.frames;
     h->ready_seen = 0;
+    h->autostart = NULL;
+    c64_joystick(&h->m, 1, (uint8_t)h->joy[0]);
+    c64_joystick(&h->m, 2, (uint8_t)h->joy[1]);
 }
 
 int c64host_load_roms(c64host *h, const char *dir, char *err, size_t errlen)
@@ -360,6 +373,131 @@ int c64host_load_prg(c64host *h, const uint8_t *data, size_t len, int run)
     h->prg_run = run;
     pthread_mutex_unlock(&h->lock);
     return 0;
+}
+
+/* ---------- Diskette ---------- */
+
+int c64host_insert_disk(c64host *h, const uint8_t *data, size_t len, int autostart)
+{
+    d64 nd = { 0 };
+    if (d64_open(&nd, data, len) != 0) return -1;
+    pthread_mutex_lock(&h->lock);
+    d64_free(&h->disk);
+    h->disk = nd;
+    c64_attach_disk(&h->m, &h->disk);
+    h->autostart = autostart ? "LOAD\"*\",8,1\rRUN\r" : NULL;
+    pthread_mutex_unlock(&h->lock);
+    return 0;
+}
+
+int c64host_new_disk(c64host *h, const char *name)
+{
+    d64 nd = { 0 };
+    if (d64_format(&nd, name, "01") != 0) return -1;
+    nd.dirty = 1;                               /* gleich als Datei anlegen */
+    pthread_mutex_lock(&h->lock);
+    d64_free(&h->disk);
+    h->disk = nd;
+    c64_attach_disk(&h->m, &h->disk);
+    pthread_mutex_unlock(&h->lock);
+    return 0;
+}
+
+void c64host_eject_disk(c64host *h)
+{
+    pthread_mutex_lock(&h->lock);
+    c64_attach_disk(&h->m, NULL);
+    d64_free(&h->disk);
+    pthread_mutex_unlock(&h->lock);
+}
+
+int c64host_disk_name(c64host *h, char *out, size_t len)
+{
+    char name[17] = "";
+    pthread_mutex_lock(&h->lock);
+    int have = h->disk.data != NULL;
+    if (have) d64_disk_name(&h->disk, name);
+    pthread_mutex_unlock(&h->lock);
+    if (out && len) {
+        strncpy(out, name, len - 1);
+        out[len - 1] = 0;
+    }
+    return have;
+}
+
+uint8_t *c64host_take_dirty_disk(c64host *h, size_t *len)
+{
+    uint8_t *copy = NULL;
+    pthread_mutex_lock(&h->lock);
+    if (h->disk.data && h->disk.dirty && (copy = malloc(h->disk.size)) != NULL) {
+        memcpy(copy, h->disk.data, h->disk.size);
+        *len = h->disk.size;
+        h->disk.dirty = 0;
+    }
+    pthread_mutex_unlock(&h->lock);
+    return copy;
+}
+
+int c64host_disk_event(c64host *h)
+{
+    pthread_mutex_lock(&h->lock);
+    int r = h->m.disk_result;
+    h->m.disk_result = 0;
+    pthread_mutex_unlock(&h->lock);
+    return r;
+}
+
+/* ---------- Joystick und Spielstände ---------- */
+
+void c64host_joystick(c64host *h, int port, int bits)
+{
+    if (port != 1 && port != 2) return;
+    pthread_mutex_lock(&h->lock);
+    h->joy[port - 1] = bits & 0x1F;
+    c64_joystick(&h->m, port, (uint8_t)(bits & 0x1F));
+    pthread_mutex_unlock(&h->lock);
+}
+
+uint8_t *c64host_snapshot_save(c64host *h, size_t *len)
+{
+    size_t n = c64_snapshot_size();
+    uint8_t *buf = malloc(n);
+    if (!buf) return NULL;
+    pthread_mutex_lock(&h->lock);
+    int rc = c64_snapshot_save(&h->m, buf, n);
+    pthread_mutex_unlock(&h->lock);
+    if (rc != 0) {
+        free(buf);
+        return NULL;
+    }
+    *len = n;
+    return buf;
+}
+
+int c64host_snapshot_load(c64host *h, const uint8_t *data, size_t len)
+{
+    pthread_mutex_lock(&h->lock);
+    int rc = c64_snapshot_load(&h->m, data, len);
+    if (rc == 0) {
+        /* Tasten und RESTORE gehören zum Rechner, nicht zum Spielstand */
+        h->qhead = h->qtail = 0;
+        h->nheld = 0;
+        h->host_shift = 0;
+        memset(h->matrix, 0, sizeof h->matrix);
+        memset(h->m.keys, 0, sizeof h->m.keys);
+        memset(h->key_free, 0, sizeof h->key_free);
+        c64_restore(&h->m, 0);
+        h->restore_down = 0;
+        c64_joystick(&h->m, 1, (uint8_t)h->joy[0]);
+        c64_joystick(&h->m, 2, (uint8_t)h->joy[1]);
+        h->m.disk_result = 0;
+        typer_init(&h->typer);
+        h->autostart = NULL;
+        h->vic_frames = h->m.vic.frames;
+        h->ready_seen = screen_has_ready(&h->m);
+    }
+    pthread_mutex_unlock(&h->lock);
+    return rc;
 }
 
 const uint8_t *c64host_frame(c64host *h, uint64_t *seq)

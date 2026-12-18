@@ -13,7 +13,7 @@
 	<key>CFBundlePackageType</key>
 	<string>APPL</string>
 	<key>CFBundleShortVersionString</key>
-	<string>0.4</string>
+	<string>0.5</string>
 	<key>CFBundleVersion</key>
 	<string>1</string>
 	<key>LSMinimumSystemVersion</key>
@@ -30,9 +30,11 @@
 			<key>CFBundleTypeExtensions</key>
 			<array>
 				<string>prg</string>
+				<string>d64</string>
+				<string>c64snap</string>
 			</array>
 			<key>CFBundleTypeName</key>
-			<string>C64-Programm</string>
+			<string>C64-Datei</string>
 			<key>CFBundleTypeRole</key>
 			<string>Viewer</string>
 			<key>LSHandlerRank</key>

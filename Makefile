@@ -2,13 +2,13 @@ CC       = clang
 CFLAGS  ?= -std=c11 -O2 -Wall -Wextra -pedantic
 B        = build
 CORE     = core/cpu6510.c core/cia6526.c core/vic6569.c core/sid6581.c core/c64.c core/c64keys.c \
-           core/c64host.c
+           core/c64host.c core/d64.c
 HDRS     = core/cpu6510.h core/cia6526.h core/vic6569.h core/sid6581.h core/c64.h core/c64keys.h \
-           core/c64host.h
+           core/c64host.h core/d64.h
 LDLIBS   = -lm -lpthread
 
 all: $(B)/c64cli $(B)/test_timing $(B)/test_dormann $(B)/test_cia $(B)/test_vic $(B)/test_sid \
-     $(B)/test_host
+     $(B)/test_host $(B)/test_d64
 
 $(B):
 	mkdir -p $(B)
@@ -34,12 +34,15 @@ $(B)/test_sid: tests/test_sid.c core/sid6581.c core/sid6581.h | $(B)
 $(B)/test_host: tests/test_host.c $(CORE) $(HDRS) | $(B)
 	$(CC) $(CFLAGS) -Icore -o $@ tests/test_host.c $(CORE) $(LDLIBS)
 
+$(B)/test_d64: tests/test_d64.c core/d64.c core/d64.h | $(B)
+	$(CC) $(CFLAGS) -Icore -o $@ tests/test_d64.c core/d64.c
+
 # macOS-Fenster: nur Command Line Tools (clang, swiftc), kein Xcode
 MACMIN   = 14.0
 ARCH    := $(shell uname -m)
 MACOBJ   = $(B)/mac-obj
 MACAPP   = $(B)/C64.app
-SWIFTSRC = mac/main.swift mac/C64View.swift mac/Audio.swift
+SWIFTSRC = mac/main.swift mac/C64View.swift mac/Audio.swift mac/Joystick.swift
 MACOBJS  = $(patsubst core/%.c,$(MACOBJ)/%.o,$(CORE))
 
 mac: $(MACAPP)
@@ -55,9 +58,15 @@ $(MACAPP): $(SWIFTSRC) mac/bridge.h mac/Info.plist $(MACOBJS)
 	cp mac/Info.plist $@/Contents/Info.plist
 	codesign --force --sign - $@
 
-# öffnet kurz ein Fenster, tippt über Tastenereignisse und prüft die Ausgabe
-mactest: mac
+# öffnet kurz ein Fenster, tippt über Tastenereignisse und prüft die Ausgabe;
+# dann von einer Testdiskette laden, starten, speichern und das Zurückschreiben prüfen
+mactest: mac $(B)/test_d64 $(B)/c64cli
 	$(MACAPP)/Contents/MacOS/C64 --selftest $(B)/fenster.png
+	$(B)/test_d64 $(B)/test.d64
+	$(MACAPP)/Contents/MacOS/C64 -d $(B)/test.d64 --selftest $(B)/fenster-disk.png \
+	  -t 'load"hallo",8\nrun\nsave"neu",8\n' --expect 'LOADING|HALLO VON DISKETTE|SAVING NEU'
+	$(B)/c64cli -d $(B)/test.d64 -t 'LOAD"$$",8\nLIST\n' 2>/dev/null | grep -q '"NEU"'
+	@echo "mactest: alles in Ordnung"
 
 test: all
 	$(B)/test_timing
@@ -65,6 +74,7 @@ test: all
 	$(B)/test_cia
 	$(B)/test_vic
 	$(B)/test_sid
+	$(B)/test_d64
 	$(B)/test_host
 	tests/test_cli.sh
 
