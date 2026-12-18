@@ -39,5 +39,11 @@ printf '\x01\x08\x17\x08\x0a\x00\x99\x20\x22HALLO VOM PRG\x22\x00\x00\x00' > $PR
 check ".prg laden und RUN" "^|HALLO VOM PRG" $CLI -p $PRG -t 'RUN\n'
 check ".prg laden und LIST" '^|10 PRINT "HALLO VOM PRG"' $CLI -p $PRG -t 'LIST\n'
 
+# SID: Ton aus BASIC als WAV, Frequenz nachmessen ($1D45 = 440 Hz)
+$CLI -s 2 -w build/ton.wav \
+    -t 'POKE 54296,15:POKE 54277,0:POKE 54278,240\nPOKE 54273,29:POKE 54272,69:POKE 54276,33\n' \
+    >/dev/null 2>&1
+check "SID: Sägezahn aus BASIC hat 440 Hz" "^OK" python3 -I tests/wavfreq.py build/ton.wav 440
+
 echo "CLI: $fails Fehler"
 [ $fails -eq 0 ]

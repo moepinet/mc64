@@ -1,6 +1,6 @@
 /*
  * c64.h – C64 (PAL): Speicher, Banking über den Prozessorport, ROMs.
- * CPU, CIA 1/2, VIC-II, Tastatur und Joysticks; SID ist noch ein Stummel.
+ * CPU, CIA 1/2, VIC-II, SID, Tastatur und Joysticks.
  */
 #ifndef C64_H
 #define C64_H
@@ -10,11 +10,13 @@
 
 #include "cia6526.h"
 #include "cpu6510.h"
+#include "sid6581.h"
 #include "vic6569.h"
 
 #define C64_PAL_HZ          985248
 #define C64_PAL_LINES       312
 #define C64_PAL_LINE_CYCLES 63
+#define C64_SAMPLE_RATE     44100
 
 enum { C64_IRQ_CIA1 = 1, C64_IRQ_VIC = 2 };
 enum { C64_NMI_CIA2 = 1, C64_NMI_RESTORE = 2 };
@@ -64,7 +66,7 @@ typedef struct c64 {
 
     cia6526 cia1;          /* $DC00: Tastatur, Joysticks, IRQ */
     cia6526 cia2;          /* $DD00: VIC-Bank, serieller Bus, NMI */
-    uint8_t sid[32];       /* SID-Stummel */
+    sid6581 sid;           /* $D400: Klangchip */
 
     uint8_t keys[8];       /* gedrückte Tasten: keys[Spalte] Bit Zeile */
     uint8_t joy[2];        /* Joystick 1 und 2 */

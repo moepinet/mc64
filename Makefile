@@ -1,16 +1,20 @@
 CC       = clang
 CFLAGS  ?= -std=c11 -O2 -Wall -Wextra -pedantic
 B        = build
-CORE     = core/cpu6510.c core/cia6526.c core/vic6569.c core/c64.c core/c64keys.c
-HDRS     = core/cpu6510.h core/cia6526.h core/vic6569.h core/c64.h core/c64keys.h
+CORE     = core/cpu6510.c core/cia6526.c core/vic6569.c core/sid6581.c core/c64.c core/c64keys.c \
+           core/c64host.c
+HDRS     = core/cpu6510.h core/cia6526.h core/vic6569.h core/sid6581.h core/c64.h core/c64keys.h \
+           core/c64host.h
+LDLIBS   = -lm -lpthread
 
-all: $(B)/c64cli $(B)/test_timing $(B)/test_dormann $(B)/test_cia $(B)/test_vic
+all: $(B)/c64cli $(B)/test_timing $(B)/test_dormann $(B)/test_cia $(B)/test_vic $(B)/test_sid \
+     $(B)/test_host
 
 $(B):
 	mkdir -p $(B)
 
 $(B)/c64cli: tools/c64cli.c tools/png.c tools/png.h $(CORE) $(HDRS) | $(B)
-	$(CC) $(CFLAGS) -Icore -Itools -o $@ tools/c64cli.c tools/png.c $(CORE)
+	$(CC) $(CFLAGS) -Icore -Itools -o $@ tools/c64cli.c tools/png.c $(CORE) $(LDLIBS)
 
 $(B)/test_timing: tests/test_timing.c core/cpu6510.c core/cpu6510.h | $(B)
 	$(CC) $(CFLAGS) -Icore -o $@ tests/test_timing.c core/cpu6510.c
@@ -22,16 +26,49 @@ $(B)/test_cia: tests/test_cia.c core/cia6526.c core/cia6526.h | $(B)
 	$(CC) $(CFLAGS) -Icore -o $@ tests/test_cia.c core/cia6526.c
 
 $(B)/test_vic: tests/test_vic.c $(CORE) $(HDRS) | $(B)
-	$(CC) $(CFLAGS) -Icore -o $@ tests/test_vic.c $(CORE)
+	$(CC) $(CFLAGS) -Icore -o $@ tests/test_vic.c $(CORE) $(LDLIBS)
+
+$(B)/test_sid: tests/test_sid.c core/sid6581.c core/sid6581.h | $(B)
+	$(CC) $(CFLAGS) -Icore -o $@ tests/test_sid.c core/sid6581.c $(LDLIBS)
+
+$(B)/test_host: tests/test_host.c $(CORE) $(HDRS) | $(B)
+	$(CC) $(CFLAGS) -Icore -o $@ tests/test_host.c $(CORE) $(LDLIBS)
+
+# macOS-Fenster: nur Command Line Tools (clang, swiftc), kein Xcode
+MACMIN   = 14.0
+ARCH    := $(shell uname -m)
+MACOBJ   = $(B)/mac-obj
+MACAPP   = $(B)/C64.app
+SWIFTSRC = mac/main.swift mac/C64View.swift mac/Audio.swift
+MACOBJS  = $(patsubst core/%.c,$(MACOBJ)/%.o,$(CORE))
+
+mac: $(MACAPP)
+
+$(MACOBJ)/%.o: core/%.c $(HDRS)
+	mkdir -p $(MACOBJ)
+	$(CC) $(CFLAGS) -mmacosx-version-min=$(MACMIN) -c $< -o $@
+
+$(MACAPP): $(SWIFTSRC) mac/bridge.h mac/Info.plist $(MACOBJS)
+	mkdir -p $@/Contents/MacOS
+	swiftc -O -swift-version 5 -target $(ARCH)-apple-macos$(MACMIN) -Icore \
+	  -import-objc-header mac/bridge.h $(SWIFTSRC) $(MACOBJS) -o $@/Contents/MacOS/C64
+	cp mac/Info.plist $@/Contents/Info.plist
+	codesign --force --sign - $@
+
+# öffnet kurz ein Fenster, tippt über Tastenereignisse und prüft die Ausgabe
+mactest: mac
+	$(MACAPP)/Contents/MacOS/C64 --selftest $(B)/fenster.png
 
 test: all
 	$(B)/test_timing
 	$(B)/test_dormann tests/ext/6502_functional_test.bin
 	$(B)/test_cia
 	$(B)/test_vic
+	$(B)/test_sid
+	$(B)/test_host
 	tests/test_cli.sh
 
 clean:
 	rm -rf $(B)
 
-.PHONY: all test clean
+.PHONY: all test clean mac mactest

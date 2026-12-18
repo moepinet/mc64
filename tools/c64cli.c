@@ -1,13 +1,14 @@
 /*
  * c64cli.c – der C64 auf der Kommandozeile (ohne Grafik).
  *
- *   c64cli [-r romdir] [-p datei.prg] [-t text] [-s sekunden] [-o bild.png] [-i]
+ *   c64cli [-r romdir] [-p datei.prg] [-t text] [-s sekunden] [-o bild.png] [-w ton.wav] [-i]
  *
  *   -r  Verzeichnis mit basic, kernal, chargen (Vorgabe: roms)
  *   -p  .prg nach dem Start direkt in den Speicher laden
  *   -t  Text tippen, sobald READY. da ist; \n = RETURN, \e = RUN/STOP,
  *       \w = 1 s warten
  *   -s  ohne -t/-p/-i: so lange laufen; mit -t: danach noch so lange
+ *   -w  den Ton als WAV speichern (16 Bit, mono, 44,1 kHz)
  *   -o  am Ende das letzte fertige Bild als PNG speichern (384 × 272)
  *   -i  interaktiv in Echtzeit im Terminal (Esc = RUN/STOP,
  *       Strg-R = RESTORE, Pfeiltasten = Cursor, F1-F4 = F1/F3/F5/F7,
@@ -101,10 +102,48 @@ static void print_screen(const c64 *m, int ansi)
     printf("+----------------------------------------+\n");
 }
 
+/* ---------- Ton als WAV ---------- */
+
+static FILE *wav;
+static uint32_t wav_samples;
+
+static void put_le(uint8_t *p, uint32_t v, int n)
+{
+    for (int i = 0; i < n; i++) p[i] = (uint8_t)(v >> (8 * i));
+}
+
+static void wav_header(uint32_t samples)
+{
+    uint8_t h[44];
+    memcpy(h, "RIFF", 4);  put_le(h + 4, 36 + samples * 2, 4);
+    memcpy(h + 8, "WAVEfmt ", 8);
+    put_le(h + 16, 16, 4); put_le(h + 20, 1, 2); put_le(h + 22, 1, 2);
+    put_le(h + 24, C64_SAMPLE_RATE, 4); put_le(h + 28, C64_SAMPLE_RATE * 2, 4);
+    put_le(h + 32, 2, 2);  put_le(h + 34, 16, 2);
+    memcpy(h + 36, "data", 4); put_le(h + 40, samples * 2, 4);
+    fseek(wav, 0, SEEK_SET);
+    fwrite(h, 1, sizeof h, wav);
+    fseek(wav, 0, SEEK_END);
+}
+
+static void drain_audio(void)
+{
+    int16_t s[1024];
+    int n;
+    while ((n = sid_read_samples(&machine.sid, s, 1024)) > 0) {
+        if (!wav) continue;
+        uint8_t b[2048];
+        for (int i = 0; i < n; i++) put_le(b + 2 * i, (uint16_t)s[i], 2);
+        fwrite(b, 2, (size_t)n, wav);
+        wav_samples += (uint32_t)n;
+    }
+}
+
 static void run_frame(void)
 {
     typer_frame(&typer, &machine);
     c64_run(&machine, FRAME_CYCLES);
+    drain_audio();
 }
 
 static int save_png(const char *path)
@@ -306,20 +345,21 @@ static int load_prg_file(const char *path)
 
 int main(int argc, char **argv)
 {
-    const char *romdir = "roms", *prg = NULL, *text = NULL, *png = NULL;
+    const char *romdir = "roms", *prg = NULL, *text = NULL, *png = NULL, *wavpath = NULL;
     double seconds = 0;
     int inter = 0, opt;
-    while ((opt = getopt(argc, argv, "r:p:t:s:o:ih")) != -1) {
+    while ((opt = getopt(argc, argv, "r:p:t:s:o:w:ih")) != -1) {
         switch (opt) {
         case 'r': romdir = optarg; break;
         case 'p': prg = optarg; break;
         case 't': text = optarg; break;
         case 's': seconds = atof(optarg); break;
         case 'o': png = optarg; break;
+        case 'w': wavpath = optarg; break;
         case 'i': inter = 1; break;
         default:
             fprintf(stderr, "Aufruf: %s [-r romdir] [-p datei.prg] [-t text] "
-                            "[-s sekunden] [-o bild.png] [-i]\n", argv[0]);
+                            "[-s sekunden] [-o bild.png] [-w ton.wav] [-i]\n", argv[0]);
             return opt == 'h' ? 0 : 2;
         }
     }
@@ -334,10 +374,19 @@ int main(int argc, char **argv)
         return 1;
     }
     c64_reset(&machine);
+    if (wavpath) {
+        wav = fopen(wavpath, "wb");
+        if (!wav) {
+            fprintf(stderr, "%s: kann nicht schreiben\n", wavpath);
+            return 1;
+        }
+        wav_header(0);
+    }
 
     clock_t t0 = clock();
     if (seconds > 0 && !text && !prg && !inter) {
-        c64_run(&machine, (uint64_t)(seconds * C64_PAL_HZ));
+        uint64_t until = (uint64_t)(seconds * C64_PAL_HZ);
+        while (machine.cycle < until && !machine.cpu.jammed) run_frame();
     } else {
         uint64_t limit = 10ULL * C64_PAL_HZ;
         while (machine.cycle < limit && !screen_has_ready(&machine) && !machine.cpu.jammed) {
@@ -366,6 +415,10 @@ int main(int argc, char **argv)
 
     print_screen(&machine, isatty(STDOUT_FILENO));
     if (png && save_png(png) != 0) return 1;
+    if (wav) {
+        wav_header(wav_samples);
+        fclose(wav);
+    }
     const cpu6510 *c = &machine.cpu;
     fprintf(stderr, "%.2f s emuliert (%llu Takte) in %.3f s; PC=$%04X A=%02X X=%02X Y=%02X "
             "S=%02X P=%02X%s\n",

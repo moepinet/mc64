@@ -46,11 +46,8 @@ static uint8_t io_read(const c64 *m, uint16_t a)
     switch ((a >> 8) & 0x0F) {
     case 0x0: case 0x1: case 0x2: case 0x3:
         return vic_peek(&m->vic, a & 0x3F);
-    case 0x4: case 0x5: case 0x6: case 0x7: {
-        uint8_t r = a & 0x1F;
-        if (r == 0x19 || r == 0x1A) return 0xFF;   /* Paddles */
-        return 0x00;                                /* SID: nur schreibbar */
-    }
+    case 0x4: case 0x5: case 0x6: case 0x7:
+        return sid_read(&m->sid, a & 0x1F);
     case 0x8: case 0x9: case 0xA: case 0xB:
         return m->color[a & 0x3FF] & 0x0F;
     case 0xC:
@@ -69,7 +66,7 @@ static void io_write(c64 *m, uint16_t a, uint8_t v)
         vic_write(&m->vic, a & 0x3F, v);
         break;
     case 0x4: case 0x5: case 0x6: case 0x7:
-        m->sid[a & 0x1F] = v;
+        sid_write(&m->sid, a & 0x1F, v);
         break;
     case 0x8: case 0x9: case 0xA: case 0xB:
         m->color[a & 0x3FF] = v & 0x0F;
@@ -192,7 +189,7 @@ void c64_reset(c64 *m)
     vic_init(&m->vic, vic_mem, m, m->color);
     cia_init(&m->cia1, cia1_port, m);
     cia_init(&m->cia2, cia2_port, m);
-    memset(m->sid, 0, sizeof m->sid);
+    sid_init(&m->sid, C64_PAL_HZ, C64_SAMPLE_RATE);
     memset(m->keys, 0, sizeof m->keys);
     m->tod_acc = 0;
     m->port_ddr = 0;
@@ -209,6 +206,7 @@ void c64_tick(c64 *m)
     cpu_step(&m->cpu);                 /* Phase 2: CPU */
     cia_tick(&m->cia1);
     cia_tick(&m->cia2);
+    sid_tick(&m->sid);
     m->tod_acc += 50;
     if (m->tod_acc >= C64_PAL_HZ) {          /* 50-Hz-Netzfrequenz */
         m->tod_acc -= C64_PAL_HZ;

@@ -1,0 +1,394 @@
+/*
+ * c64host.c – der C64 für eine Oberfläche, siehe c64host.h.
+ */
+#include "c64host.h"
+
+#include <pthread.h>
+#include <stdlib.h>
+#include <string.h>
+
+#include "c64.h"
+#include "c64keys.h"
+
+#define HOST_QUEUE   512
+#define HOST_HELD    16
+#define HOST_PIXELS  (C64HOST_W * C64HOST_H)
+#define HOLD_FRAMES  2      /* Taste mindestens so lange gedrückt */
+#define GAP_FRAMES   1      /* danach so lange frei */
+
+enum { EV_KEY, EV_SHIFT, EV_RESTORE };
+
+typedef struct { uint8_t kind, down; int32_t id, key; } host_event;
+typedef struct { int32_t id, key; uint64_t down_frame; } held_key;
+
+struct c64host {
+    c64 m;
+    c64_typer typer;
+    pthread_mutex_t lock;
+
+    host_event q[HOST_QUEUE];       /* Ereignisse der Oberfläche */
+    int qhead, qtail;
+
+    held_key held[HOST_HELD];       /* gedrückte Tasten des Rechners */
+    int nheld;
+    int host_shift;
+    uint8_t matrix[8];              /* davon gesetzte Matrixbits */
+    uint64_t key_free[64];          /* Taste ab diesem Bild wieder frei */
+    int restore_down;
+    uint64_t restore_frame;
+
+    uint8_t *prg;                   /* wartendes Programm */
+    size_t prg_len;
+    int prg_run;
+
+    uint64_t frame, vic_frames;
+    int ready_seen;
+
+    /* Dreifachpuffer: work schreibt die Emulation, front liest die Oberfläche */
+    uint8_t *work, *ready, *front;
+    uint64_t seq, ready_seq, front_seq;
+    uint8_t pal[16][4];
+    uint8_t pixels[3][HOST_PIXELS * 4];
+};
+
+/* ---------- Tasten ---------- */
+
+static void update_matrix(c64host *h)
+{
+    uint8_t want[8] = { 0 };
+    int forced = 0, forbid = 0;
+    for (int i = 0; i < h->nheld; i++) {
+        int k = h->held[i].key;
+        int mk = k & 0x3F;
+        want[mk >> 3] |= (uint8_t)(1 << (mk & 7));
+        if (k & C64_SHIFTED) forced = 1;
+        if (k & C64HOST_NOSHIFT) forbid = 1;
+    }
+    if (forced || (h->host_shift && !forbid))
+        want[C64K_LSHIFT >> 3] |= (uint8_t)(1 << (C64K_LSHIFT & 7));
+    for (int col = 0; col < 8; col++) {
+        uint8_t diff = want[col] ^ h->matrix[col];
+        for (int row = 0; diff; row++, diff >>= 1)
+            if (diff & 1) c64_key(&h->m, C64_KEY(col, row), (want[col] >> row) & 1);
+        h->matrix[col] = want[col];
+    }
+}
+
+static int find_held(const c64host *h, int id)
+{
+    for (int i = 0; i < h->nheld; i++)
+        if (h->held[i].id == id) return i;
+    return -1;
+}
+
+/* Arbeitet die Warteschlange ab, solange die Zeitregeln es erlauben.
+ * Ein Ereignis, das warten muss, hält alle späteren auf. */
+static void process_events(c64host *h)
+{
+    while (h->qhead != h->qtail) {
+        const host_event *e = &h->q[h->qhead];
+        if (e->kind == EV_KEY && e->down) {
+            if (find_held(h, e->id) < 0 && h->nheld < HOST_HELD) {
+                if (h->frame < h->key_free[e->key & 0x3F]) return;
+                h->held[h->nheld++] = (held_key){ e->id, e->key, h->frame };
+                update_matrix(h);
+            }
+        } else if (e->kind == EV_KEY) {
+            int i = find_held(h, e->id);
+            if (i >= 0) {
+                if (h->frame < h->held[i].down_frame + HOLD_FRAMES) return;
+                h->key_free[h->held[i].key & 0x3F] = h->frame + GAP_FRAMES;
+                h->held[i] = h->held[--h->nheld];
+                update_matrix(h);
+            }
+        } else if (e->kind == EV_SHIFT) {
+            h->host_shift = e->down;
+            update_matrix(h);
+        } else if (e->down) {               /* RESTORE */
+            if (!h->restore_down) {
+                c64_restore(&h->m, 1);
+                h->restore_down = 1;
+                h->restore_frame = h->frame;
+            }
+        } else if (h->restore_down) {
+            if (h->frame < h->restore_frame + HOLD_FRAMES) return;
+            c64_restore(&h->m, 0);
+            h->restore_down = 0;
+        }
+        h->qhead = (h->qhead + 1) % HOST_QUEUE;
+    }
+}
+
+static void push_event(c64host *h, int kind, int id, int key, int down)
+{
+    pthread_mutex_lock(&h->lock);
+    int next = (h->qtail + 1) % HOST_QUEUE;
+    if (next != h->qhead) {
+        h->q[h->qtail] = (host_event){ (uint8_t)kind, (uint8_t)(down != 0), id, key };
+        h->qtail = next;
+    }
+    pthread_mutex_unlock(&h->lock);
+}
+
+void c64host_key(c64host *h, int id, int key, int down)
+{
+    if (down && (key < 0 || (key & 0x3F) != (key & 0xFF))) return;
+    push_event(h, EV_KEY, id, key, down);
+}
+
+void c64host_shift(c64host *h, int down)
+{
+    push_event(h, EV_SHIFT, 0, 0, down);
+}
+
+void c64host_restore(c64host *h, int down)
+{
+    push_event(h, EV_RESTORE, 0, 0, down);
+}
+
+static void release_all_locked(c64host *h)
+{
+    h->qhead = h->qtail = 0;
+    h->nheld = 0;
+    h->host_shift = 0;
+    update_matrix(h);
+    if (h->restore_down) {
+        c64_restore(&h->m, 0);
+        h->restore_down = 0;
+    }
+}
+
+void c64host_release_all(c64host *h)
+{
+    pthread_mutex_lock(&h->lock);
+    release_all_locked(h);
+    pthread_mutex_unlock(&h->lock);
+}
+
+/* ---------- Bildschirm ---------- */
+
+static int screen_has_ready(const c64 *m)
+{
+    static const uint8_t ready[] = { 0x12, 0x05, 0x01, 0x04, 0x19, 0x2E };  /* READY. */
+    const uint8_t *s = &m->ram[c64_screen_addr(m)];
+    for (int i = 0; i + (int)sizeof ready <= 1000; i++)
+        if (memcmp(&s[i], ready, sizeof ready) == 0) return 1;
+    return 0;
+}
+
+static char screen_ascii(uint8_t code, int lowercase)
+{
+    code &= 0x7F;
+    if (code == 0x00) return '@';
+    if (code < 0x1B) return (char)((lowercase ? 'a' : 'A') + code - 1);
+    if (code < 0x20) return "[#]^_"[code - 0x1B];      /* # = Pfund */
+    if (code < 0x40) return (char)code;
+    if (lowercase && code >= 0x41 && code <= 0x5A) return (char)('A' + code - 0x41);
+    if (code == 0x60) return ' ';
+    return '~';                                         /* Grafikzeichen */
+}
+
+void c64host_screen_text(c64host *h, char *out, size_t len)
+{
+    if (!out || len == 0) return;
+    pthread_mutex_lock(&h->lock);
+    const uint8_t *s = &h->m.ram[c64_screen_addr(&h->m)];
+    int lowercase = (h->m.vic.reg[0x18] & 0x02) != 0;
+    size_t n = 0;
+    for (int row = 0; row < 25; row++) {
+        for (int col = 0; col < 40 && n + 1 < len; col++)
+            out[n++] = screen_ascii(s[row * 40 + col], lowercase);
+        if (n + 1 < len) out[n++] = '\n';
+    }
+    out[n] = 0;
+    pthread_mutex_unlock(&h->lock);
+}
+
+/* ---------- Emulation ---------- */
+
+static void publish_frame(c64host *h)
+{
+    const uint8_t *fb = vic_frame(&h->m.vic);
+    uint8_t *dst = h->work;
+    for (int y = 0; y < C64HOST_H; y++) {
+        const uint8_t *src = fb + (VIC_VIEW_Y0 + y) * VIC_LINE_PIXELS + VIC_VIEW_X0;
+        for (int x = 0; x < C64HOST_W; x++, dst += 4) memcpy(dst, h->pal[src[x] & 15], 4);
+    }
+    uint8_t *t = h->ready;
+    h->ready = h->work;
+    h->work = t;
+    h->ready_seq = ++h->seq;
+}
+
+static void frame_done(c64host *h)
+{
+    h->frame++;
+    publish_frame(h);
+    process_events(h);
+    typer_frame(&h->typer, &h->m);
+    h->ready_seen = screen_has_ready(&h->m);
+    if (h->prg && h->ready_seen) {
+        uint16_t start, end;
+        if (c64_load_prg(&h->m, h->prg, h->prg_len, &start, &end) == 0 &&
+            h->prg_run && start == 0x0801)
+            typer_push_text(&h->typer, "RUN\r");
+        free(h->prg);
+        h->prg = NULL;
+    }
+}
+
+int c64host_render(c64host *h, float *out, int n)
+{
+    int16_t tmp[256];
+    int got = 0;
+    pthread_mutex_lock(&h->lock);
+    process_events(h);
+    while (got < n) {
+        int want = n - got < 256 ? n - got : 256;
+        int r = sid_read_samples(&h->m.sid, tmp, want);
+        if (r == 0) {
+            c64_run(&h->m, 64);
+            if (h->m.vic.frames != h->vic_frames) {
+                h->vic_frames = h->m.vic.frames;
+                frame_done(h);
+            }
+            continue;
+        }
+        if (out)
+            for (int i = 0; i < r; i++) out[got + i] = (float)tmp[i] * (1.0f / 32768.0f);
+        got += r;
+    }
+    pthread_mutex_unlock(&h->lock);
+    return got;
+}
+
+/* ---------- Verwaltung ---------- */
+
+c64host *c64host_create(void)
+{
+    c64host *h = calloc(1, sizeof *h);
+    if (!h) return NULL;
+    pthread_mutex_init(&h->lock, NULL);
+    c64_init(&h->m);
+    typer_init(&h->typer);
+    for (int i = 0; i < 16; i++) {
+        memcpy(h->pal[i], vic_palette[i], 3);
+        h->pal[i][3] = 255;
+    }
+    h->work = h->pixels[0];
+    h->ready = h->pixels[1];
+    h->front = h->pixels[2];
+    return h;
+}
+
+void c64host_destroy(c64host *h)
+{
+    if (!h) return;
+    pthread_mutex_destroy(&h->lock);
+    free(h->prg);
+    free(h);
+}
+
+static void reset_locked(c64host *h)
+{
+    release_all_locked(h);
+    memset(h->key_free, 0, sizeof h->key_free);
+    memset(h->matrix, 0, sizeof h->matrix);
+    c64_reset(&h->m);
+    typer_init(&h->typer);
+    h->vic_frames = h->m.vic.frames;
+    h->ready_seen = 0;
+}
+
+int c64host_load_roms(c64host *h, const char *dir, char *err, size_t errlen)
+{
+    char info[512];
+    pthread_mutex_lock(&h->lock);
+    int rc = c64_load_roms(&h->m, dir, err, errlen, info, sizeof info);
+    if (rc == 0) reset_locked(h);
+    pthread_mutex_unlock(&h->lock);
+    return rc;
+}
+
+void c64host_reset(c64host *h)
+{
+    pthread_mutex_lock(&h->lock);
+    reset_locked(h);
+    free(h->prg);
+    h->prg = NULL;
+    pthread_mutex_unlock(&h->lock);
+}
+
+int c64host_paste(c64host *h, const char *utf8)
+{
+    const unsigned char *s = (const unsigned char *)utf8;
+    int n = 0;
+    pthread_mutex_lock(&h->lock);
+    while (*s) {
+        int key = -1;
+        if (s[0] == '\r' && s[1] == '\n') {
+            key = C64K_RETURN;
+            s += 2;
+        } else if (s[0] == 0xC2 && s[1] == 0xA3) {   /* £ */
+            key = C64K_POUND;
+            s += 2;
+        } else if (*s >= 0x80) {                      /* übriges Nicht-ASCII überspringen */
+            s++;
+            while ((*s & 0xC0) == 0x80) s++;
+        } else {
+            key = c64_ascii_key(*s);
+            s++;
+        }
+        if (key < 0) continue;
+        if (!typer_push_key(&h->typer, key)) break;
+        n++;
+    }
+    pthread_mutex_unlock(&h->lock);
+    return n;
+}
+
+int c64host_load_prg(c64host *h, const uint8_t *data, size_t len, int run)
+{
+    if (!data || len < 3) return -1;
+    uint8_t *copy = malloc(len);
+    if (!copy) return -1;
+    memcpy(copy, data, len);
+    pthread_mutex_lock(&h->lock);
+    free(h->prg);
+    h->prg = copy;
+    h->prg_len = len;
+    h->prg_run = run;
+    pthread_mutex_unlock(&h->lock);
+    return 0;
+}
+
+const uint8_t *c64host_frame(c64host *h, uint64_t *seq)
+{
+    pthread_mutex_lock(&h->lock);
+    if (h->ready_seq != h->front_seq) {
+        uint8_t *t = h->front;
+        h->front = h->ready;
+        h->ready = t;
+        h->front_seq = h->ready_seq;
+    }
+    if (seq) *seq = h->front_seq;
+    const uint8_t *p = h->front;
+    pthread_mutex_unlock(&h->lock);
+    return p;
+}
+
+int c64host_ready(c64host *h)
+{
+    pthread_mutex_lock(&h->lock);
+    int r = h->ready_seen;
+    pthread_mutex_unlock(&h->lock);
+    return r;
+}
+
+uint64_t c64host_frames(c64host *h)
+{
+    pthread_mutex_lock(&h->lock);
+    uint64_t f = h->frame;
+    pthread_mutex_unlock(&h->lock);
+    return f;
+}
