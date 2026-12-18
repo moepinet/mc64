@@ -97,18 +97,10 @@ static uint8_t io_read(const c64 *m, uint16_t a)
     }
     case 0x8: case 0x9: case 0xA: case 0xB:
         return m->color[a & 0x3FF] & 0x0F;
-    case 0xC: {
-        uint8_t r = a & 0x0F;
-        if (r <= 0x01) return 0xFF;                 /* Tastatur: keine Taste */
-        if (r == 0x0D) return 0x00;                 /* keine Interrupts */
-        return m->cia1[r];
-    }
-    case 0xD: {
-        uint8_t r = a & 0x0F;
-        if (r == 0x00) return (uint8_t)((m->cia2[0] & m->cia2[2]) | (uint8_t)~m->cia2[2]);
-        if (r == 0x0D) return 0x00;
-        return m->cia2[r];
-    }
+    case 0xC:
+        return cia_peek(&m->cia1, a & 0x0F);
+    case 0xD:
+        return cia_peek(&m->cia2, a & 0x0F);
     default:
         return 0xFF;                                /* I/O 1/2: offen */
     }
@@ -127,10 +119,10 @@ static void io_write(c64 *m, uint16_t a, uint8_t v)
         m->color[a & 0x3FF] = v & 0x0F;
         break;
     case 0xC:
-        m->cia1[a & 0x0F] = v;
+        cia_write(&m->cia1, a & 0x0F, v);
         break;
     case 0xD:
-        m->cia2[a & 0x0F] = v;
+        cia_write(&m->cia2, a & 0x0F, v);
         break;
     default:
         break;
@@ -152,8 +144,10 @@ static uint8_t bus_read(void *ctx, uint16_t a)
         break;
     case 0xD:
         if (m->bank & 0x03) {
-            if (m->bank & 0x04) return io_read(m, a);
-            return m->chargen[a & 0x0FFF];
+            if (!(m->bank & 0x04)) return m->chargen[a & 0x0FFF];
+            if ((a & 0x0F00) == 0x0C00) return cia_read(&m->cia1, a & 0x0F);
+            if ((a & 0x0F00) == 0x0D00) return cia_read(&m->cia2, a & 0x0F);
+            return io_read(m, a);
         }
         break;
     case 0xE: case 0xF:
@@ -187,6 +181,39 @@ uint8_t c64_peek(const c64 *m, uint16_t a)
     return bus_read((void *)m, a);
 }
 
+/* ---------- Ports der CIAs ---------- */
+
+/* CIA1: Tastaturmatrix zwischen PA (Spalten) und PB (Zeilen),
+ * Joystick 2 an PA, Joystick 1 an PB. Eine gedrückte Taste verbindet ihre
+ * Spalten- und Zeilenleitung: ist eine davon 0, sind beide 0. */
+static uint8_t cia1_port(void *ctx, int port, uint8_t pa, uint8_t pb)
+{
+    const c64 *m = ctx;
+    uint8_t pa_eff = (uint8_t)(pa & ~m->joy[1]);
+    uint8_t pb_eff = (uint8_t)(pb & ~m->joy[0]);
+    uint8_t ext = 0xFF;
+    for (int col = 0; col < 8; col++) {
+        uint8_t rows = m->keys[col];
+        if (!rows) continue;
+        if (port == 1) {
+            if (!(pa_eff & (1 << col))) ext &= (uint8_t)~rows;
+        } else {
+            if (rows & ~pb_eff) ext &= (uint8_t)~(1 << col);
+        }
+    }
+    return (uint8_t)(ext & ~m->joy[port == 0 ? 1 : 0]);
+}
+
+/* CIA2: serieller Bus. Ausgänge PA3-5 gehen invertiert auf den Bus,
+ * PA6 (CLK IN) und PA7 (DATA IN) lesen die Leitungen. Ohne Geräte zieht
+ * nur der C64 selbst die Leitungen auf 0. */
+static uint8_t cia2_port(void *ctx, int port, uint8_t pa, uint8_t pb)
+{
+    (void)ctx; (void)pb;
+    if (port == 1) return 0xFF;
+    return (uint8_t)(0x3F | ((pa & 0x10) ? 0 : 0x40) | ((pa & 0x20) ? 0 : 0x80));
+}
+
 /* ---------- Maschine ---------- */
 
 void c64_init(c64 *m)
@@ -201,9 +228,11 @@ void c64_reset(c64 *m)
     for (unsigned i = 0; i < sizeof m->ram; i++) m->ram[i] = (i & 0x40) ? 0xFF : 0x00;
     memset(m->color, 0, sizeof m->color);
     memset(m->vic, 0, sizeof m->vic);
-    memset(m->cia1, 0, sizeof m->cia1);
-    memset(m->cia2, 0, sizeof m->cia2);
+    cia_init(&m->cia1, cia1_port, m);
+    cia_init(&m->cia2, cia2_port, m);
     memset(m->sid, 0, sizeof m->sid);
+    memset(m->keys, 0, sizeof m->keys);
+    m->tod_acc = 0;
     m->port_ddr = 0;
     m->port_data = 0;
     port_update(m);
@@ -218,9 +247,64 @@ void c64_reset(c64 *m)
 
 void c64_tick(c64 *m)
 {
-    cpu_tick(&m->cpu);
+    cpu_step(&m->cpu);
+    cia_tick(&m->cia1);
+    cia_tick(&m->cia2);
     vic_tick(m);
+    m->tod_acc += 50;
+    if (m->tod_acc >= C64_PAL_HZ) {          /* 50-Hz-Netzfrequenz */
+        m->tod_acc -= C64_PAL_HZ;
+        cia_tod_pulse(&m->cia1);
+        cia_tod_pulse(&m->cia2);
+    }
+    cpu_set_irq(&m->cpu, C64_IRQ_CIA1, m->cia1.irq);
+    cpu_set_nmi(&m->cpu, C64_NMI_CIA2, m->cia2.irq);
+    cpu_end_cycle(&m->cpu);
     m->cycle++;
+}
+
+void c64_key(c64 *m, int key, int down)
+{
+    if (key < 0 || key > 63) return;
+    uint8_t bit = (uint8_t)(1 << (key & 7));
+    if (down) m->keys[key >> 3] |= bit; else m->keys[key >> 3] &= (uint8_t)~bit;
+}
+
+void c64_restore(c64 *m, int down)
+{
+    cpu_set_nmi(&m->cpu, C64_NMI_RESTORE, down);
+}
+
+void c64_joystick(c64 *m, int port, uint8_t bits)
+{
+    if (port == 1 || port == 2) m->joy[port - 1] = bits & 0x1F;
+}
+
+int c64_load_prg(c64 *m, const uint8_t *data, size_t len, uint16_t *start, uint16_t *end)
+{
+    if (len < 3) return -1;
+    uint32_t s = (uint32_t)(data[0] | data[1] << 8);
+    uint32_t e = s + (uint32_t)(len - 2);
+    if (e > 0x10000) return -1;
+    memcpy(&m->ram[s], data + 2, len - 2);
+    if (s == (uint32_t)(m->ram[0x2B] | m->ram[0x2C] << 8)) {
+        /* Ende des Programms = Beginn der Variablen (VARTAB, ARYTAB, STREND) */
+        for (int p = 0x2D; p <= 0x31; p += 2) {
+            m->ram[p] = (uint8_t)(e & 0xFF);
+            m->ram[p + 1] = (uint8_t)(e >> 8);
+        }
+    }
+    m->ram[0xAE] = (uint8_t)(e & 0xFF);       /* Ende des Ladens, wie KERNAL */
+    m->ram[0xAF] = (uint8_t)(e >> 8);
+    if (start) *start = (uint16_t)s;
+    if (end) *end = (uint16_t)e;
+    return 0;
+}
+
+uint16_t c64_screen_addr(const c64 *m)
+{
+    uint16_t bank = (uint16_t)((~cia_pa_out(&m->cia2) & 0x03) * 0x4000);
+    return (uint16_t)(bank + (m->vic[0x18] >> 4) * 0x0400);
 }
 
 void c64_run(c64 *m, uint64_t cycles)

@@ -1,21 +1,36 @@
 /*
- * c64cli.c – startet den C64 ohne Grafik und gibt den Bildschirmspeicher
- * ($0400) als Text aus.
+ * c64cli.c – der C64 auf der Kommandozeile (ohne Grafik).
  *
- *   c64cli [-r romverzeichnis] [-s sekunden]
+ *   c64cli [-r romdir] [-p datei.prg] [-t text] [-s sekunden] [-i]
  *
- * Ohne -s läuft er, bis "READY." auf dem Bildschirm steht (höchstens 10 s
- * emulierte Zeit), dann noch eine halbe Sekunde weiter.
+ *   -r  Verzeichnis mit basic, kernal, chargen (Vorgabe: roms)
+ *   -p  .prg nach dem Start direkt in den Speicher laden
+ *   -t  Text tippen, sobald READY. da ist; \n = RETURN, \e = RUN/STOP,
+ *       \w = 1 s warten
+ *   -s  ohne -t/-p/-i: so lange laufen; mit -t: danach noch so lange
+ *   -i  interaktiv in Echtzeit im Terminal (Esc = RUN/STOP,
+ *       Strg-R = RESTORE, Pfeiltasten = Cursor, F1-F4 = F1/F3/F5/F7,
+ *       Strg-C = Ende)
+ *
+ * Am Ende wird der Bildschirmspeicher als Text ausgegeben.
  */
 #include "c64.h"
+#include "c64keys.h"
 
+#include <signal.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <termios.h>
 #include <time.h>
 #include <unistd.h>
 
+#define FRAME_CYCLES (C64_PAL_LINES * C64_PAL_LINE_CYCLES)
+
 static c64 machine;
+static c64_typer typer;
+
+/* ---------- Bildschirm ---------- */
 
 /* Bildschirmcode -> UTF-8 */
 static const char *screen_char(uint8_t code, int lowercase, char buf[2])
@@ -49,55 +64,251 @@ static const char *screen_char(uint8_t code, int lowercase, char buf[2])
     }
 }
 
+static const uint8_t *screen_ram(const c64 *m)
+{
+    return &m->ram[c64_screen_addr(m)];
+}
+
 static int screen_has_ready(const c64 *m)
 {
     static const uint8_t ready[] = { 0x12, 0x05, 0x01, 0x04, 0x19, 0x2E };  /* READY. */
+    const uint8_t *s = screen_ram(m);
     for (int i = 0; i + (int)sizeof ready <= 1000; i++) {
-        if (memcmp(&m->ram[0x0400 + i], ready, sizeof ready) == 0) return 1;
+        if (memcmp(&s[i], ready, sizeof ready) == 0) return 1;
     }
     return 0;
 }
 
-static void print_screen(const c64 *m)
+static void print_screen(const c64 *m, int ansi)
 {
-    int tty = isatty(STDOUT_FILENO);
     int lowercase = (m->vic[0x18] & 0x02) != 0;
+    const uint8_t *s = screen_ram(m);
     char buf[2];
     printf("+----------------------------------------+\n");
     for (int row = 0; row < 25; row++) {
         putchar('|');
         for (int col = 0; col < 40; col++) {
-            uint8_t code = m->ram[0x0400 + row * 40 + col];
-            int rev = code & 0x80;
-            const char *s = screen_char(code, lowercase, buf);
-            if (rev && !tty) s = (code & 0x7F) == 0x20 ? "█" : s;
-            if (rev && tty) printf("\033[7m%s\033[0m", s);
-            else fputs(s, stdout);
+            uint8_t code = s[row * 40 + col];
+            const char *ch = screen_char(code, lowercase, buf);
+            if ((code & 0x80) && ansi) printf("\033[7m%s\033[0m", ch);
+            else if (code & 0x80) fputs((code & 0x7F) == 0x20 ? "█" : ch, stdout);
+            else fputs(ch, stdout);
         }
         printf("|\n");
     }
     printf("+----------------------------------------+\n");
 }
 
+static void run_frame(void)
+{
+    typer_frame(&typer, &machine);
+    c64_run(&machine, FRAME_CYCLES);
+}
+
+/* ---------- interaktiv ---------- */
+
+static struct termios saved_tio;
+static int raw_active;
+
+static void raw_off(void)
+{
+    if (!raw_active) return;
+    tcsetattr(STDIN_FILENO, TCSAFLUSH, &saved_tio);
+    printf("\033[?25h\n");
+    fflush(stdout);
+    raw_active = 0;
+}
+
+static void on_signal(int sig)
+{
+    raw_off();
+    signal(sig, SIG_DFL);
+    raise(sig);
+}
+
+static int raw_on(void)
+{
+    struct termios t;
+    if (tcgetattr(STDIN_FILENO, &saved_tio) != 0) return -1;
+    t = saved_tio;
+    t.c_lflag &= (tcflag_t)~(ECHO | ICANON | ISIG | IEXTEN);
+    t.c_iflag &= (tcflag_t)~(IXON | ICRNL | INLCR | BRKINT | ISTRIP);
+    t.c_cc[VMIN] = 0;
+    t.c_cc[VTIME] = 0;
+    if (tcsetattr(STDIN_FILENO, TCSAFLUSH, &t) != 0) return -1;
+    raw_active = 1;
+    atexit(raw_off);
+    signal(SIGTERM, on_signal);
+    signal(SIGHUP, on_signal);
+    return 0;
+}
+
+static double now_s(void)
+{
+    struct timespec ts;
+    clock_gettime(CLOCK_MONOTONIC, &ts);
+    return (double)ts.tv_sec + ts.tv_nsec / 1e9;
+}
+
+/* Eingabe lesen; gibt 0 zurück, wenn beendet werden soll. */
+static int handle_input(int *restore_frames)
+{
+    unsigned char buf[64];
+    ssize_t n = read(STDIN_FILENO, buf, sizeof buf);
+    for (ssize_t i = 0; i < n; i++) {
+        unsigned char ch = buf[i];
+        if (ch == 0x03) return 0;                       /* Strg-C */
+        if (ch == 0x12) {                               /* Strg-R */
+            c64_restore(&machine, 1);
+            *restore_frames = 2;
+            continue;
+        }
+        if (ch == 0x1B && i + 1 < n && (buf[i + 1] == '[' || buf[i + 1] == 'O')) {
+            /* Steuerfolge: ESC [ Zahl ; Zahl Endzeichen */
+            ssize_t j = i + 2;
+            int num = 0, key = -1;
+            while (j < n && ((buf[j] >= '0' && buf[j] <= '9') || buf[j] == ';')) {
+                if (buf[j] == ';') num = 0; else num = num * 10 + (buf[j] - '0');
+                j++;
+            }
+            if (j >= n) break;                          /* unvollständig */
+            i = j;
+            switch (buf[j]) {
+            case 'A': key = C64K_CRSR_DOWN | C64_SHIFTED; break;
+            case 'B': key = C64K_CRSR_DOWN; break;
+            case 'C': key = C64K_CRSR_RIGHT; break;
+            case 'D': key = C64K_CRSR_RIGHT | C64_SHIFTED; break;
+            case 'H': key = C64K_HOME; break;
+            case 'F': key = C64K_HOME | C64_SHIFTED; break;   /* Ende = CLR */
+            case 'P': key = C64K_F1; break;
+            case 'Q': key = C64K_F3; break;
+            case 'R': key = C64K_F5; break;
+            case 'S': key = C64K_F7; break;
+            case '~':
+                switch (num) {
+                case 1: case 7: key = C64K_HOME; break;
+                case 4: case 8: key = C64K_HOME | C64_SHIFTED; break;
+                case 2: key = C64K_DEL | C64_SHIFTED; break;      /* Einfg = INST */
+                case 3: key = C64K_DEL; break;
+                case 11: key = C64K_F1; break;
+                case 12: key = C64K_F3; break;
+                case 13: key = C64K_F5; break;
+                case 14: key = C64K_F7; break;
+                default: break;
+                }
+                break;
+            default: break;
+            }
+            if (key >= 0) typer_push_key(&typer, key);
+            continue;
+        }
+        if (ch == 0x1B) {                               /* Esc allein */
+            typer_push_key(&typer, C64K_RUNSTOP);
+            continue;
+        }
+        int key = c64_ascii_key(ch);
+        if (key >= 0) typer_push_key(&typer, key);
+    }
+    return 1;
+}
+
+static void interactive(void)
+{
+    if (raw_on() != 0) {
+        fprintf(stderr, "Kein Terminal für -i\n");
+        return;
+    }
+    printf("\033[2J\033[?25l");
+    uint8_t last[1000] = {0};
+    int first = 1, restore_frames = 0;
+    double frame_s = (double)FRAME_CYCLES / C64_PAL_HZ;
+    double next = now_s();
+    for (;;) {
+        if (!handle_input(&restore_frames)) break;
+        if (restore_frames > 0 && --restore_frames == 0) c64_restore(&machine, 0);
+        run_frame();
+        const uint8_t *s = screen_ram(&machine);
+        if (first || memcmp(last, s, sizeof last) != 0) {
+            memcpy(last, s, sizeof last);
+            first = 0;
+            printf("\033[H");
+            print_screen(&machine, 1);
+            printf(" Esc = RUN/STOP  Strg-R = RESTORE  Strg-C = Ende\n");
+            fflush(stdout);
+        }
+        next += frame_s;
+        double wait = next - now_s();
+        if (wait > 0) {
+            struct timespec ts = { (time_t)wait, (long)((wait - (time_t)wait) * 1e9) };
+            nanosleep(&ts, NULL);
+        } else if (wait < -0.2) {
+            next = now_s();                              /* zu weit hinterher */
+        }
+    }
+    raw_off();
+}
+
+/* ---------- Hauptprogramm ---------- */
+
+/* "\n", "\r" und "\\" im Text von -t auflösen */
+static void unescape(const char *in, char *out, size_t outlen)
+{
+    size_t o = 0;
+    for (; *in && o + 1 < outlen; in++) {
+        if (in[0] == '\\' && in[1]) {
+            in++;
+            out[o++] = (*in == 'n' || *in == 'r') ? '\n' : (*in == 'e') ? 0x1B
+                     : (*in == 'w') ? 0x01 : *in;
+        } else {
+            out[o++] = *in;
+        }
+    }
+    out[o] = 0;
+}
+
+static int load_prg_file(const char *path)
+{
+    static uint8_t buf[65536 + 2];
+    FILE *f = fopen(path, "rb");
+    if (!f) {
+        fprintf(stderr, "%s: nicht lesbar\n", path);
+        return -1;
+    }
+    size_t n = fread(buf, 1, sizeof buf, f);
+    fclose(f);
+    uint16_t start, end;
+    if (c64_load_prg(&machine, buf, n, &start, &end) != 0) {
+        fprintf(stderr, "%s: kein gültiges .prg\n", path);
+        return -1;
+    }
+    fprintf(stderr, "%s geladen: $%04X-$%04X\n", path, start, (unsigned)(end - 1));
+    return 0;
+}
+
 int main(int argc, char **argv)
 {
-    const char *romdir = "roms";
+    const char *romdir = "roms", *prg = NULL, *text = NULL;
     double seconds = 0;
-    int opt;
-    while ((opt = getopt(argc, argv, "r:s:h")) != -1) {
+    int inter = 0, opt;
+    while ((opt = getopt(argc, argv, "r:p:t:s:ih")) != -1) {
         switch (opt) {
         case 'r': romdir = optarg; break;
+        case 'p': prg = optarg; break;
+        case 't': text = optarg; break;
         case 's': seconds = atof(optarg); break;
+        case 'i': inter = 1; break;
         default:
-            fprintf(stderr, "Aufruf: %s [-r romverzeichnis] [-s sekunden]\n", argv[0]);
+            fprintf(stderr, "Aufruf: %s [-r romdir] [-p datei.prg] [-t text] "
+                            "[-s sekunden] [-i]\n", argv[0]);
             return opt == 'h' ? 0 : 2;
         }
     }
 
     c64_init(&machine);
+    typer_init(&typer);
     char err[512], info[512];
     int rc = c64_load_roms(&machine, romdir, err, sizeof err, info, sizeof info);
-    fputs(info, stderr);
+    if (!inter) fputs(info, stderr);
     if (rc != 0) {
         fprintf(stderr, "ROMs: %s\n", err);
         return 1;
@@ -105,18 +316,35 @@ int main(int argc, char **argv)
     c64_reset(&machine);
 
     clock_t t0 = clock();
-    if (seconds > 0) {
+    if (seconds > 0 && !text && !prg && !inter) {
         c64_run(&machine, (uint64_t)(seconds * C64_PAL_HZ));
     } else {
         uint64_t limit = 10ULL * C64_PAL_HZ;
         while (machine.cycle < limit && !screen_has_ready(&machine) && !machine.cpu.jammed) {
-            c64_run(&machine, C64_PAL_LINES * C64_PAL_LINE_CYCLES);   /* ein Bild */
+            run_frame();
         }
-        if (screen_has_ready(&machine)) c64_run(&machine, C64_PAL_HZ / 2);
+        if (prg && load_prg_file(prg) != 0) return 1;
+        if (text) {
+            char buf[4096];
+            unescape(text, buf, sizeof buf);
+            for (const char *q = buf; *q; q++) {
+                if (*q == 0x01) { typer_push_key(&typer, C64_TYPER_PAUSE); continue; }
+                char one[2] = { *q, 0 };
+                typer_push_text(&typer, one);
+            }
+            while (typer_busy(&typer) && !machine.cpu.jammed) run_frame();
+        }
+        if (inter) {
+            interactive();
+            return 0;
+        }
+        uint64_t settle = (uint64_t)((seconds > 0 ? seconds : (text ? 1.0 : 0.5)) * C64_PAL_HZ);
+        uint64_t until = machine.cycle + settle;
+        while (machine.cycle < until && !machine.cpu.jammed) run_frame();
     }
     double host = (double)(clock() - t0) / CLOCKS_PER_SEC;
 
-    print_screen(&machine);
+    print_screen(&machine, isatty(STDOUT_FILENO));
     const cpu6510 *c = &machine.cpu;
     fprintf(stderr, "%.2f s emuliert (%llu Takte) in %.3f s; PC=$%04X A=%02X X=%02X Y=%02X "
             "S=%02X P=%02X%s\n",

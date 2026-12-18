@@ -35,20 +35,30 @@ Der Kern ist portables C (C11) ohne Abhängigkeiten; die App kommt später in Sw
 
 ## Stand (18.12.2026)
 
-Etappe 1 fertig: Takttabelle aller 151 Opcodes, Interrupt-/RDY-Tests und der
-Dormann-Test laufen durch. Mit den Original-ROMs (901226-01, 901227-03, 901225-01)
-erscheinen Startmeldung, „38911 BASIC BYTES FREE“ und `READY.`.
-Nächste Etappe: 2 (CIA und Tastatur).
+- Etappe 1 fertig (Commit 0ad63d6): CPU mit Takttabelle, Interrupt-/RDY-Tests und
+  Dormann-Test; mit den Original-ROMs erscheint `READY.`.
+- Etappe 2 fertig: CIA 1/2 (Timer, Interrupts, TOD-Uhr, Ports), Tastaturmatrix,
+  Joystick-Leitungen, RESTORE (NMI). BASIC ist über die Kommandozeile bedienbar,
+  `.prg` wird direkt in den Speicher geladen. Offen: feine CIA-Grenzfälle gegen
+  Wolfgang Lorenz' Testsuite prüfen (braucht Download und Zustimmung, sinnvoll ab
+  Etappe 5); das Schieberegister kann nur senden.
+- Nächste Etappe: 3 (VIC-II).
 
 ## Aufbau
 
 - `core/cpu6510.[ch]` – CPU, ein Takt pro `cpu_tick()`.
-- `core/c64.[ch]` – Speicher, Banking, ROMs, vorläufige Stummel für VIC-II/CIA/SID.
+- `core/cia6526.[ch]` – CIA 6526, ein Takt pro `cia_tick()`.
+- `core/c64.[ch]` – Speicher, Banking, ROMs, Tastatur, `.prg`; Stummel für VIC-II/SID.
+- `core/c64keys.[ch]` – Text in Tastendrücke übersetzen und im Bildtakt tippen.
 - `tools/c64cli.c` – Kommandozeilenprogramm.
 - `tests/` – eigene Tests; `tests/ext/` – fremde Testdateien (nicht im Repo).
 
-## Benutzung (Etappe 1)
+## Benutzung
 
-    make            # baut build/c64cli und die Tests
-    make test       # Zyklentabelle + Dormann-Test (braucht tests/ext/)
-    build/c64cli    # startet mit roms/, gibt den Bildschirm aus
+    make                                # baut build/c64cli und die Tests
+    make test                           # CPU, Dormann (tests/ext/), CIA, BASIC über die Tastatur
+    build/c64cli                        # startet bis READY., gibt den Bildschirm aus
+    build/c64cli -t 'PRINT 2+3\n'       # tippt Text (\n = RETURN, \e = RUN/STOP, \w = 1 s warten)
+    build/c64cli -p spiel.prg -t 'RUN\n' # lädt ein .prg und startet es
+    build/c64cli -i                     # interaktiv in Echtzeit im Terminal
+                                        # (Esc = RUN/STOP, Strg-R = RESTORE, Strg-C = Ende)

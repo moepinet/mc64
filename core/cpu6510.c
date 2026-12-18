@@ -682,14 +682,24 @@ static void step(cpu6510 *c)
     }
 }
 
-void cpu_tick(cpu6510 *c)
+void cpu_step(cpu6510 *c)
 {
     if (!c->jammed) step(c);
+}
+
+void cpu_end_cycle(cpu6510 *c)
+{
     /* Interruptleitungen am Ende des Takts abtasten */
     if (c->nmi_lines && !c->nmi_prev) c->nmi_latch = 1;
     c->nmi_prev = c->nmi_lines != 0;
     c->irq_cond = c->nmi_latch || (c->irq_lines && !(c->p & CPU_FLAG_I));
     c->cycles++;
+}
+
+void cpu_tick(cpu6510 *c)
+{
+    cpu_step(c);
+    cpu_end_cycle(c);
 }
 
 void cpu_init(cpu6510 *c, cpu_read_fn rd, cpu_write_fn wr, void *ctx)

@@ -1,10 +1,10 @@
 CC       = clang
 CFLAGS  ?= -std=c11 -O2 -Wall -Wextra -pedantic
 B        = build
-CORE     = core/cpu6510.c core/c64.c
-HDRS     = core/cpu6510.h core/c64.h
+CORE     = core/cpu6510.c core/cia6526.c core/c64.c core/c64keys.c
+HDRS     = core/cpu6510.h core/cia6526.h core/c64.h core/c64keys.h
 
-all: $(B)/c64cli $(B)/test_timing $(B)/test_dormann
+all: $(B)/c64cli $(B)/test_timing $(B)/test_dormann $(B)/test_cia
 
 $(B):
 	mkdir -p $(B)
@@ -18,9 +18,14 @@ $(B)/test_timing: tests/test_timing.c core/cpu6510.c core/cpu6510.h | $(B)
 $(B)/test_dormann: tests/test_dormann.c core/cpu6510.c core/cpu6510.h | $(B)
 	$(CC) $(CFLAGS) -Icore -o $@ tests/test_dormann.c core/cpu6510.c
 
-test: $(B)/test_timing $(B)/test_dormann
+$(B)/test_cia: tests/test_cia.c core/cia6526.c core/cia6526.h | $(B)
+	$(CC) $(CFLAGS) -Icore -o $@ tests/test_cia.c core/cia6526.c
+
+test: all
 	$(B)/test_timing
 	$(B)/test_dormann tests/ext/6502_functional_test.bin
+	$(B)/test_cia
+	tests/test_cli.sh
 
 clean:
 	rm -rf $(B)

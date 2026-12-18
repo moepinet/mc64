@@ -68,8 +68,12 @@ void cpu_reset(cpu6510 *c);
 /* Setzt PC direkt; der nächste Takt holt dort einen Opcode (für Tests). */
 void cpu_set_pc(cpu6510 *c, uint16_t pc);
 
-/* Ein Takt. */
+/* Ein Takt: cpu_step() (Buszugriff) und cpu_end_cycle() (Interrupt-
+ * leitungen abtasten). Im C64 laufen dazwischen CIA und VIC-II, damit die
+ * CPU deren Leitungen am Ende desselben Takts sieht. */
 void cpu_tick(cpu6510 *c);
+void cpu_step(cpu6510 *c);
+void cpu_end_cycle(cpu6510 *c);
 
 /* 1, wenn der nächste Takt einen Opcode holt (Befehlsgrenze). */
 int cpu_at_fetch(const cpu6510 *c);
