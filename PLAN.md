@@ -1,0 +1,54 @@
+# C64-Emulator fürs iPhone – Plan
+
+Ziel: ein eigener C64-Emulator (PAL) fürs iPhone, ohne Kosten und ohne Werbung.
+Der Kern ist portables C (C11) ohne Abhängigkeiten; die App kommt später in Swift/SwiftUI.
+
+## Grundregeln
+
+- ROMs (BASIC, KERNAL, CHARGEN) sind urheberrechtlich geschützt. Jeder legt seine
+  eigenen Dateien nach `roms/`. Sie kommen nie ins Repo und werden nie weitergegeben.
+- Fremde Testprogramme (z. B. Klaus Dormanns Funktionstest, GPL-3.0) liegen nur lokal
+  in `tests/ext/` und kommen nicht ins Repo.
+- Takt: PAL, 985 248 Hz. Alle Bausteine werden pro CPU-Takt weitergeschaltet.
+
+## Etappen (jede für sich nutzbar)
+
+1. **CPU und Speicher.** 6510 mit allen offiziellen Befehlen, taktgenau: ein Aufruf =
+   ein Takt = ein Buszugriff, auch die Blindzugriffe; RDY und IRQ/NMI wie beim
+   Original. Illegale Opcodes später. Speicher mit Banking über `$00`/`$01`, ROMs laden.
+   Kommandozeilenprogramm auf dem Mac startet bis `READY.` und gibt den
+   Bildschirmspeicher (`$0400`) als Text aus.
+   Fertig, wenn Dormanns „6502 functional test“ durchläuft und `READY.` erscheint.
+2. **CIA 1/2 und Tastatur.** Timer, Interrupts, Tastaturmatrix; BASIC bedienbar
+   (Eingabe auf der Kommandozeile), `.prg` laden.
+3. **VIC-II** nach Christian Bauers Beschreibung „The MOS 6567/6569 video controller
+   (VIC-II)“: Textmodus, Bitmap, Sprites, Raster-Interrupts, Badlines,
+   PAL 63 Takte × 312 Zeilen. Ausgabe zuerst als Bilddatei.
+4. **SID.** Zuerst eine einfache eigene Fassung: drei Stimmen, Wellenformen, ADSR.
+   reSID nur mit Zustimmung (GPL).
+5. **Disketten und Spiele.** `.d64` laden (zuerst Schnelllader ohne 1541-Emulation),
+   Joystick, Spielstände (Snapshots).
+6. **iOS-App** in Swift/SwiftUI: Metal-Anzeige, Bildschirmtastatur,
+   Bluetooth-Tastatur und Gamepad, Dateien über die Dateien-App.
+   Xcode gibt es erst auf dem moeppro (Umzug am 20.12.2026); bis dahin nur der Kern
+   in C mit clang auf dem moepair.
+
+## Stand (18.12.2026)
+
+Etappe 1 fertig: Takttabelle aller 151 Opcodes, Interrupt-/RDY-Tests und der
+Dormann-Test laufen durch. Mit den Original-ROMs (901226-01, 901227-03, 901225-01)
+erscheinen Startmeldung, „38911 BASIC BYTES FREE“ und `READY.`.
+Nächste Etappe: 2 (CIA und Tastatur).
+
+## Aufbau
+
+- `core/cpu6510.[ch]` – CPU, ein Takt pro `cpu_tick()`.
+- `core/c64.[ch]` – Speicher, Banking, ROMs, vorläufige Stummel für VIC-II/CIA/SID.
+- `tools/c64cli.c` – Kommandozeilenprogramm.
+- `tests/` – eigene Tests; `tests/ext/` – fremde Testdateien (nicht im Repo).
+
+## Benutzung (Etappe 1)
+
+    make            # baut build/c64cli und die Tests
+    make test       # Zyklentabelle + Dormann-Test (braucht tests/ext/)
+    build/c64cli    # startet mit roms/, gibt den Bildschirm aus

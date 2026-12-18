@@ -1,0 +1,20 @@
+# Build
+build/
+
+# ROMs sind urheberrechtlich geschützt: nie ins Repo
+roms/*
+!roms/LIESMICH.md
+*.rom
+*.bin
+
+# Fremde Testdateien (z. B. Dormann, GPL-3.0) nur lokal
+tests/ext/
+
+# Fremde Programme und Disketten
+*.prg
+*.d64
+*.t64
+*.crt
+*.tap
+
+.DS_Store
