@@ -89,7 +89,13 @@ void c64host_joystick(c64host *h, int port, int bits);
 uint8_t *c64host_snapshot_save(c64host *h, size_t *len);
 int c64host_snapshot_load(c64host *h, const uint8_t *data, size_t len);
 
+/* SID-Musikdatei (.sid) abspielen, Lied 1..n (0 = Startlied). Beim ersten
+ * Mal startet der C64 neu und spielt nach READY.; läuft schon eine
+ * SID-Datei, wechselt das Lied sofort. 0 = gut, -1 = keine SID-Datei. */
+int c64host_play_sid(c64host *h, const uint8_t *data, size_t len, int song);
+
 int c64host_ready(c64host *h);          /* READY. steht auf dem Schirm */
+uint8_t c64host_ram(c64host *h, uint16_t addr);   /* RAM ohne ROM/I/O (Tests, Fehlersuche) */
 uint64_t c64host_frames(c64host *h);    /* emulierte Bilder seit dem Start */
 
 /* Bildschirm als Text: 25 Zeilen à 40 Zeichen mit '\n', ASCII.

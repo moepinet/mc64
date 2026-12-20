@@ -17,20 +17,19 @@ final class C64View: NSView {
 
     private let imageLayer = CALayer()
     private var link: CADisplayLink?
-    private var lastSeq: UInt64 = 0
+    private let frames: FrameSource
     private var controlDown = false
-    private let colorSpace = CGColorSpace(name: CGColorSpace.sRGB)!
 
-    static let width = Int(C64HOST_W)
-    static let height = Int(C64HOST_H)
+    static let width = FrameSource.width
+    static let height = FrameSource.height
 
-    private static let forceShift = Int32(C64_SHIFTED)
-    private static let noShift = Int32(C64HOST_NOSHIFT)
+    private static let forceShift = C64KeyMap.forceShift
     private static let restoreKeyCode: UInt16 = 116     // Bild auf (fn + ↑)
     private static let controlID: Int32 = 1000          // ctrl = Commodore-Taste
 
     init(frame: NSRect, host: OpaquePointer) {
         self.host = host
+        self.frames = FrameSource(host: host)
         super.init(frame: frame)
         wantsLayer = true
         layer?.backgroundColor = NSColor.black.cgColor
@@ -74,18 +73,7 @@ final class C64View: NSView {
     }
 
     func showLatestFrame() {
-        var seq: UInt64 = 0
-        guard let pixels = c64host_frame(host, &seq), seq != lastSeq else { return }
-        lastSeq = seq
-        let w = C64View.width, h = C64View.height
-        guard let data = CFDataCreate(nil, pixels, w * h * 4),
-              let provider = CGDataProvider(data: data),
-              let image = CGImage(width: w, height: h, bitsPerComponent: 8, bitsPerPixel: 32,
-                                  bytesPerRow: w * 4, space: colorSpace,
-                                  bitmapInfo: CGBitmapInfo(rawValue: CGImageAlphaInfo.noneSkipLast.rawValue),
-                                  provider: provider, decode: nil, shouldInterpolate: false,
-                                  intent: .defaultIntent)
-        else { return }
+        guard let image = frames.nextImage() else { return }
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         imageLayer.contents = image
@@ -125,20 +113,7 @@ final class C64View: NSView {
         let chars = event.modifierFlags.contains(.control) ? event.charactersIgnoringModifiers
                                                            : event.characters
         guard let u = chars?.unicodeScalars.first else { return -1 }
-        switch u.value {
-        case 0xA3: return Int32(C64K_POUND) | C64View.noShift          // £
-        case 0x2191: return Int32(C64K_UPARROW) | C64View.noShift      // ↑
-        case 0x2190: return Int32(C64K_LEFTARROW) | C64View.noShift    // ←
-        case 0x03C0: return Int32(C64K_UPARROW) | C64View.forceShift   // π
-        default: break
-        }
-        guard u.value < 128 else { return -1 }
-        let k = c64_ascii_key(Int32(u.value))
-        if k < 0 { return -1 }
-        let letterOrSpace = (u.value >= 65 && u.value <= 90) || (u.value >= 97 && u.value <= 122)
-            || u.value == 32
-        if letterOrSpace { return k }                      // SHIFT des Rechners gilt
-        return (k & C64View.forceShift) != 0 ? k : k | C64View.noShift
+        return C64KeyMap.key(for: u)
     }
 
     private func joystickBit(_ code: UInt16) -> Int32? {
@@ -228,7 +203,7 @@ final class C64View: NSView {
         let scale = window.backingScaleFactor
         let w = Int(bounds.width * scale), h = Int(bounds.height * scale)
         guard let ctx = CGContext(data: nil, width: w, height: h, bitsPerComponent: 8,
-                                  bytesPerRow: 0, space: colorSpace,
+                                  bytesPerRow: 0, space: CGColorSpace(name: CGColorSpace.sRGB)!,
                                   bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)
         else { return nil }
         ctx.interpolationQuality = .none

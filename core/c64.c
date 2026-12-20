@@ -456,6 +456,24 @@ static int load_one(const char *dir, const char *const *names, uint8_t *dst, siz
     return 0;
 }
 
+static int is_kernal(const uint8_t *k)
+{
+    return (k[0x1FFC] | k[0x1FFD] << 8) >= 0xE000 && memcmp(k + 4, "CBMBASIC", 8) != 0;
+}
+
+int c64_rom_kind(const uint8_t *data, size_t len)
+{
+    if (!data) return C64_ROM_UNKNOWN;
+    if (len == 4096) return C64_ROM_CHARGEN;
+    if (len == 8192) {
+        if (memcmp(data + 4, "CBMBASIC", 8) == 0) return C64_ROM_BASIC;
+        return is_kernal(data) ? C64_ROM_KERNAL : C64_ROM_UNKNOWN;
+    }
+    if (len == 16384 && memcmp(data + 4, "CBMBASIC", 8) == 0 && is_kernal(data + 8192))
+        return C64_ROM_BASIC_KERNAL;
+    return C64_ROM_UNKNOWN;
+}
+
 int c64_load_roms(c64 *m, const char *dir, char *err, size_t errlen,
                   char *info, size_t infolen)
 {

@@ -6,6 +6,8 @@
  *
  *   -r  Verzeichnis mit basic, kernal, chargen (Vorgabe: roms)
  *   -d  Diskette in Laufwerk 8 (LOAD/SAVE; die Datei selbst bleibt unverändert)
+ *   -S  SID-Musikdatei (.sid) abspielen, -n Liednummer (Vorgabe: Startlied);
+ *       mit -s Sekunden und -w als WAV speichern
  *   -p  .prg nach dem Start direkt in den Speicher laden
  *   -t  Text tippen, sobald READY. da ist; \n = RETURN, \e = RUN/STOP,
  *       \w = 1 s warten
@@ -21,6 +23,7 @@
 #include "c64.h"
 #include "c64keys.h"
 #include "d64.h"
+#include "psid.h"
 #include "png.h"
 
 #include <signal.h>
@@ -347,6 +350,27 @@ static int insert_disk_file(const char *path)
     return 0;
 }
 
+static int play_sid_file(const char *path, int song)
+{
+    FILE *f = fopen(path, "rb");
+    if (!f) {
+        fprintf(stderr, "%s: nicht lesbar\n", path);
+        return -1;
+    }
+    static uint8_t buf[65536 + 0x7C + 2];
+    size_t n = fread(buf, 1, sizeof buf, f);
+    fclose(f);
+    psid_info info;
+    if (psid_parse(buf, n, &info) != 0 || c64_play_psid(&machine, buf, n, song) != 0) {
+        fprintf(stderr, "%s: keine abspielbare SID-Datei\n", path);
+        return -1;
+    }
+    fprintf(stderr, "SID: %s – %s (%s), Lied %d von %d, $%04X-$%04X, Init $%04X, Play $%04X\n",
+            info.name, info.author, info.released, song >= 1 && song <= info.songs ? song : info.start_song,
+            info.songs, info.load, info.end, info.init, info.play);
+    return 0;
+}
+
 static int load_prg_file(const char *path)
 {
     static uint8_t buf[65536 + 2];
@@ -369,13 +393,16 @@ static int load_prg_file(const char *path)
 int main(int argc, char **argv)
 {
     const char *romdir = "roms", *prg = NULL, *text = NULL, *png = NULL, *wavpath = NULL;
-    const char *diskpath = NULL;
+    const char *diskpath = NULL, *sidpath = NULL;
+    int song = 0;
     double seconds = 0;
     int inter = 0, opt;
-    while ((opt = getopt(argc, argv, "r:d:p:t:s:o:w:ih")) != -1) {
+    while ((opt = getopt(argc, argv, "r:d:p:t:s:o:w:S:n:ih")) != -1) {
         switch (opt) {
         case 'r': romdir = optarg; break;
         case 'd': diskpath = optarg; break;
+        case 'S': sidpath = optarg; break;
+        case 'n': song = atoi(optarg); break;
         case 'p': prg = optarg; break;
         case 't': text = optarg; break;
         case 's': seconds = atof(optarg); break;
@@ -410,7 +437,7 @@ int main(int argc, char **argv)
     }
 
     clock_t t0 = clock();
-    if (seconds > 0 && !text && !prg && !inter) {
+    if (seconds > 0 && !text && !prg && !inter && !sidpath) {
         uint64_t until = (uint64_t)(seconds * C64_PAL_HZ);
         while (machine.cycle < until && !machine.cpu.jammed) run_frame();
     } else {
@@ -419,6 +446,7 @@ int main(int argc, char **argv)
             run_frame();
         }
         if (prg && load_prg_file(prg) != 0) return 1;
+        if (sidpath && play_sid_file(sidpath, song) != 0) return 1;
         if (text) {
             char buf[4096];
             unescape(text, buf, sizeof buf);

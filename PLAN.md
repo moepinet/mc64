@@ -28,10 +28,10 @@ Der Kern ist portables C (C11) ohne Abhängigkeiten; die App kommt später in Sw
    reSID nur mit Zustimmung (GPL).
 5. **Disketten und Spiele.** `.d64` laden (zuerst Schnelllader ohne 1541-Emulation),
    Joystick, Spielstände (Snapshots).
-6. **iOS-App** in Swift/SwiftUI: Metal-Anzeige, Bildschirmtastatur,
+6. **iOS-App** in Swift/SwiftUI: Anzeige, Bildschirmtastatur,
    Bluetooth-Tastatur und Gamepad, Dateien über die Dateien-App.
-   Xcode gibt es erst auf dem moeppro (Umzug am 20.12.2026); bis dahin nur der Kern
-   in C mit clang auf dem moepair.
+   Xcode 27.3 mit iOS-SDK ist auch auf dem moepair installiert (`xcode-select` zeigt
+   dort auf die Command Line Tools; das Makefile ruft Xcode direkt auf).
 
 ## Stand (18.12.2026)
 
@@ -75,7 +75,35 @@ Der Kern ist portables C (C11) ohne Abhängigkeiten; die App kommt später in Sw
   OPEN/GET/PRINT# auf Gerät 8 (bisher `?DEVICE NOT PRESENT`); SAVE ersetzt eine
   vorhandene Datei gleichen Namens (die echte 1541 nur mit `@0:`); Spielstände sind
   nur mit derselben Programmversion lesbar; Gamepad ungetestet (keins vorhanden).
-- Nächste Etappe: 6 (iOS-App, braucht Xcode auf dem moeppro).
+  (Commit 2012b07.)
+- Etappe 6 begonnen: Xcode-Projekt `ios/C64.xcodeproj` (Ordner werden automatisch
+  übernommen: `ios/C64`, `core`, `shared`). Gemeinsamer Swift-Code für Mac und iPhone
+  in `shared/` (Ton und Takt, Joystick/Gamepad, Bild, Tastenzuordnung). App: Bild ohne
+  Glättung, Bildschirmtastatur (iPhone-Tastatur plus Leiste mit RUN/STOP, RESTORE,
+  CLR/HOME, F-Tasten, Cursor, einrastendem SHIFT, C= und CTRL), Bluetooth-Tastatur mit
+  echtem Drücken/Loslassen, Gamepad, Menü (Öffnen mit Autostart, Diskette einlegen,
+  anlegen, auswerfen, Spielstand, Einsetzen, Joystick-Port, Reset). ROMs: eigene
+  Dateien über „ROM-Dateien wählen“ oder die Dateien-App, erkannt am Inhalt
+  (`c64_rom_kind`). Disketten von außen werden nach „Disketten/“ kopiert, SAVE schreibt
+  dorthin zurück. Im Hintergrund hält die Emulation an.
+  Im Simulator geprüft (iPhone 18 Pro, iOS 27.3): ROMs mit beliebigen Namen (auch die
+  16-KB-Datei BASIC+KERNAL) erkannt, BASIC startet, Tippen über Bluetooth-/Mac-Tastatur
+  und Bildschirmtastatur, Tastenleiste (SHIFT + CLR/HOME), Hoch- und Querformat.
+  iPhone Duo (aufklappbar): Der Knick kommt als „reserved region“ (`.division`) aus
+  UIKit (`ios/C64/Fold.swift`). Halb aufgeklappt wie ein Buch: links Bild, rechts große
+  Tasten; wie ein Laptop (gedreht): oben Bild und Tastenleiste, unten öffnet sich die
+  iPhone-Tastatur von selbst. Zugeklappt und ganz offen: die Anordnung mit dem größeren
+  Bild (Tasten darunter oder daneben); die Tastenleiste verteilt 15 Tasten gleichmäßig
+  (8+7, 5×3, …). Alle Haltungen im Simulator angesehen.
+  Noch nicht auf einem echten iPhone (braucht die Signatur mit der eigenen Apple-ID).
+  SID-Musikdateien (`.sid`, PSID/RSID, `core/psid.[ch]`): Daten ins RAM (auch unter
+  die ROMs), ein kleiner Treiber ruft Init mit der Liednummer und Play 50-mal pro
+  Sekunde (Raster-IRQ) oder über den CIA-Timer; `$01` passend zur Adresse.
+  Kommandozeile `-S datei.sid -n Lied`, in beiden Apps öffnen und Lied wechseln.
+  Geprüft mit Krakout (Ben Daglish, 22 Lieder, liegt unter dem KERNAL) und der
+  Diskette „Krakout Sound's“ (Packer, Menü, Jingle); beide Dateien nur lokal.
+  Offen: Joystick zum Antippen auf dem Bildschirm, App-Symbol, Mac-Code auf die
+  gemeinsame Steuerung umstellen, RSID mit BASIC-Teil.
 
 ## Aufbau
 
@@ -86,10 +114,14 @@ Der Kern ist portables C (C11) ohne Abhängigkeiten; die App kommt später in Sw
 - `core/c64.[ch]` – Speicher, Banking, ROMs, Tastatur, `.prg`.
 - `core/c64keys.[ch]` – Text in Tastendrücke übersetzen und im Bildtakt tippen.
 - `core/d64.[ch]` – Diskettenabbild der 1541: Verzeichnis, Lesen, Speichern, Formatieren.
+- `core/psid.[ch]` – SID-Musikdateien (PSID/RSID) laden und abspielen.
 - `core/c64host.[ch]` – Schicht für Oberflächen: Takt über den Ton, Tasten, Bild (RGBA),
   Diskette, Joystick, Spielstände.
-- `mac/` – macOS-Fenster in Swift (`main.swift`, `C64View.swift`, `Audio.swift`,
-  `Joystick.swift`).
+- `shared/` – Swift für Mac und iPhone: `Audio.swift` (Ton, Takt), `Joystick.swift`,
+  `Frame.swift` (Bild), `KeyMap.swift` (Zeichen -> C64-Taste), `SidTune.swift`.
+- `mac/` – macOS-Fenster (`main.swift`, `C64View.swift`).
+- `ios/` – iOS-App: `C64.xcodeproj`, `C64/` (`C64App.swift`, `Emulator.swift`,
+  `ScreenView.swift`, `KeyBar.swift`, `Fold.swift` für das iPhone Duo).
 - `tools/c64cli.c` – Kommandozeilenprogramm; `tools/png.c` – PNG ohne Bibliotheken.
 - `tests/` – eigene Tests; `tests/ext/` – fremde Testdateien (nicht im Repo).
 
@@ -100,10 +132,13 @@ Der Kern ist portables C (C11) ohne Abhängigkeiten; die App kommt später in Sw
     make mac                            # baut build/C64.app (macOS-Fenster)
     open build/C64.app                  # startet den C64 im Fenster
     make mactest                        # Fenster-Selbsttest: tippen, Diskette laden/speichern, build/fenster*.png
+    make ios                            # iOS-App für den Simulator bauen (build/ios)
+    make ios-device                     # iOS-App fürs iPhone bauen (ohne Signatur)
     build/c64cli                        # startet bis READY., gibt den Bildschirm aus
     build/c64cli -t 'PRINT 2+3\n'       # tippt Text (\n = RETURN, \e = RUN/STOP, \w = 1 s warten)
     build/c64cli -p spiel.prg -t 'RUN\n' # lädt ein .prg und startet es
     build/c64cli -d spiel.d64 -t 'LOAD"$",8\nLIST\n'   # Diskette: Verzeichnis zeigen
+    build/c64cli -S musik.sid -n 2 -s 60 -w lied2.wav     # SID-Musik: Lied 2 als WAV
     build/c64cli -o bild.png            # speichert am Ende das Bild (384 × 272)
     build/c64cli -w ton.wav             # speichert den Ton (anhören: afplay ton.wav)
     build/c64cli -i                     # interaktiv in Echtzeit im Terminal
@@ -133,6 +168,7 @@ Die Tasten gelten nach Zeichen: Was die eigene Tastatur erzeugt, erscheint am C6
 | ⌘E                      | Diskette auswerfen                    |
 | ⌘S / ⌘L                 | Spielstand speichern / laden (Schnellspeicher) |
 | ⇧⌘S                     | Spielstand sichern unter …            |
+| ⌘] / ⌘[                 | nächstes / voriges Lied einer `.sid`  |
 | ⌘J                      | Pfeiltasten + ⌥ (Feuer) als Joystick  |
 | ⌘1 / ⌘2                 | Joystick an Port 1 / Port 2           |
 | ⌃⌘F                     | Vollbild                              |

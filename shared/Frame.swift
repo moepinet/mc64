@@ -1,0 +1,31 @@
+// Frame.swift – holt das neueste fertige Bild als CGImage (macOS und iOS).
+
+import CoreGraphics
+
+final class FrameSource {
+    static let width = Int(C64HOST_W)
+    static let height = Int(C64HOST_H)
+
+    private let host: OpaquePointer
+    private var lastSeq: UInt64 = 0
+    private let colorSpace = CGColorSpace(name: CGColorSpace.sRGB)!
+
+    init(host: OpaquePointer) {
+        self.host = host
+    }
+
+    /// Neues Bild seit dem letzten Aufruf, sonst nil
+    func nextImage() -> CGImage? {
+        var seq: UInt64 = 0
+        guard let pixels = c64host_frame(host, &seq), seq != lastSeq else { return nil }
+        lastSeq = seq
+        let w = FrameSource.width, h = FrameSource.height
+        guard let data = CFDataCreate(nil, pixels, w * h * 4),
+              let provider = CGDataProvider(data: data) else { return nil }
+        return CGImage(width: w, height: h, bitsPerComponent: 8, bitsPerPixel: 32,
+                       bytesPerRow: w * 4, space: colorSpace,
+                       bitmapInfo: CGBitmapInfo(rawValue: CGImageAlphaInfo.noneSkipLast.rawValue),
+                       provider: provider, decode: nil, shouldInterpolate: false,
+                       intent: .defaultIntent)
+    }
+}

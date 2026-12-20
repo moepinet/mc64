@@ -16,5 +16,10 @@ tests/ext/
 *.t64
 *.crt
 *.tap
+*.sid
 
 .DS_Store
+xcuserdata/
+*.xcworkspace/xcuserdata/
+ios/build/
+*.c64snap

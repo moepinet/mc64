@@ -10,6 +10,7 @@
 #include "c64.h"
 #include "c64keys.h"
 #include "d64.h"
+#include "psid.h"
 
 #define HOST_QUEUE   512
 #define HOST_HELD    16
@@ -42,6 +43,9 @@ struct c64host {
     size_t prg_len;
     int prg_run;
     const char *autostart;          /* nach READY. tippen */
+    uint8_t *sid;                   /* SID-Musikdatei */
+    size_t sid_len;
+    int sid_song, sid_pending, sid_playing;
 
     d64 disk;                       /* Diskette in Laufwerk 8 */
     int joy[2];
@@ -240,6 +244,10 @@ static void frame_done(c64host *h)
         free(h->prg);
         h->prg = NULL;
     }
+    if (h->sid_pending && h->ready_seen) {
+        h->sid_pending = 0;
+        h->sid_playing = c64_play_psid(&h->m, h->sid, h->sid_len, h->sid_song) == 0;
+    }
     if (h->autostart && h->ready_seen) {
         typer_push_text(&h->typer, h->autostart);
         h->autostart = NULL;
@@ -295,6 +303,7 @@ void c64host_destroy(c64host *h)
     if (!h) return;
     pthread_mutex_destroy(&h->lock);
     free(h->prg);
+    free(h->sid);
     d64_free(&h->disk);
     free(h);
 }
@@ -309,6 +318,7 @@ static void reset_locked(c64host *h)
     h->vic_frames = h->m.vic.frames;
     h->ready_seen = 0;
     h->autostart = NULL;
+    h->sid_pending = h->sid_playing = 0;
     c64_joystick(&h->m, 1, (uint8_t)h->joy[0]);
     c64_joystick(&h->m, 2, (uint8_t)h->joy[1]);
 }
@@ -375,6 +385,28 @@ int c64host_load_prg(c64host *h, const uint8_t *data, size_t len, int run)
     return 0;
 }
 
+/* ---------- SID-Musik ---------- */
+
+int c64host_play_sid(c64host *h, const uint8_t *data, size_t len, int song)
+{
+    psid_info info;
+    if (psid_parse(data, len, &info) != 0 || info.basic) return -1;
+    uint8_t *copy = malloc(len);
+    if (!copy) return -1;
+    memcpy(copy, data, len);
+    pthread_mutex_lock(&h->lock);
+    int playing = h->sid_playing;
+    if (!playing) reset_locked(h);              /* sauberer Start bis READY. */
+    free(h->sid);
+    h->sid = copy;
+    h->sid_len = len;
+    h->sid_song = song;
+    if (playing) h->sid_playing = c64_play_psid(&h->m, h->sid, h->sid_len, song) == 0;
+    else h->sid_pending = 1;
+    pthread_mutex_unlock(&h->lock);
+    return 0;
+}
+
 /* ---------- Diskette ---------- */
 
 int c64host_insert_disk(c64host *h, const uint8_t *data, size_t len, int autostart)
@@ -386,6 +418,7 @@ int c64host_insert_disk(c64host *h, const uint8_t *data, size_t len, int autosta
     h->disk = nd;
     c64_attach_disk(&h->m, &h->disk);
     h->autostart = autostart ? "LOAD\"*\",8,1\rRUN\r" : NULL;
+    if (autostart && h->sid_playing) reset_locked(h);
     pthread_mutex_unlock(&h->lock);
     return 0;
 }
@@ -493,6 +526,7 @@ int c64host_snapshot_load(c64host *h, const uint8_t *data, size_t len)
         h->m.disk_result = 0;
         typer_init(&h->typer);
         h->autostart = NULL;
+        h->sid_pending = h->sid_playing = 0;
         h->vic_frames = h->m.vic.frames;
         h->ready_seen = screen_has_ready(&h->m);
     }
@@ -521,6 +555,14 @@ int c64host_ready(c64host *h)
     int r = h->ready_seen;
     pthread_mutex_unlock(&h->lock);
     return r;
+}
+
+uint8_t c64host_ram(c64host *h, uint16_t addr)
+{
+    pthread_mutex_lock(&h->lock);
+    uint8_t v = h->m.ram[addr];
+    pthread_mutex_unlock(&h->lock);
+    return v;
 }
 
 uint64_t c64host_frames(c64host *h)

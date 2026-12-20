@@ -87,6 +87,12 @@ void c64_reset(c64 *m);
 int c64_load_roms(c64 *m, const char *dir, char *err, size_t errlen,
                   char *info, size_t infolen);
 
+/* Art einer ROM-Datei nach Inhalt (für beliebige Dateinamen, z. B. auf dem
+ * iPhone): 4 KB = Zeichensatz, 8 KB mit "CBMBASIC" = BASIC, 8 KB mit
+ * RESET-Vektor ab $E000 = KERNAL, 16 KB = BASIC und KERNAL hintereinander. */
+enum { C64_ROM_UNKNOWN, C64_ROM_BASIC, C64_ROM_KERNAL, C64_ROM_CHARGEN, C64_ROM_BASIC_KERNAL };
+int c64_rom_kind(const uint8_t *data, size_t len);
+
 void c64_tick(c64 *m);
 void c64_run(c64 *m, uint64_t cycles);
 

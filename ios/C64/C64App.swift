@@ -1,0 +1,233 @@
+// C64App.swift – der C64 als iOS-App (SwiftUI).
+
+import SwiftUI
+import UniformTypeIdentifiers
+
+@main
+struct C64App: App {
+    @StateObject private var emu = Emulator()
+    @Environment(\.scenePhase) private var phase
+
+    var body: some Scene {
+        WindowGroup {
+            Group {
+                if emu.romsLoaded {
+                    MainView()
+                } else {
+                    RomSetupView()
+                }
+            }
+            .environmentObject(emu)
+            .preferredColorScheme(.dark)
+            .onOpenURL { emu.open($0) }
+            .alert(emu.alertTitle, isPresented: $emu.showAlert) {
+                Button("OK", role: .cancel) {}
+            } message: {
+                Text(emu.alertText)
+            }
+        }
+        .onChange(of: phase) { _, newPhase in
+            emu.setActive(newPhase == .active)
+        }
+    }
+}
+
+struct MainView: View {
+    @EnvironmentObject var emu: Emulator
+    @State private var importing = false
+    @State private var importMode = ImportMode.start
+    @State private var askDiskName = false
+    @State private var diskName = ""
+
+    enum ImportMode { case start, insert, roms }
+
+    @State private var fold: FoldInfo?
+
+    var body: some View {
+        GeometryReader { geo in
+            layout(in: geo.size)
+                .frame(width: geo.size.width, height: geo.size.height, alignment: .top)
+        }
+        .background(FoldProbe { fold = $0 })
+        .onChange(of: fold) { _, f in
+            // in die Laptop-Haltung gewechselt: Tastatur in die untere Hälfte
+            if let f, f.horizontal { emu.showKeyboard(true) }
+        }
+        .background(Color.black)
+        .fileImporter(isPresented: $importing, allowedContentTypes: [.item],
+                      allowsMultipleSelection: importMode == .roms) { result in
+            guard case .success(let urls) = result else { return }
+            switch importMode {
+            case .start: if let u = urls.first { emu.open(u, autostart: true) }
+            case .insert: if let u = urls.first { emu.open(u, autostart: false) }
+            case .roms: emu.importROMs(urls)
+            }
+        }
+        .alert("Leere Diskette", isPresented: $askDiskName) {
+            TextField("Name", text: $diskName)
+            Button("Anlegen") { emu.newDisk(named: diskName) }
+            Button("Abbrechen", role: .cancel) {}
+        } message: {
+            Text("SAVE \"NAME\",8 speichert dann darauf.")
+        }
+    }
+
+    /// Anordnung je nach Gerät und Haltung. Beim iPhone Duo bleibt der Knick
+    /// frei: halb aufgeklappt wie ein Laptop oben Bild, unten Tasten; wie ein
+    /// Buch links Bild, rechts Tasten. Sonst gewinnt die Anordnung mit dem
+    /// größeren Bild (Tasten darunter oder daneben).
+    @ViewBuilder
+    private func layout(in size: CGSize) -> some View {
+        let aspect = CGFloat(FrameSource.width) / CGFloat(FrameSource.height)
+        let barHeight: CGFloat = 2 * 46 + 12 + 34              // zwei Tastenreihen + Titelzeile
+        let sideWidth = min(380, size.width * 0.34)
+        let imageBeside = min(size.width - sideWidth, size.height * aspect)
+        let imageBelow = min(size.width, (size.height - barHeight) * aspect)
+
+        if let f = fold, f.horizontal, f.frame.minY > 120 {
+            // Laptop: oben Bild und Tastenleiste, unten die iPhone-Tastatur
+            VStack(spacing: 0) {
+                VStack(spacing: 0) {
+                    screenArea
+                    controls.environment(\.keyHeight, 34)
+                }
+                .frame(height: f.frame.minY)
+                Color.black.frame(height: f.frame.height)
+                Spacer(minLength: 0)
+            }
+            .ignoresSafeArea(.keyboard)
+        } else if let f = fold, !f.horizontal, f.frame.minX > 120 {
+            HStack(spacing: 0) {
+                screenArea.frame(width: f.frame.minX)
+                Color.black.frame(width: f.frame.width)
+                controls
+                    .environment(\.keyHeight, 64)
+                    .frame(maxHeight: .infinity, alignment: .bottom)
+            }
+        } else if imageBeside > imageBelow * 1.05 {
+            HStack(spacing: 0) {
+                screenArea
+                controls
+                    .frame(width: sideWidth)
+                    .frame(maxHeight: .infinity, alignment: .bottom)
+            }
+        } else {
+            VStack(spacing: 0) {
+                screenArea
+                controls
+            }
+        }
+    }
+
+    private var screenArea: some View {
+        ZStack(alignment: .top) {
+            ScreenRepresentable(emulator: emu)
+                .aspectRatio(CGFloat(FrameSource.width) / CGFloat(FrameSource.height), contentMode: .fit)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+            if let note = emu.note {
+                Text(note)
+                    .font(.footnote)
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 6)
+                    .background(.thinMaterial, in: Capsule())
+                    .padding(.top, 8)
+            }
+        }
+    }
+
+    private var controls: some View {
+        VStack(spacing: 0) {
+            HStack {
+                Text(emu.title.isEmpty ? "C64" : emu.title)
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+                Spacer()
+                menu
+            }
+            .padding(.horizontal, 10)
+            .padding(.vertical, 4)
+            KeyBar()
+        }
+    }
+
+    private var menu: some View {
+        Menu {
+            Button("Öffnen und starten …", systemImage: "play.circle") { start(.start) }
+            Button("Diskette einlegen …", systemImage: "opticaldisc") { start(.insert) }
+            Button("Leere Diskette anlegen …", systemImage: "plus.circle") {
+                diskName = ""
+                askDiskName = true
+            }
+            Button("Diskette auswerfen", systemImage: "eject") { emu.ejectDisk() }
+            if emu.tune != nil {
+                Divider()
+                Button("Nächstes Lied", systemImage: "forward") { emu.switchSong(1) }
+                Button("Voriges Lied", systemImage: "backward") { emu.switchSong(-1) }
+            }
+            Divider()
+            Button("Spielstand speichern", systemImage: "square.and.arrow.down") { emu.quickSave() }
+            Button("Spielstand laden", systemImage: "square.and.arrow.up") { emu.quickLoad() }
+            Divider()
+            Button("Text einsetzen (tippen)", systemImage: "doc.on.clipboard") { emu.paste() }
+            Picker("Joystick", selection: $emu.joystickPort) {
+                Text("Joystick an Port 1").tag(Int32(1))
+                Text("Joystick an Port 2").tag(Int32(2))
+            }
+            Button("RUN/STOP + RESTORE", systemImage: "stop.circle") { emu.stopRestore() }
+            Button("Reset (Aus und Ein)", systemImage: "power") { emu.reset() }
+            Divider()
+            Button("ROM-Dateien neu wählen …", systemImage: "cpu") { start(.roms) }
+        } label: {
+            Image(systemName: "ellipsis.circle")
+                .font(.title3)
+                .padding(4)
+        }
+        .accessibilityLabel("Menü")
+    }
+
+    private func start(_ mode: ImportMode) {
+        importMode = mode
+        importing = true
+    }
+}
+
+/// Erster Start: Der Nutzer bringt seine eigenen ROM-Dateien mit.
+struct RomSetupView: View {
+    @EnvironmentObject var emu: Emulator
+    @State private var importing = false
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 16) {
+            Text("ROM-Dateien fehlen")
+                .font(.title2.bold())
+            Text("""
+                Der C64 braucht drei ROM-Dateien: BASIC, KERNAL und den Zeichensatz. \
+                Sie sind urheberrechtlich geschützt und deshalb nicht in der App. \
+                Wähle deine eigenen Dateien; die Namen sind egal, die App erkennt sie am Inhalt.
+                """)
+            Text("Alternativ in der Dateien-App unter „Auf meinem iPhone › C64 › roms“ ablegen.")
+                .foregroundStyle(.secondary)
+            if !emu.romError.isEmpty {
+                Text(emu.romError)
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+            }
+            Button {
+                importing = true
+            } label: {
+                Label("ROM-Dateien wählen …", systemImage: "folder")
+                    .frame(maxWidth: .infinity)
+            }
+            .buttonStyle(.borderedProminent)
+            Button("Erneut prüfen") { emu.loadROMs() }
+                .frame(maxWidth: .infinity)
+        }
+        .padding(24)
+        .frame(maxWidth: 520)
+        .fileImporter(isPresented: $importing, allowedContentTypes: [.item],
+                      allowsMultipleSelection: true) { result in
+            if case .success(let urls) = result { emu.importROMs(urls) }
+        }
+    }
+}

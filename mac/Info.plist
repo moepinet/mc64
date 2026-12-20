@@ -32,6 +32,7 @@
 				<string>prg</string>
 				<string>d64</string>
 				<string>c64snap</string>
+				<string>sid</string>
 			</array>
 			<key>CFBundleTypeName</key>
 			<string>C64-Datei</string>

@@ -153,6 +153,33 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     private var diskURL: URL?
     private var diskTimer: Timer?
     private var portItems: [NSMenuItem] = []
+    private var tune: SidTune?
+
+    private func openSid(_ url: URL) {
+        guard let data = readFile(url), var t = SidTune(data: data) else {
+            showMessage("\(url.lastPathComponent) ist keine abspielbare SID-Datei", "")
+            return
+        }
+        t.song = t.info.start_song > 0 ? Int(t.info.start_song) : 1
+        t.play(on: host)
+        tune = t
+        window?.title = "C64 – \(t.title)"
+        NSDocumentController.shared.noteNewRecentDocumentURL(url)
+    }
+
+    private func switchSong(_ delta: Int) {
+        guard var t = tune else {
+            note("Erst eine .sid-Datei öffnen")
+            return
+        }
+        t.song = (t.song - 1 + delta + t.songs) % t.songs + 1
+        t.play(on: host)
+        tune = t
+        window?.title = "C64 – \(t.title)"
+    }
+
+    @objc func nextSong(_ sender: Any?) { switchSong(1) }
+    @objc func previousSong(_ sender: Any?) { switchSong(-1) }
 
     private func readFile(_ url: URL) -> Data? {
         do {
@@ -169,8 +196,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         case "prg": openProgram(url)
         case "d64": insertDisk(url, autostart: autostart)
         case "c64snap": loadSnapshot(from: url)
+        case "sid": openSid(url)
         default:
-            showMessage("Unbekannte Datei", "Der C64 öffnet .prg, .d64 und Spielstände (.c64snap).")
+            showMessage("Unbekannte Datei", "Der C64 öffnet .prg, .d64, .sid und Spielstände (.c64snap).")
         }
     }
 
@@ -370,6 +398,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     }
 
     @objc func reset(_ sender: Any?) {
+        tune = nil
         c64host_reset(host)
         if let url = diskURL { updateTitle(url.lastPathComponent) } else { window?.title = "C64" }
     }
@@ -403,6 +432,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             item("Diskette einlegen …", #selector(insertDiskMenu(_:)), "d"),
             item("Leere Diskette anlegen …", #selector(newDisk(_:)), "n"),
             item("Diskette auswerfen", #selector(ejectDisk(_:)), "e"),
+            .separator(),
+            item("Nächstes Lied (.sid)", #selector(nextSong(_:)), "]"),
+            item("Voriges Lied (.sid)", #selector(previousSong(_:)), "["),
             .separator(),
             item("Spielstand speichern", #selector(quickSave(_:)), "s"),
             item("Spielstand laden", #selector(quickLoad(_:)), "l"),

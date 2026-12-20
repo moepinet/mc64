@@ -85,6 +85,26 @@ int main(void)
         return 0;
     }
 
+    /* ROM-Art nach Inhalt */
+    {
+        static const struct { const char *file; int kind; } roms[] = {
+            { "roms/basic.rom", C64_ROM_BASIC }, { "roms/kernal.rom", C64_ROM_KERNAL },
+            { "roms/chargen.rom", C64_ROM_CHARGEN }, { "roms/basic-kernal-16k.bin", C64_ROM_BASIC_KERNAL },
+        };
+        int ok = 1, tested = 0;
+        static uint8_t buf[16385];
+        for (size_t i = 0; i < sizeof roms / sizeof roms[0]; i++) {
+            FILE *f = fopen(roms[i].file, "rb");
+            if (!f) continue;
+            size_t n = fread(buf, 1, sizeof buf, f);
+            fclose(f);
+            ok &= c64_rom_kind(buf, n) == roms[i].kind;
+            tested++;
+        }
+        ok &= c64_rom_kind(buf, 100) == C64_ROM_UNKNOWN;
+        check(ok && tested >= 3, "ROM-Art nach Inhalt erkannt");
+    }
+
     /* Start bis READY. über den Ton-Takt */
     int tenths = 0;
     while (!c64host_ready(h) && tenths < 100) { run(0.1, NULL); tenths++; }
@@ -263,6 +283,53 @@ int main(void)
     typed("print a\n");
     check(on_screen("\n 42 "), "Variable wie beim Speichern (A = 42)");
     free(snap);
+
+    /* SID-Musikdatei: Init mit Liednummer, Play 50-mal pro Sekunde, Ton */
+    {
+        static uint8_t sidf[0x7C + 0x50];
+        int ok = 1;
+        for (int pass = 0; pass < 2; pass++) {
+            unsigned base = pass == 0 ? 0x1000 : 0xE000;    /* zweites Lied unter dem KERNAL */
+            memset(sidf, 0, sizeof sidf);
+            memcpy(sidf, "PSID", 4);
+            sidf[5] = 2; sidf[7] = 0x7C;                    /* Version 2, Daten ab $7C */
+            sidf[8] = (uint8_t)(base >> 8);                 /* Ladeadresse */
+            sidf[10] = (uint8_t)(base >> 8);                /* Init = Ladeadresse */
+            sidf[12] = (uint8_t)(base >> 8); sidf[13] = 0x40;   /* Play = +$40 */
+            sidf[15] = 3; sidf[17] = 2;                     /* 3 Lieder, Start mit 2 */
+            memcpy(sidf + 0x16, "Testlied", 8);
+            uint8_t hi = (uint8_t)(base >> 8);
+            const uint8_t init[] = {
+                0x8D, 0x01, (uint8_t)(hi + 1),              /* STA base+$101 (Lied) */
+                0xA9, 0x0F, 0x8D, 0x18, 0xD4,               /* Lautstärke 15 */
+                0xA9, 0x45, 0x8D, 0x00, 0xD4, 0xA9, 0x1D, 0x8D, 0x01, 0xD4,   /* 440 Hz */
+                0xA9, 0x00, 0x8D, 0x05, 0xD4, 0xA9, 0xF0, 0x8D, 0x06, 0xD4,
+                0xA9, 0x08, 0x8D, 0x03, 0xD4, 0xA9, 0x41, 0x8D, 0x04, 0xD4,   /* Rechteck, Gate */
+                0xA9, 0x00, 0x8D, 0x00, (uint8_t)(hi + 1),  /* Zähler = 0 */
+                0x60
+            };
+            memcpy(sidf + 0x7C, init, sizeof init);
+            sidf[0x7C + 0x40] = 0xEE; sidf[0x7C + 0x41] = 0x00; sidf[0x7C + 0x42] = (uint8_t)(hi + 1); /* INC Zähler */
+            sidf[0x7C + 0x43] = 0x60;
+            ok &= c64host_play_sid(h, sidf, 0x7C + 0x44, 0) == 0;
+            int tenths = 0;
+            while (c64host_ram(h, (uint16_t)(base + 0x101)) != 1 && tenths < 60) { run(0.1, NULL); tenths++; }
+            ok &= c64host_ram(h, (uint16_t)(base + 0x101)) == 1;        /* Startlied 2 -> A = 1 */
+            uint8_t c0 = c64host_ram(h, (uint16_t)(base + 0x100));
+            run(1.5, NULL);
+            run(0.5, snd);                                          /* zusammen 2 s */
+            int calls = (uint8_t)(c64host_ram(h, (uint16_t)(base + 0x100)) - c0);
+            int cr = 0;                                             /* Nulldurchgänge in 0,5 s = Hz */
+            for (int i = 1; i < C64_SAMPLE_RATE / 2; i++) if ((snd[i - 1] < 0) != (snd[i] < 0)) cr++;
+            snprintf(what, sizeof what, "SID-Datei bei $%04X: Play %d-mal in 2 s, %d Hz", base, calls, cr);
+            check(calls >= 98 && calls <= 102 && cr >= 420 && cr <= 460, what);
+            c64host_play_sid(h, sidf, 0x7C + 0x44, 3);              /* Liedwechsel sofort */
+            run(0.1, NULL);
+            ok &= c64host_ram(h, (uint16_t)(base + 0x101)) == 2;
+        }
+        check(ok, "SID-Datei: Liednummer an Init, Liedwechsel");
+        check(c64host_play_sid(h, prg, sizeof prg, 0) == -1, "keine SID-Datei: abgelehnt");
+    }
 
     /* Reset */
     c64host_reset(h);

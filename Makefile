@@ -2,9 +2,9 @@ CC       = clang
 CFLAGS  ?= -std=c11 -O2 -Wall -Wextra -pedantic
 B        = build
 CORE     = core/cpu6510.c core/cia6526.c core/vic6569.c core/sid6581.c core/c64.c core/c64keys.c \
-           core/c64host.c core/d64.c
+           core/c64host.c core/d64.c core/psid.c
 HDRS     = core/cpu6510.h core/cia6526.h core/vic6569.h core/sid6581.h core/c64.h core/c64keys.h \
-           core/c64host.h core/d64.h
+           core/c64host.h core/d64.h core/psid.h
 LDLIBS   = -lm -lpthread
 
 all: $(B)/c64cli $(B)/test_timing $(B)/test_dormann $(B)/test_cia $(B)/test_vic $(B)/test_sid \
@@ -42,7 +42,8 @@ MACMIN   = 14.0
 ARCH    := $(shell uname -m)
 MACOBJ   = $(B)/mac-obj
 MACAPP   = $(B)/C64.app
-SWIFTSRC = mac/main.swift mac/C64View.swift mac/Audio.swift mac/Joystick.swift
+SWIFTSRC = mac/main.swift mac/C64View.swift shared/Audio.swift shared/Joystick.swift \
+           shared/Frame.swift shared/KeyMap.swift shared/SidTune.swift
 MACOBJS  = $(patsubst core/%.c,$(MACOBJ)/%.o,$(CORE))
 
 mac: $(MACAPP)
@@ -68,6 +69,16 @@ mactest: mac $(B)/test_d64 $(B)/c64cli
 	$(B)/c64cli -d $(B)/test.d64 -t 'LOAD"$$",8\nLIST\n' 2>/dev/null | grep -q '"NEU"'
 	@echo "mactest: alles in Ordnung"
 
+# iOS-App (Xcode auf diesem Mac, auch wenn xcode-select auf die Command Line Tools zeigt)
+XCODE    = DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer xcodebuild
+IOSFLAGS = -project ios/C64.xcodeproj -scheme C64 -derivedDataPath $(B)/ios
+
+ios:
+	$(XCODE) $(IOSFLAGS) -sdk iphonesimulator -configuration Debug CODE_SIGNING_ALLOWED=NO build
+
+ios-device:
+	$(XCODE) $(IOSFLAGS) -sdk iphoneos -configuration Release CODE_SIGNING_ALLOWED=NO build
+
 test: all
 	$(B)/test_timing
 	$(B)/test_dormann tests/ext/6502_functional_test.bin
@@ -81,4 +92,4 @@ test: all
 clean:
 	rm -rf $(B)
 
-.PHONY: all test clean mac mactest
+.PHONY: all test clean mac mactest ios ios-device

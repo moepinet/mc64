@@ -2,7 +2,7 @@
 //
 // AVAudioEngine fragt Samples ab, c64host_render() emuliert genau so lange,
 // bis sie fertig sind. Ohne Tonausgabe (kein Gerät) übernimmt ein Zeitgeber
-// den Takt. Läuft so auch unter iOS.
+// den Takt. Für macOS und iOS.
 
 import AVFoundation
 
@@ -13,12 +13,21 @@ final class EmulatorAudio {
     private var timer: DispatchSourceTimer?
     private var observer: NSObjectProtocol?
     private(set) var withSound = false
+    private(set) var running = false
 
     init(host: OpaquePointer) {
         self.host = host
     }
 
     func start() {
+        guard source == nil else {
+            resume()
+            return
+        }
+        #if os(iOS)
+        try? AVAudioSession.sharedInstance().setCategory(.playback, mode: .default, options: [.mixWithOthers])
+        try? AVAudioSession.sharedInstance().setActive(true)
+        #endif
         let h = host
         guard let format = AVAudioFormat(standardFormatWithSampleRate: Double(C64_SAMPLE_RATE),
                                          channels: 1) else {
@@ -41,6 +50,7 @@ final class EmulatorAudio {
         observer = NotificationCenter.default.addObserver(
             forName: .AVAudioEngineConfigurationChange, object: engine, queue: .main
         ) { [weak self] _ in self?.restart() }
+        running = true
         do {
             try engine.start()
             withSound = true
@@ -49,9 +59,32 @@ final class EmulatorAudio {
         }
     }
 
+    /// Emulation anhalten (z. B. App im Hintergrund)
+    func pause() {
+        guard running else { return }
+        running = false
+        if withSound { engine.pause() }
+        timer?.suspend()
+    }
+
+    func resume() {
+        guard !running, source != nil || timer != nil else { return }
+        running = true
+        if withSound {
+            do {
+                try engine.start()
+            } catch {
+                withSound = false
+                startTimer()
+            }
+        } else {
+            timer?.resume()
+        }
+    }
+
     // Gerät gewechselt (Kopfhörer, Bildschirm): neu starten
     private func restart() {
-        guard timer == nil, !engine.isRunning else { return }
+        guard running, timer == nil, !engine.isRunning else { return }
         do {
             try engine.start()
         } catch {
@@ -62,6 +95,7 @@ final class EmulatorAudio {
 
     private func startTimer() {
         guard timer == nil else { return }
+        running = true
         let h = host
         let rate = Double(C64_SAMPLE_RATE)
         let t = DispatchSource.makeTimerSource(queue: DispatchQueue(label: "c64.emulation",
@@ -88,7 +122,11 @@ final class EmulatorAudio {
         if let o = observer { NotificationCenter.default.removeObserver(o) }
         observer = nil
         engine.stop()
-        timer?.cancel()
+        if let t = timer {
+            if !running { t.resume() }  // angehaltene Zeitgeber dürfen nicht freigegeben werden
+            t.cancel()
+        }
         timer = nil
+        running = false
     }
 }
