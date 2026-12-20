@@ -45,7 +45,7 @@ struct MainView: View {
 
     var body: some View {
         GeometryReader { geo in
-            layout(in: geo.size)
+            layout(in: geo.size, bottomInset: geo.safeAreaInsets.bottom)
                 .frame(width: geo.size.width, height: geo.size.height, alignment: .top)
         }
         .background(FoldProbe { fold = $0 })
@@ -73,26 +73,27 @@ struct MainView: View {
     }
 
     /// Anordnung je nach Gerät und Haltung. Beim iPhone Duo bleibt der Knick
-    /// frei: halb aufgeklappt wie ein Laptop oben Bild, unten Tasten; wie ein
-    /// Buch links Bild, rechts Tasten. Sonst gewinnt die Anordnung mit dem
-    /// größeren Bild (Tasten darunter oder daneben).
+    /// frei: halb aufgeklappt wie ein Laptop oben das ganze Bild, unten
+    /// Tastenleiste und iPhone-Tastatur; wie ein Buch links Bild, rechts
+    /// große Tasten. Sonst gewinnt die Anordnung mit dem größeren Bild.
     @ViewBuilder
-    private func layout(in size: CGSize) -> some View {
+    private func layout(in size: CGSize, bottomInset: CGFloat) -> some View {
         let aspect = CGFloat(FrameSource.width) / CGFloat(FrameSource.height)
-        let barHeight: CGFloat = 2 * 46 + 12 + 34              // zwei Tastenreihen + Titelzeile
+        let oneRow = size.width >= KeyBar<EmptyView>.oneRowWidth
+        let barBelow: CGFloat = oneRow ? 38 + 8 : 2 * 38 + 12
         let sideWidth = min(380, size.width * 0.34)
         let imageBeside = min(size.width - sideWidth, size.height * aspect)
-        let imageBelow = min(size.width, (size.height - barHeight) * aspect)
+        let imageBelow = min(size.width, (size.height - barBelow) * aspect)
 
         if let f = fold, f.horizontal, f.frame.minY > 120 {
-            // Laptop: oben Bild und Tastenleiste, unten die iPhone-Tastatur
+            // Platz zwischen Knick und iPhone-Tastatur bestimmt die Tastenhöhe
+            let keyboard = max(0, emu.keyboardHeight - bottomInset)
+            let free = size.height - f.frame.maxY - keyboard
             VStack(spacing: 0) {
-                VStack(spacing: 0) {
-                    screenArea
-                    controls.environment(\.keyHeight, 34)
-                }
-                .frame(height: f.frame.minY)
+                screenArea.frame(height: f.frame.minY)
                 Color.black.frame(height: f.frame.height)
+                controls()
+                    .environment(\.keyHeight, min(56, max(28, free - 2 * KeyBar<EmptyView>.spacing)))
                 Spacer(minLength: 0)
             }
             .ignoresSafeArea(.keyboard)
@@ -100,21 +101,25 @@ struct MainView: View {
             HStack(spacing: 0) {
                 screenArea.frame(width: f.frame.minX)
                 Color.black.frame(width: f.frame.width)
-                controls
+                controls(twoRows: true)
                     .environment(\.keyHeight, 64)
                     .frame(maxHeight: .infinity, alignment: .bottom)
             }
         } else if imageBeside > imageBelow * 1.05 {
             HStack(spacing: 0) {
                 screenArea
-                controls
+                controls(twoRows: true)
+                    .environment(\.keyHeight, 44)
                     .frame(width: sideWidth)
                     .frame(maxHeight: .infinity, alignment: .bottom)
             }
         } else {
+            // Tasten darunter; bei viel Platz (Hochformat) größer
+            let spare = size.height - imageBelow / aspect - barBelow
             VStack(spacing: 0) {
                 screenArea
-                controls
+                controls()
+                    .environment(\.keyHeight, spare > 160 ? 46 : 38)
             }
         }
     }
@@ -135,24 +140,20 @@ struct MainView: View {
         }
     }
 
-    private var controls: some View {
-        VStack(spacing: 0) {
-            HStack {
-                Text(emu.title.isEmpty ? "C64" : emu.title)
-                    .font(.footnote)
-                    .foregroundStyle(.secondary)
-                    .lineLimit(1)
-                Spacer()
-                menu
-            }
-            .padding(.horizontal, 10)
-            .padding(.vertical, 4)
-            KeyBar()
-        }
+    private func controls(twoRows: Bool = false) -> some View {
+        KeyBar(twoRows: twoRows) { menu }
     }
 
     private var menu: some View {
         Menu {
+            Section(emu.title.isEmpty ? "C64" : emu.title) {
+                Button(emu.keyboardShown ? "Tastatur ausblenden" : "Tastatur zeigen",
+                       systemImage: "keyboard") { emu.toggleKeyboard() }
+                Button("RESTORE", systemImage: "arrow.uturn.backward.circle") {
+                    emu.restore(true)
+                    emu.restore(false)
+                }
+            }
             Button("Öffnen und starten …", systemImage: "play.circle") { start(.start) }
             Button("Diskette einlegen …", systemImage: "opticaldisc") { start(.insert) }
             Button("Leere Diskette anlegen …", systemImage: "plus.circle") {
@@ -179,10 +180,9 @@ struct MainView: View {
             Divider()
             Button("ROM-Dateien neu wählen …", systemImage: "cpu") { start(.roms) }
         } label: {
-            Image(systemName: "ellipsis.circle")
-                .font(.title3)
-                .padding(4)
+            MenuCapLabel()
         }
+        .menuIndicator(.hidden)
         .accessibilityLabel("Menü")
     }
 

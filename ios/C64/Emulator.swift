@@ -29,6 +29,8 @@ final class Emulator: ObservableObject {
     @Published var ctrlLatched = false { didSet { latch(Emulator.ctrlID, C64K_CTRL, ctrlLatched) } }
     @Published var joystickPort: Int32 = 2 { didSet { joystick.port = joystickPort } }
     @Published private(set) var tune: SidTune?
+    @Published private(set) var keyboardHeight: CGFloat = 0     // iPhone-Tastatur, in Punkten
+    private var observers: [NSObjectProtocol] = []
 
     private var diskURL: URL?
     private var timer: Timer?
@@ -51,6 +53,18 @@ final class Emulator: ObservableObject {
         timer = Timer.scheduledTimer(withTimeInterval: 0.5, repeats: true) { [weak self] _ in
             self?.writeBackDisk()
         }
+        let nc = NotificationCenter.default
+        observers.append(nc.addObserver(forName: UIResponder.keyboardWillChangeFrameNotification,
+                                        object: nil, queue: .main) { [weak self] n in
+            guard let end = n.userInfo?[UIResponder.keyboardFrameEndUserInfoKey] as? CGRect,
+                  let screen = (UIApplication.shared.connectedScenes.first as? UIWindowScene)?.screen
+            else { return }
+            self?.keyboardHeight = max(0, screen.bounds.maxY - end.minY)
+        })
+        observers.append(nc.addObserver(forName: UIResponder.keyboardWillHideNotification,
+                                        object: nil, queue: .main) { [weak self] _ in
+            self?.keyboardHeight = 0
+        })
     }
 
     // ---------- Meldungen ----------

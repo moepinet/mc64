@@ -1,13 +1,17 @@
 // KeyBar.swift – Sondertasten des C64, die die iPhone-Tastatur nicht hat.
-// Tasten lassen sich gedrückt halten (Cursor wiederholt, RUN/STOP + RESTORE).
-// SHIFT, C= und CTRL rasten ein und lösen sich nach der nächsten Taste.
+//
+// Einzeilig, wenn der Platz reicht (11 Tasten): RUN/STOP, F1–F8 (Menü),
+// SHIFT, C=, CTRL (rasten ein und lösen sich nach der nächsten Taste),
+// CLR/HOME, vier Cursortasten und am Ende das App-Menü. Tasten lassen sich
+// gedrückt halten (Cursor wiederholt). RESTORE und „Tastatur zeigen“ stehen
+// im App-Menü; Antippen des Bildes öffnet die Tastatur ebenfalls.
 
 import SwiftUI
 import UIKit
 
-/// Höhe der Tasten (größer neben dem Knick des iPhone Duo)
+/// Höhe der Tasten (je nach Anordnung)
 private struct KeyHeightKey: EnvironmentKey {
-    static let defaultValue: CGFloat = 40
+    static let defaultValue: CGFloat = 38
 }
 
 extension EnvironmentValues {
@@ -17,36 +21,39 @@ extension EnvironmentValues {
     }
 }
 
-struct KeyBar: View {
+struct KeyBar<Trailing: View>: View {
     @EnvironmentObject var emu: Emulator
+    var twoRows = false
+    @ViewBuilder var trailing: () -> Trailing
     @State private var width: CGFloat = 0
 
-    /// 15 Tasten gleichmäßig verteilt: 8 + 7, 5 × 3, 4 × 4 oder 3 × 5
+    static var minKeyWidth: CGFloat { 30 }
+    static var spacing: CGFloat { 4 }
+
+    /// Breite, ab der alle 11 Tasten in eine Reihe passen
+    static var oneRowWidth: CGFloat { 11 * (minKeyWidth + spacing) + spacing }
+
     private var columnCount: Int {
-        let fit = Int((width - 12 + 6) / (40 + 6))
-        return fit >= 8 ? 8 : fit >= 5 ? 5 : fit >= 4 ? 4 : 3
+        twoRows || width < KeyBar.oneRowWidth ? 6 : 11
     }
 
     var body: some View {
-        LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 6), count: columnCount),
-                  spacing: 6) {
+        LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: KeyBar.spacing),
+                                 count: columnCount),
+                  spacing: KeyBar.spacing) {
             KeyCap("RUN\nSTOP", key: C64K_RUNSTOP)
-            RestoreCap()
-            KeyCap("CLR\nHOME", key: C64K_HOME)
-            KeyCap("F1", key: C64K_F1)
-            KeyCap("F3", key: C64K_F3)
-            KeyCap("F5", key: C64K_F5)
-            KeyCap("F7", key: C64K_F7)
+            FunctionKeysCap()
             LatchCap(label: "SHIFT", isOn: $emu.shiftLatched)
             LatchCap(label: "C=", isOn: $emu.cbmLatched)
             LatchCap(label: "CTRL", isOn: $emu.ctrlLatched)
+            KeyCap("CLR\nHOME", key: C64K_HOME)
             KeyCap("←", key: C64K_CRSR_RIGHT, shifted: true)
             KeyCap("↑", key: C64K_CRSR_DOWN, shifted: true)
             KeyCap("↓", key: C64K_CRSR_DOWN)
             KeyCap("→", key: C64K_CRSR_RIGHT)
-            KeyboardToggleCap()
+            trailing()
         }
-        .padding(6)
+        .padding(KeyBar.spacing)
         .background(Color(white: 0.12))
         .background(GeometryReader { g in
             Color.clear
@@ -56,32 +63,15 @@ struct KeyBar: View {
     }
 }
 
-/// Bildschirmtastatur ein- und ausblenden
-struct KeyboardToggleCap: View {
-    @EnvironmentObject var emu: Emulator
-    @Environment(\.keyHeight) private var height
-
-    var body: some View {
-        Button {
-            emu.toggleKeyboard()
-        } label: {
-            Image(systemName: emu.keyboardShown ? "keyboard.chevron.compact.down" : "keyboard")
-                .frame(maxWidth: .infinity, minHeight: height)
-                .background(RoundedRectangle(cornerRadius: 6).fill(Color(white: 0.28)))
-                .foregroundStyle(.white)
-        }
-        .accessibilityLabel(emu.keyboardShown ? "Tastatur ausblenden" : "Tastatur zeigen")
-    }
-}
-
-private func keyFace(_ label: String, pressed: Bool, highlighted: Bool = false,
-                     height: CGFloat = 40) -> some View {
+func keyFace(_ label: String, pressed: Bool = false, highlighted: Bool = false,
+             height: CGFloat) -> some View {
     Text(label)
-        .font(.system(size: 12, weight: .semibold, design: .monospaced))
+        .font(.system(size: height >= 50 ? 14 : 11, weight: .semibold, design: .monospaced))
         .multilineTextAlignment(.center)
         .lineLimit(2)
-        .minimumScaleFactor(0.6)
-        .frame(maxWidth: .infinity, minHeight: height)
+        .minimumScaleFactor(0.5)
+        .padding(.horizontal, 1)
+        .frame(maxWidth: .infinity, minHeight: height, maxHeight: height)
         .background(RoundedRectangle(cornerRadius: 6)
             .fill(pressed ? Color.gray : highlighted ? Color.orange : Color(white: 0.28)))
         .foregroundStyle(highlighted ? .black : .white)
@@ -120,27 +110,22 @@ struct KeyCap: View {
     }
 }
 
-/// RESTORE hängt nicht an der Tastaturmatrix, sondern löst einen NMI aus
-struct RestoreCap: View {
+/// F1–F8 als Menü (eine Taste statt acht)
+struct FunctionKeysCap: View {
     @EnvironmentObject var emu: Emulator
     @Environment(\.keyHeight) private var height
-    @State private var down = false
 
     var body: some View {
-        keyFace("RE-\nSTORE", pressed: down, height: height)
-            .gesture(DragGesture(minimumDistance: 0)
-                .onChanged { _ in
-                    guard !down else { return }
-                    down = true
-                    UIImpactFeedbackGenerator(style: .light).impactOccurred()
-                    emu.restore(true)
-                }
-                .onEnded { _ in
-                    down = false
-                    emu.restore(false)
-                })
-            .accessibilityLabel("RESTORE")
-            .accessibilityAddTraits(.isButton)
+        Menu {
+            ForEach([(1, C64K_F1), (3, C64K_F3), (5, C64K_F5), (7, C64K_F7)], id: \.0) { n, key in
+                Button("F\(n)") { emu.tap(Int32(key)) }
+                Button("F\(n + 1)") { emu.tap(Int32(key) | C64KeyMap.forceShift) }
+            }
+        } label: {
+            keyFace("F1–\nF8", height: height)
+        }
+        .menuIndicator(.hidden)
+        .accessibilityLabel("Funktionstasten F1 bis F8")
     }
 }
 
@@ -151,12 +136,25 @@ struct LatchCap: View {
     @Environment(\.keyHeight) private var height
 
     var body: some View {
-        keyFace(label, pressed: false, highlighted: isOn, height: height)
+        keyFace(label, highlighted: isOn, height: height)
             .onTapGesture {
                 UIImpactFeedbackGenerator(style: .light).impactOccurred()
                 isOn.toggle()
             }
             .accessibilityLabel(label)
             .accessibilityAddTraits(isOn ? [.isButton, .isSelected] : .isButton)
+    }
+}
+
+/// Aussehen der Menü-Taste am Ende der Leiste
+struct MenuCapLabel: View {
+    @Environment(\.keyHeight) private var height
+
+    var body: some View {
+        Image(systemName: "ellipsis")
+            .font(.system(size: height >= 50 ? 18 : 15, weight: .bold))
+            .frame(maxWidth: .infinity, minHeight: height, maxHeight: height)
+            .background(RoundedRectangle(cornerRadius: 6).fill(Color.accentColor.opacity(0.85)))
+            .foregroundStyle(.white)
     }
 }

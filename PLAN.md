@@ -91,10 +91,13 @@ Der Kern ist portables C (C11) ohne Abhängigkeiten; die App kommt später in Sw
   und Bildschirmtastatur, Tastenleiste (SHIFT + CLR/HOME), Hoch- und Querformat.
   iPhone Duo (aufklappbar): Der Knick kommt als „reserved region“ (`.division`) aus
   UIKit (`ios/C64/Fold.swift`). Halb aufgeklappt wie ein Buch: links Bild, rechts große
-  Tasten; wie ein Laptop (gedreht): oben Bild und Tastenleiste, unten öffnet sich die
-  iPhone-Tastatur von selbst. Zugeklappt und ganz offen: die Anordnung mit dem größeren
-  Bild (Tasten darunter oder daneben); die Tastenleiste verteilt 15 Tasten gleichmäßig
-  (8+7, 5×3, …). Alle Haltungen im Simulator angesehen.
+  Tasten; wie ein Laptop (gedreht): oben das ganze Bild, unten direkt unter dem Knick
+  die Tastenleiste und darunter die iPhone-Tastatur, die sich von selbst öffnet (die
+  Tastenhöhe richtet sich nach dem Platz bis zur Tastatur). Zugeklappt und ganz offen:
+  die Anordnung mit dem größeren Bild. Tastenleiste einzeilig mit 11 Tasten (RUN/STOP,
+  F1–F8 als Menü, SHIFT, C=, CTRL, CLR/HOME, Cursor, App-Menü); RESTORE und „Tastatur
+  zeigen“ im App-Menü, Antippen des Bildes öffnet die Tastatur. Alle Haltungen im
+  Simulator angesehen.
   Noch nicht auf einem echten iPhone (braucht die Signatur mit der eigenen Apple-ID).
   SID-Musikdateien (`.sid`, PSID/RSID, `core/psid.[ch]`): Daten ins RAM (auch unter
   die ROMs), ein kleiner Treiber ruft Init mit der Liednummer und Play 50-mal pro
