@@ -654,6 +654,17 @@ final class Selftest {
                 }
             }
         }
+        // Settings in effect (stored in UserDefaults): the SID chip as a snapshot
+        // records it, the filter as the view uses it
+        var len = 0
+        var info = c64_snapinfo()
+        info.sid_model = -1
+        if let snap = c64host_snapshot_save(app.host, &len) {
+            _ = c64_snapshot_info(snap, len, &info)
+            free(snap)
+        }
+        let sid = info.sid_model == Int32(SID_8580) ? "8580" : info.sid_model == Int32(SID_6581) ? "6581" : "?"
+        print("Settings: SID \(sid), filter \(app.view.filter.name)")
         let ok = expect.allSatisfy { screen.contains($0) }
         finish(ok: ok, reason: ok ? "output matches" : "output missing")
     }

@@ -44,7 +44,8 @@ final class Emulator: ObservableObject {
     }
     var fireOnLeft: Bool { !leftHanded }
     /// SID chip: 6581 (old C64, default) or 8580 (C64C), stored
-    @Published var sidModel = Int32(UserDefaults.standard.integer(forKey: "sidModel")) {
+    @Published var sidModel: Int32 = UserDefaults.standard.integer(forKey: "sidModel") == Int(SID_8580)
+                                     ? Int32(SID_8580) : Int32(SID_6581) {
         didSet {
             UserDefaults.standard.set(Int(sidModel), forKey: "sidModel")
             c64host_sid_model(host, sidModel)
