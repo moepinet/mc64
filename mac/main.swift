@@ -153,6 +153,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     private var diskURL: URL?
     private var diskTimer: Timer?
     private var portItems: [NSMenuItem] = []
+    private var sidItems: [NSMenuItem] = []
     private var tune: SidTune?
 
     private func openSid(_ url: URL) {
@@ -377,6 +378,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         note(joystick.keyboardEnabled ? "Pfeiltasten und ⌥ steuern den Joystick" : "Pfeiltasten wieder Cursor")
     }
 
+    // ---------- SID-Chip ----------
+
+    @objc func sidModel(_ sender: NSMenuItem) {
+        c64host_sid_model(host, Int32(sender.tag))
+        UserDefaults.standard.set(sender.tag, forKey: "sidModel")
+        sidItems.forEach { $0.state = $0.tag == sender.tag ? .on : .off }
+    }
+
     // ---------- C64-Menü ----------
 
     @objc func restore(_ sender: Any?) {
@@ -445,12 +454,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         submenu("Bearbeiten", [
             item("Einsetzen (tippen)", #selector(C64View.paste(_:)), "v"),
         ])
+        let model = UserDefaults.standard.integer(forKey: "sidModel") == Int(SID_8580) ? SID_8580 : SID_6581
+        c64host_sid_model(host, Int32(model))
+        sidItems = [item("SID 6581 (alter C64)", #selector(sidModel(_:)), "", tag: Int(SID_6581)),
+                    item("SID 8580 (C64C)", #selector(sidModel(_:)), "", tag: Int(SID_8580))]
+        sidItems.forEach { $0.state = $0.tag == model ? .on : .off }
         submenu("Maschine", [
             item("RESTORE", #selector(restore(_:)), "r"),
             item("RUN/STOP + RESTORE", #selector(stopRestore(_:)), "."),
             .separator(),
             item("Reset (Aus und Ein)", #selector(reset(_:)), "r", [.command, .shift]),
-        ])
+            .separator(),
+        ] + sidItems)
         portItems = [item("Port 1", #selector(joystickPort(_:)), "1", tag: 1),
                      item("Port 2", #selector(joystickPort(_:)), "2", tag: 2)]
         portItems[1].state = .on

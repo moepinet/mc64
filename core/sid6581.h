@@ -7,6 +7,10 @@
  * exponentiell, ADSR-Fehler durch 15-Bit-Zähler), Zustandsvariablen-Filter
  * (Tief-, Band-, Hochpass, Resonanz), Lautstärke mit Gleichspannungsanteil
  * (damit Digis über $D418 klingen). Ausgabe: 16-Bit-Mono-Samples.
+ *
+ * Zwei Modelle: 6581 (alter C64) mit krummer Filterkurve, schwächerer
+ * Resonanz und großem Gleichspannungsanteil (Digis laut), 8580 (C64C) mit
+ * gerader Filterkurve, starker Resonanz und fast ohne Gleichspannung.
  */
 #ifndef SID6581_H
 #define SID6581_H
@@ -14,6 +18,8 @@
 #include <stdint.h>
 
 #define SID_BUF 16384      /* Samples im Ringpuffer */
+
+enum { SID_6581 = 0, SID_8580 = 1 };
 
 typedef struct sid_voice {
     uint32_t acc;          /* Phasenakkumulator, 24 Bit */
@@ -35,6 +41,7 @@ typedef struct sid6581 {
     /* Filter (Zustandsvariablen, 2-fach überabgetastet) */
     float lp, bp;
     float dc_x, dc_y;      /* Hochpass gegen Gleichspannung am Ausgang */
+    uint8_t model;         /* SID_6581 (Vorgabe) oder SID_8580; Reset behält ihn */
 
     /* Abtastung */
     uint32_t clock_hz, sample_rate;
@@ -48,6 +55,7 @@ typedef struct sid6581 {
 
 void sid_init(sid6581 *s, uint32_t clock_hz, uint32_t sample_rate);
 void sid_reset(sid6581 *s);
+void sid_set_model(sid6581 *s, int model);
 
 void sid_tick(sid6581 *s);                    /* ein Systemtakt */
 uint8_t sid_read(const sid6581 *s, uint8_t reg);

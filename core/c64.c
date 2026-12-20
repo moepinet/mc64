@@ -192,7 +192,9 @@ void c64_reset(c64 *m)
     vic_init(&m->vic, vic_mem, m, m->color);
     cia_init(&m->cia1, cia1_port, m);
     cia_init(&m->cia2, cia2_port, m);
+    uint8_t sid_model = m->sid.model;                      /* Chipwahl übersteht den Reset */
     sid_init(&m->sid, C64_PAL_HZ, C64_SAMPLE_RATE);
+    sid_set_model(&m->sid, sid_model);
     memset(m->keys, 0, sizeof m->keys);
     m->tod_acc = 0;
     m->port_ddr = 0;

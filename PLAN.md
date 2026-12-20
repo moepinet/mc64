@@ -112,6 +112,12 @@ Der Kern ist portables C (C11) ohne Abhängigkeiten; die App kommt später in Sw
   Kommandozeile `-S datei.sid -n Lied`, in beiden Apps öffnen und Lied wechseln.
   Geprüft mit Krakout (Ben Daglish, 22 Lieder, liegt unter dem KERNAL) und der
   Diskette „Krakout Sound's“ (Packer, Menü, Jingle); beide Dateien nur lokal.
+  SID-Ausgang 30 % leiser (vorher übersteuerten laute Stellen). SID-Chip wählbar:
+  6581 (alter C64, Vorgabe) mit krummer Filterkurve (eigene S-Kurve, ~220 Hz bis
+  14 kHz), schwächerer Resonanz und lauten Digis über $D418; 8580 (C64C) mit gerader
+  Filterkurve (30 Hz bis 12 kHz), starker Resonanz und fast stummen Digis. Menü
+  „SID-Chip“ (iPhone), „Maschine“ (Mac), Kommandozeile `-m 6581|8580`; gespeichert,
+  bleibt über Reset und Spielstände. Krakout klingt auf beiden fast gleich (kein Filter).
   Offen: Joystick zum Antippen auf dem Bildschirm, App-Symbol, Mac-Code auf die
   gemeinsame Steuerung umstellen, RSID mit BASIC-Teil.
 
@@ -149,6 +155,7 @@ Der Kern ist portables C (C11) ohne Abhängigkeiten; die App kommt später in Sw
     build/c64cli -p spiel.prg -t 'RUN\n' # lädt ein .prg und startet es
     build/c64cli -d spiel.d64 -t 'LOAD"$",8\nLIST\n'   # Diskette: Verzeichnis zeigen
     build/c64cli -S musik.sid -n 2 -s 60 -w lied2.wav     # SID-Musik: Lied 2 als WAV
+    build/c64cli -m 8580 -S musik.sid -w lied.wav         # mit dem SID 8580 statt 6581
     build/c64cli -o bild.png            # speichert am Ende das Bild (384 × 272)
     build/c64cli -w ton.wav             # speichert den Ton (anhören: afplay ton.wav)
     build/c64cli -i                     # interaktiv in Echtzeit im Terminal

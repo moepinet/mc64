@@ -43,6 +43,13 @@ final class Emulator: ObservableObject {
         didSet { UserDefaults.standard.set(leftHanded, forKey: "leftHanded") }
     }
     var fireOnLeft: Bool { !leftHanded }
+    /// SID-Chip: 6581 (alter C64, Vorgabe) oder 8580 (C64C), gespeichert
+    @Published var sidModel = Int32(UserDefaults.standard.integer(forKey: "sidModel")) {
+        didSet {
+            UserDefaults.standard.set(Int(sidModel), forKey: "sidModel")
+            c64host_sid_model(host, sidModel)
+        }
+    }
     private var observers: [NSObjectProtocol] = []
 
     private var diskURL: URL?
@@ -59,6 +66,7 @@ final class Emulator: ObservableObject {
     init() {
         audio = EmulatorAudio(host: host)
         joystick = JoystickInput(host: host)
+        c64host_sid_model(host, sidModel)
         for dir in [Emulator.romDir, Emulator.diskDir] {
             try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         }

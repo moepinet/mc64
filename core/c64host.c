@@ -507,10 +507,19 @@ uint8_t *c64host_snapshot_save(c64host *h, size_t *len)
     return buf;
 }
 
+void c64host_sid_model(c64host *h, int model)
+{
+    pthread_mutex_lock(&h->lock);
+    sid_set_model(&h->m.sid, model);
+    pthread_mutex_unlock(&h->lock);
+}
+
 int c64host_snapshot_load(c64host *h, const uint8_t *data, size_t len)
 {
     pthread_mutex_lock(&h->lock);
+    uint8_t sid_model = h->m.sid.model;                    /* Einstellung, nicht Spielstand */
     int rc = c64_snapshot_load(&h->m, data, len);
+    sid_set_model(&h->m.sid, sid_model);
     if (rc == 0) {
         /* Tasten und RESTORE gehören zum Rechner, nicht zum Spielstand */
         h->qhead = h->qtail = 0;

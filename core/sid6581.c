@@ -94,6 +94,17 @@ static void env_tick(sid6581 *s, int n)
     v->exp_period = exp_period_for(v->env);
 }
 
+/* Filtergrenze eines typischen 6581: unten lange fast flach (~220 Hz), in
+ * der Mitte steil, oben bis etwa 14 kHz. Eigene Näherung als S-Kurve; echte
+ * Chips streuen stark. */
+static float cutoff_6581(unsigned fc)
+{
+    const float s0 = 1.0f / (1.0f + expf(6.0f)), s1 = 1.0f / (1.0f + expf(-4.0f));
+    float x = (float)fc / 2047.0f;
+    float sg = 1.0f / (1.0f + expf(-10.0f * (x - 0.6f)));
+    return 220.0f + 13800.0f * (sg - s0) / (s1 - s0);
+}
+
 static void push_sample(sid6581 *s, int16_t x)
 {
     s->buf[s->head] = x;
@@ -111,9 +122,13 @@ static void make_sample(sid6581 *s)
 
     uint8_t mode = s->reg[0x18];
     unsigned fc = (unsigned)((s->reg[0x15] & 0x07) | s->reg[0x16] << 3);
-    float hz = 30.0f + (float)fc * 5.8f;                   /* etwa 30 Hz .. 12 kHz */
+    int is8580 = s->model == SID_8580;
+    float hz = is8580 ? 30.0f + (float)fc * 5.8f           /* 8580: gerade, 30 Hz .. 12 kHz */
+                      : cutoff_6581(fc);
     float f = 2.0f * sinf(3.14159265f * hz / (2.0f * (float)s->sample_rate));
-    float q = 1.4f - (float)(s->reg[0x17] >> 4) * (1.2f / 15.0f);
+    if (f > 0.95f) f = 0.95f;                              /* sonst wird das Filter instabil */
+    float res = (float)(s->reg[0x17] >> 4) / 15.0f;
+    float q = 1.4f - res * (is8580 ? 1.2f : 0.8f);         /* 6581 schwächere Resonanz */
     float hp = 0;
     for (int k = 0; k < 2; k++) {                          /* 2-fach überabgetastet */
         s->lp += f * s->bp;
@@ -123,8 +138,10 @@ static void make_sample(sid6581 *s)
     float out_f = ((mode & 0x10) ? s->lp : 0) + ((mode & 0x20) ? s->bp : 0)
                   + ((mode & 0x40) ? hp : 0);
 
-    /* Gleichspannungsanteil des Mischers: Lautstärkewechsel allein klingen */
-    float mix = (out_f + in_d - 0.25f) * (float)(mode & 0x0F) / 15.0f;
+    /* Gleichspannungsanteil des Mischers: Lautstärkewechsel allein klingen,
+     * beim 8580 nur noch ganz leise */
+    float dc = is8580 ? -0.02f : -0.25f;
+    float mix = (out_f + in_d + dc) * (float)(mode & 0x0F) / 15.0f;
     float y = mix - s->dc_x + 0.995f * s->dc_y;
     s->dc_x = mix;
     s->dc_y = y;
@@ -253,4 +270,9 @@ void sid_reset(sid6581 *s)
     s->acc_filt = s->acc_direct = 0;
     s->acc_n = 0;
     s->head = s->tail = 0;
+}
+
+void sid_set_model(sid6581 *s, int model)
+{
+    s->model = model == SID_8580 ? SID_8580 : SID_6581;
 }

@@ -221,6 +221,13 @@ struct MainView: View {
                 Text("Joystick an Port 1").tag(Int32(1))
                 Text("Joystick an Port 2").tag(Int32(2))
             }
+            Picker(selection: $emu.sidModel) {
+                Text("SID 6581 (alter C64)").tag(Int32(SID_6581))
+                Text("SID 8580 (C64C)").tag(Int32(SID_8580))
+            } label: {
+                Label("SID-Chip", systemImage: "waveform")
+            }
+            .pickerStyle(.menu)
             Button("RUN/STOP + RESTORE", systemImage: "stop.circle") { emu.stopRestore() }
             Button("Reset (Aus und Ein)", systemImage: "power") { emu.reset() }
             Divider()

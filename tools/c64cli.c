@@ -14,6 +14,7 @@
  *   -s  ohne -t/-p/-i: so lange laufen; mit -t: danach noch so lange
  *   -w  den Ton als WAV speichern (16 Bit, mono, 44,1 kHz)
  *   -o  am Ende das letzte fertige Bild als PNG speichern (384 × 272)
+ *   -m  SID-Chip 6581 (Vorgabe) oder 8580
  *   -i  interaktiv in Echtzeit im Terminal (Esc = RUN/STOP,
  *       Strg-R = RESTORE, Pfeiltasten = Cursor, F1-F4 = F1/F3/F5/F7,
  *       Strg-C = Ende)
@@ -396,8 +397,8 @@ int main(int argc, char **argv)
     const char *diskpath = NULL, *sidpath = NULL;
     int song = 0;
     double seconds = 0;
-    int inter = 0, opt;
-    while ((opt = getopt(argc, argv, "r:d:p:t:s:o:w:S:n:ih")) != -1) {
+    int inter = 0, opt, sid_model = SID_6581;
+    while ((opt = getopt(argc, argv, "r:d:p:t:s:o:w:S:n:m:ih")) != -1) {
         switch (opt) {
         case 'r': romdir = optarg; break;
         case 'd': diskpath = optarg; break;
@@ -409,14 +410,22 @@ int main(int argc, char **argv)
         case 'o': png = optarg; break;
         case 'w': wavpath = optarg; break;
         case 'i': inter = 1; break;
+        case 'm':
+            if (strcmp(optarg, "6581") && strcmp(optarg, "8580")) {
+                fprintf(stderr, "-m: 6581 oder 8580\n");
+                return 2;
+            }
+            sid_model = !strcmp(optarg, "8580") ? SID_8580 : SID_6581;
+            break;
         default:
             fprintf(stderr, "Aufruf: %s [-r romdir] [-d disk.d64] [-p datei.prg] [-t text] "
-                            "[-s sekunden] [-o bild.png] [-w ton.wav] [-i]\n", argv[0]);
+                            "[-s sekunden] [-o bild.png] [-w ton.wav] [-S lied.sid [-n nr]] [-m 6581|8580] [-i]\n", argv[0]);
             return opt == 'h' ? 0 : 2;
         }
     }
 
     c64_init(&machine);
+    sid_set_model(&machine.sid, sid_model);
     typer_init(&typer);
     char err[512], info[512];
     int rc = c64_load_roms(&machine, romdir, err, sizeof err, info, sizeof info);

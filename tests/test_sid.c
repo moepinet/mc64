@@ -1,6 +1,7 @@
 /*
  * test_sid.c – prüft den SID: Tonhöhe, Hüllkurvenzeiten, Pulsbreite,
- * Test-Bit, Sync, OSC3/ENV3, Rauschen, Filter, Digi über die Lautstärke.
+ * Test-Bit, Sync, OSC3/ENV3, Rauschen, Filter, Digi über die Lautstärke,
+ * Unterschiede 6581/8580.
  */
 #include "sid6581.h"
 
@@ -62,6 +63,48 @@ static void note(int voice, unsigned freq, uint8_t ctrl, uint8_t ad, uint8_t sr)
     sid_write(&s, (uint8_t)(b + 5), ad);
     sid_write(&s, (uint8_t)(b + 6), sr);
     sid_write(&s, (uint8_t)(b + 4), ctrl);
+}
+
+/* 2-kHz-Rechteck (Stimme 1) durch den Tiefpass mit Grenzregister fc */
+static double lowpass_rms(int model, unsigned fc)
+{
+    setup();
+    sid_set_model(&s, model);
+    sid_write(&s, 0x18, 0x1F);
+    sid_write(&s, 0x17, 0x01);
+    sid_write(&s, 0x15, fc & 7);
+    sid_write(&s, 0x16, (uint8_t)(fc >> 3));
+    note(0, 0x8509, 0x41, 0x00, 0xF0);
+    sid_write(&s, 0x03, 0x08);
+    run(CLOCK / 2);
+    return rms(RATE / 4, nsmp);
+}
+
+/* nur die Lautstärke umschalten, keine Stimme */
+static double digi_rms(int model)
+{
+    setup();
+    sid_set_model(&s, model);
+    for (int i = 0; i < 2000; i++) {
+        sid_write(&s, 0x18, (i & 1) ? 0x0F : 0x00);
+        run(CLOCK / 2000);
+    }
+    return rms(RATE / 10, nsmp);
+}
+
+/* Rauschen durch Bandpass, höchste Grenze und Resonanz: bleibt es begrenzt? */
+static int filter_stable(int model)
+{
+    setup();
+    sid_set_model(&s, model);
+    sid_write(&s, 0x18, 0x2F);
+    sid_write(&s, 0x17, 0xF1);
+    sid_write(&s, 0x15, 0x07);
+    sid_write(&s, 0x16, 0xFF);
+    note(0, 0xFFFF, 0x81, 0x00, 0xF0);
+    run(CLOCK / 2);
+    double r = rms(RATE / 4, nsmp);
+    return r == r && r < 20000;
 }
 
 int main(void)
@@ -140,7 +183,7 @@ int main(void)
     }
     check("Rauschen liefert viele verschiedene Werte", distinct > 200);
 
-    /* Filter: 3,6 kHz Rechteck durch Tiefpass mit Grenze ~770 Hz */
+    /* Filter: 3,6 kHz Rechteck durch Tiefpass mit niedriger Grenze */
     setup();
     sid_write(&s, 0x18, 0x0F);
     note(0, 0xF000, 0x41, 0x00, 0xF0);
@@ -151,7 +194,7 @@ int main(void)
     sid_write(&s, 0x18, 0x1F);                          /* LP, Lautstärke 15 */
     sid_write(&s, 0x17, 0x01);                          /* Stimme 1 ins Filter */
     sid_write(&s, 0x15, 0x00);
-    sid_write(&s, 0x16, 0x10);                          /* ~770 Hz */
+    sid_write(&s, 0x16, 0x10);                          /* 6581 ~230 Hz, 8580 ~770 Hz */
     note(0, 0xF000, 0x41, 0x00, 0xF0);
     sid_write(&s, 0x03, 0x08);
     run(CLOCK / 2);
@@ -166,6 +209,19 @@ int main(void)
         run(CLOCK / 2000);
     }
     check("Lautstärkewechsel allein ergeben Ton (Digi)", rms(RATE / 10, nsmp) > 500);
+
+    /* 6581 und 8580 */
+    setup();
+    check("Vorgabe ist der 6581, Reset behält das Modell",
+          s.model == SID_6581 && (sid_set_model(&s, SID_8580), sid_reset(&s), s.model == SID_8580));
+    double lp81 = lowpass_rms(SID_6581, 0x200), lp85 = lowpass_rms(SID_8580, 0x200);
+    printf("  (Tiefpass bei fc $200: 6581 RMS %.0f, 8580 RMS %.0f)\n", lp81, lp85);
+    check("6581: Filter bei mittlerem Register viel dunkler", lp85 > 1000 && lp81 < lp85 * 0.5);
+    double d81 = digi_rms(SID_6581), d85 = digi_rms(SID_8580);
+    printf("  (Digi: 6581 RMS %.0f, 8580 RMS %.0f)\n", d81, d85);
+    check("8580: Digi über die Lautstärke fast stumm", d81 > 500 && d85 < d81 * 0.15);
+    check("Filter stabil bei höchster Grenze und Resonanz",
+          filter_stable(SID_6581) && filter_stable(SID_8580));
 
     printf("SID: %d Fehler\n", fails);
     return fails ? 1 : 0;

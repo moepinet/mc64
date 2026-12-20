@@ -84,6 +84,10 @@ int c64host_disk_event(c64host *h);
 /* Joystick in Port 1 oder 2: C64_JOY_UP | ... | C64_JOY_FIRE */
 void c64host_joystick(c64host *h, int port, int bits);
 
+/* SID-Chip: 6581 (SID_6581, Vorgabe) oder 8580 (SID_8580); bleibt über
+ * Reset und Spielstände hinweg */
+void c64host_sid_model(c64host *h, int model);
+
 /* Spielstand (ohne ROMs und Diskette): malloc-Puffer bzw. laden.
  * Laden: 0 = gut, -1 = passt nicht zu dieser Programmversion. */
 uint8_t *c64host_snapshot_save(c64host *h, size_t *len);
