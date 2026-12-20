@@ -146,6 +146,17 @@ int main(void)
     run(1.5, NULL);
     check(on_screen("\nOK "), "\" mit erzwungenem SHIFT");
 
+    /* an unshifted key released and a shifted one pressed in the same instant:
+     * SHIFT needs a frame of its own, or a keyboard scan running then reads
+     * "2" instead of '"' (pasting has a gap between keys and is not affected) */
+    type_fast("print \"a\"a\"a\"a\"a\"a\"a\"a\"a\"a\"a\"a\"a\"a\"a\"a\"\r");
+    run(4.0, NULL);
+    check(on_screen("\nPRINT \"A\"A\"A\"A\"A\"A\"A\"A\"A\"A\"A\"A\"A\"A\"A\"A\""),
+          "16-mal A und \" getippt: SHIFT kommt immer an");
+    typed("print \"a\"b\"c\"d\"e\"f\"g\"h\"i\"j\"k\"l\"m\"n\"o\"p\"\n");
+    check(on_screen("\nPRINT \"A\"B\"C\"D\"E\"F\"G\"H\"I\"J\"K\"L\"M\"N\"O\"P\""),
+          "16-mal Buchstabe und \" eingefügt: SHIFT kommt immer an");
+
     /* the computer's SHIFT with letters: a graphics character in uppercase mode */
     type_fast("print \"");
     c64host_shift(h, 1);

@@ -36,6 +36,7 @@ struct c64host {
     int host_shift;
     uint8_t matrix[8];              /* matrix bits set by them */
     uint64_t key_free[64];          /* key is free again from this frame */
+    uint64_t shift_frame;           /* frame in which the SHIFT bit last changed */
     int restore_down;
     uint64_t restore_frame;
 
@@ -62,19 +63,40 @@ struct c64host {
 
 /* ---------- Keys ---------- */
 
+#define SHIFT_BIT(m) (((m)[C64K_LSHIFT >> 3] >> (C64K_LSHIFT & 7)) & 1)
+
+/* SHIFT state the held keys (plus extra, if >= 0) and the host's SHIFT ask for */
+static int shift_wanted(const c64host *h, int extra)
+{
+    int forced = 0, forbid = 0;
+    for (int i = 0; i <= h->nheld; i++) {
+        int k = i < h->nheld ? h->held[i].key : extra;
+        if (k < 0) continue;
+        if ((k & C64_SHIFTED) || (k & 0x3F) == C64K_LSHIFT) forced = 1;
+        if (k & C64HOST_NOSHIFT) forbid = 1;
+    }
+    return forced || (h->host_shift && !forbid);
+}
+
+static void set_matrix_shift(c64host *h, int down)
+{
+    uint8_t bit = (uint8_t)(1 << (C64K_LSHIFT & 7));
+    c64_key(&h->m, C64K_LSHIFT, down);
+    if (down) h->matrix[C64K_LSHIFT >> 3] |= bit;
+    else h->matrix[C64K_LSHIFT >> 3] &= (uint8_t)~bit;
+    h->shift_frame = h->frame;
+}
+
 static void update_matrix(c64host *h)
 {
     uint8_t want[8] = { 0 };
-    int forced = 0, forbid = 0;
     for (int i = 0; i < h->nheld; i++) {
-        int k = h->held[i].key;
-        int mk = k & 0x3F;
+        int mk = h->held[i].key & 0x3F;
         want[mk >> 3] |= (uint8_t)(1 << (mk & 7));
-        if (k & C64_SHIFTED) forced = 1;
-        if (k & C64HOST_NOSHIFT) forbid = 1;
     }
-    if (forced || (h->host_shift && !forbid))
+    if (shift_wanted(h, -1))
         want[C64K_LSHIFT >> 3] |= (uint8_t)(1 << (C64K_LSHIFT & 7));
+    if (SHIFT_BIT(want) != SHIFT_BIT(h->matrix)) h->shift_frame = h->frame;
     for (int col = 0; col < 8; col++) {
         uint8_t diff = want[col] ^ h->matrix[col];
         for (int row = 0; diff; row++, diff >>= 1)
@@ -99,6 +121,17 @@ static void process_events(c64host *h)
         if (e->kind == EV_KEY && e->down) {
             if (find_held(h, e->id) < 0 && h->nheld < HOST_HELD) {
                 if (h->frame < h->key_free[e->key & 0x3F]) return;
+                /* SHIFT changes get a frame of their own. Otherwise SHIFT can
+                 * change in the same instant as one key is released and the next
+                 * pressed; a KERNAL keyboard scan running then (it runs as long
+                 * as a key is down) reads the new key with the old SHIFT state:
+                 * "2" instead of '"' after a space, a graphics character after '"' */
+                if (h->frame == h->shift_frame) return;
+                int s = shift_wanted(h, e->key);
+                if (s != SHIFT_BIT(h->matrix)) {
+                    set_matrix_shift(h, s);
+                    return;
+                }
                 h->held[h->nheld++] = (held_key){ e->id, e->key, h->frame };
                 update_matrix(h);
             }
