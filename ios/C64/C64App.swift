@@ -51,7 +51,7 @@ struct MainView: View {
         .background(FoldProbe { fold = $0 })
         .onChange(of: fold) { _, f in
             // in die Laptop-Haltung gewechselt: Tastatur in die untere Hälfte
-            if let f, f.horizontal { emu.showKeyboard(true) }
+            if let f, f.horizontal, !emu.joystickMode { emu.showKeyboard(true) }
         }
         .background(Color.black)
         .fileImporter(isPresented: $importing, allowedContentTypes: [.item],
@@ -74,25 +74,29 @@ struct MainView: View {
 
     /// Anordnung je nach Gerät und Haltung. Beim iPhone Duo bleibt der Knick
     /// frei: halb aufgeklappt wie ein Laptop oben das ganze Bild, unten
-    /// Tastenleiste und iPhone-Tastatur; wie ein Buch links Bild, rechts
-    /// große Tasten. Sonst gewinnt die Anordnung mit dem größeren Bild.
+    /// Tastenleiste und iPhone-Tastatur (oder der Joystick); wie ein Buch
+    /// links Bild, rechts die Bedienung. Sonst gewinnt die Anordnung mit dem
+    /// größeren Bild. Im Joystick-Modus im Querformat: Knüppel und Feuer
+    /// links und rechts neben dem Bild.
     @ViewBuilder
     private func layout(in size: CGSize, bottomInset: CGFloat) -> some View {
         let aspect = CGFloat(FrameSource.width) / CGFloat(FrameSource.height)
+        let joy = emu.joystickMode
         let oneRow = size.width >= KeyBar<EmptyView>.oneRowWidth
-        let barBelow: CGFloat = oneRow ? 38 + 8 : 2 * 38 + 12
-        let sideWidth = min(380, size.width * 0.34)
+        let padHeight: CGFloat = 170
+        let barBelow: CGFloat = joy ? padHeight : (oneRow ? 38 + 8 : 2 * 38 + 12)
+        let sideWidth = joy ? 2 * max(120, size.width * 0.15) : min(380, size.width * 0.34)
         let imageBeside = min(size.width - sideWidth, size.height * aspect)
         let imageBelow = min(size.width, (size.height - barBelow) * aspect)
 
         if let f = fold, f.horizontal, f.frame.minY > 120 {
-            // Platz zwischen Knick und iPhone-Tastatur bestimmt die Tastenhöhe
-            let keyboard = max(0, emu.keyboardHeight - bottomInset)
+            // Platz zwischen Knick und iPhone-Tastatur bestimmt die Höhe der Bedienung
+            let keyboard = joy ? 0 : max(0, emu.keyboardHeight - bottomInset)
             let free = size.height - f.frame.maxY - keyboard
             VStack(spacing: 0) {
                 screenArea.frame(height: f.frame.minY)
                 Color.black.frame(height: f.frame.height)
-                controls()
+                controls(padHeight: min(300, max(140, free)))
                     .environment(\.keyHeight, min(56, max(28, free - 2 * KeyBar<EmptyView>.spacing)))
                 Spacer(minLength: 0)
             }
@@ -101,27 +105,56 @@ struct MainView: View {
             HStack(spacing: 0) {
                 screenArea.frame(width: f.frame.minX)
                 Color.black.frame(width: f.frame.width)
-                controls(twoRows: true)
+                controls(twoRows: true, padHeight: min(280, size.height * 0.5))
                     .environment(\.keyHeight, 64)
                     .frame(maxHeight: .infinity, alignment: .bottom)
             }
         } else if imageBeside > imageBelow * 1.05 {
-            HStack(spacing: 0) {
-                screenArea
-                controls(twoRows: true)
-                    .environment(\.keyHeight, 44)
-                    .frame(width: sideWidth)
-                    .frame(maxHeight: .infinity, alignment: .bottom)
+            if joy {
+                let column = max(120, (size.width - size.height * aspect) / 2)
+                HStack(spacing: 0) {
+                    sideColumn(fire: emu.fireOnLeft, width: column, height: size.height)
+                    screenArea
+                    sideColumn(fire: !emu.fireOnLeft, width: column, height: size.height)
+                }
+            } else {
+                HStack(spacing: 0) {
+                    screenArea
+                    controls(twoRows: true)
+                        .environment(\.keyHeight, 44)
+                        .frame(width: sideWidth)
+                        .frame(maxHeight: .infinity, alignment: .bottom)
+                }
             }
         } else {
-            // Tasten darunter; bei viel Platz (Hochformat) größer
+            // Bedienung darunter; bei viel Platz (Hochformat) größer
             let spare = size.height - imageBelow / aspect - barBelow
             VStack(spacing: 0) {
                 screenArea
-                controls()
+                controls(padHeight: min(240, padHeight + max(0, spare) * 0.5))
                     .environment(\.keyHeight, spare > 160 ? 46 : 38)
             }
         }
+    }
+
+    /// Querformat mit Joystick: eine Seite Knüppel, die andere Tasten und Feuer
+    @ViewBuilder
+    private func sideColumn(fire: Bool, width: CGFloat, height: CGFloat) -> some View {
+        VStack(spacing: 8) {
+            if fire {
+                JoystickKeys(columns: 2) { menu }
+                    .environment(\.keyHeight, 34)
+                Spacer(minLength: 0)
+                FireButton(size: min(width - 16, height * 0.4))
+            } else {
+                Spacer(minLength: 0)
+                StickView(size: min(width - 16, height * 0.55))
+            }
+        }
+        .padding(8)
+        .frame(width: width)
+        .frame(maxHeight: .infinity)
+        .background(Color(white: 0.12))
     }
 
     private var screenArea: some View {
@@ -140,8 +173,13 @@ struct MainView: View {
         }
     }
 
-    private func controls(twoRows: Bool = false) -> some View {
-        KeyBar(twoRows: twoRows) { menu }
+    @ViewBuilder
+    private func controls(twoRows: Bool = false, padHeight: CGFloat = 170) -> some View {
+        if emu.joystickMode {
+            JoystickRow(height: padHeight) { menu }
+        } else {
+            KeyBar(twoRows: twoRows) { menu }
+        }
     }
 
     private var menu: some View {
@@ -171,6 +209,8 @@ struct MainView: View {
             Button("Spielstand laden", systemImage: "square.and.arrow.up") { emu.quickLoad() }
             Divider()
             Button("Text einsetzen (tippen)", systemImage: "doc.on.clipboard") { emu.paste() }
+            Toggle("Joystick am Bildschirm", systemImage: "gamecontroller", isOn: $emu.joystickMode)
+            Toggle("Feuerknopf links (Linkshänder)", systemImage: "hand.raised", isOn: $emu.fireOnLeft)
             Picker("Joystick", selection: $emu.joystickPort) {
                 Text("Joystick an Port 1").tag(Int32(1))
                 Text("Joystick an Port 2").tag(Int32(2))

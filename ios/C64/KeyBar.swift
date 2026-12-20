@@ -1,8 +1,9 @@
 // KeyBar.swift – Sondertasten des C64, die die iPhone-Tastatur nicht hat.
 //
-// Einzeilig, wenn der Platz reicht (11 Tasten): RUN/STOP, F1–F8 (Menü),
+// Einzeilig, wenn der Platz reicht (12 Tasten): RUN/STOP, F1–F8 (Menü),
 // SHIFT, C=, CTRL (rasten ein und lösen sich nach der nächsten Taste),
-// CLR/HOME, vier Cursortasten und am Ende das App-Menü. Tasten lassen sich
+// CLR/HOME, vier Cursortasten, Umschalten auf den Joystick und am Ende
+// das App-Menü. Tasten lassen sich
 // gedrückt halten (Cursor wiederholt). RESTORE und „Tastatur zeigen“ stehen
 // im App-Menü; Antippen des Bildes öffnet die Tastatur ebenfalls.
 
@@ -27,14 +28,14 @@ struct KeyBar<Trailing: View>: View {
     @ViewBuilder var trailing: () -> Trailing
     @State private var width: CGFloat = 0
 
-    static var minKeyWidth: CGFloat { 30 }
-    static var spacing: CGFloat { 4 }
+    static var minKeyWidth: CGFloat { 28 }
+    static var spacing: CGFloat { 3 }
 
-    /// Breite, ab der alle 11 Tasten in eine Reihe passen
-    static var oneRowWidth: CGFloat { 11 * (minKeyWidth + spacing) + spacing }
+    /// Breite, ab der alle 12 Tasten in eine Reihe passen
+    static var oneRowWidth: CGFloat { 12 * (minKeyWidth + spacing) + spacing }
 
     private var columnCount: Int {
-        twoRows || width < KeyBar.oneRowWidth ? 6 : 11
+        twoRows || width < KeyBar.oneRowWidth ? 6 : 12
     }
 
     var body: some View {
@@ -51,6 +52,7 @@ struct KeyBar<Trailing: View>: View {
             KeyCap("↑", key: C64K_CRSR_DOWN, shifted: true)
             KeyCap("↓", key: C64K_CRSR_DOWN)
             KeyCap("→", key: C64K_CRSR_RIGHT)
+            ModeToggleCap()
             trailing()
         }
         .padding(KeyBar.spacing)
@@ -102,8 +104,12 @@ struct KeyCap: View {
                     emu.press(id, key, true)
                 }
                 .onEnded { _ in
-                    down = false
-                    emu.press(id, key, false)
+                    if down {
+                        down = false
+                        emu.press(id, key, false)
+                    } else {
+                        emu.tap(key)        // sehr kurzer Tipp ohne onChanged
+                    }
                 })
             .accessibilityLabel(label.replacingOccurrences(of: "\n", with: " "))
             .accessibilityAddTraits(.isButton)
@@ -143,6 +149,27 @@ struct LatchCap: View {
             }
             .accessibilityLabel(label)
             .accessibilityAddTraits(isOn ? [.isButton, .isSelected] : .isButton)
+    }
+}
+
+/// Umschalten zwischen Tastenleiste und Joystick am Bildschirm
+struct ModeToggleCap: View {
+    @EnvironmentObject var emu: Emulator
+    @Environment(\.keyHeight) private var height
+
+    var body: some View {
+        Button {
+            UIImpactFeedbackGenerator(style: .light).impactOccurred()
+            emu.joystickMode.toggle()
+        } label: {
+            Image(systemName: emu.joystickMode ? "keyboard" : "gamecontroller.fill")
+                .font(.system(size: height >= 50 ? 18 : 14, weight: .semibold))
+                .frame(maxWidth: .infinity, minHeight: height, maxHeight: height)
+                .background(RoundedRectangle(cornerRadius: 6).fill(Color(red: 0.2, green: 0.45, blue: 0.25)))
+                .foregroundStyle(.white)
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(emu.joystickMode ? "Zur Tastenleiste" : "Zum Joystick")
     }
 }
 

@@ -94,10 +94,14 @@ Der Kern ist portables C (C11) ohne Abhängigkeiten; die App kommt später in Sw
   Tasten; wie ein Laptop (gedreht): oben das ganze Bild, unten direkt unter dem Knick
   die Tastenleiste und darunter die iPhone-Tastatur, die sich von selbst öffnet (die
   Tastenhöhe richtet sich nach dem Platz bis zur Tastatur). Zugeklappt und ganz offen:
-  die Anordnung mit dem größeren Bild. Tastenleiste einzeilig mit 11 Tasten (RUN/STOP,
-  F1–F8 als Menü, SHIFT, C=, CTRL, CLR/HOME, Cursor, App-Menü); RESTORE und „Tastatur
-  zeigen“ im App-Menü, Antippen des Bildes öffnet die Tastatur. Alle Haltungen im
-  Simulator angesehen.
+  die Anordnung mit dem größeren Bild. Tastenleiste einzeilig mit 12 Tasten (RUN/STOP,
+  F1–F8 als Menü, SHIFT, C=, CTRL, CLR/HOME, Cursor, Joystick-Umschalter, App-Menü);
+  RESTORE und „Tastatur zeigen“ im App-Menü, Antippen des Bildes öffnet die Tastatur.
+  Joystick am Bildschirm (`ios/C64/JoystickPad.swift`): Knüppel mit 8 Richtungen,
+  Feuerknopf, dazwischen SPACE, RETURN, F1–F8, RUN/STOP; Feuer rechts oder links
+  (Linkshänder, im Menü, gespeichert); im Querformat Knüppel und Feuer links und rechts
+  neben dem Bild, beim Duo als Laptop unter dem Knick. Geprüft mit PEEK(56320):
+  Feuer 15, links 27, links oben 26. Alle Haltungen im Simulator angesehen.
   Noch nicht auf einem echten iPhone (braucht die Signatur mit der eigenen Apple-ID).
   SID-Musikdateien (`.sid`, PSID/RSID, `core/psid.[ch]`): Daten ins RAM (auch unter
   die ROMs), ein kleiner Treiber ruft Init mit der Liednummer und Play 50-mal pro

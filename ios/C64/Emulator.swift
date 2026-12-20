@@ -30,6 +30,17 @@ final class Emulator: ObservableObject {
     @Published var joystickPort: Int32 = 2 { didSet { joystick.port = joystickPort } }
     @Published private(set) var tune: SidTune?
     @Published private(set) var keyboardHeight: CGFloat = 0     // iPhone-Tastatur, in Punkten
+    /// Joystick am Bildschirm statt Tastenleiste (gespeichert)
+    @Published var joystickMode = UserDefaults.standard.bool(forKey: "joystickMode") {
+        didSet {
+            UserDefaults.standard.set(joystickMode, forKey: "joystickMode")
+            if joystickMode { showKeyboard(false) } else { joystick.releaseTouch() }
+        }
+    }
+    /// Feuerknopf links (Linkshänder), sonst rechts (gespeichert)
+    @Published var fireOnLeft = UserDefaults.standard.bool(forKey: "fireOnLeft") {
+        didSet { UserDefaults.standard.set(fireOnLeft, forKey: "fireOnLeft") }
+    }
     private var observers: [NSObjectProtocol] = []
 
     private var diskURL: URL?
@@ -359,6 +370,7 @@ final class Emulator: ObservableObject {
         } else {
             writeBackDisk()
             screen?.releaseAll()
+            joystick.releaseTouch()
             audio.pause()
         }
         UIApplication.shared.isIdleTimerDisabled = active

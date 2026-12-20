@@ -1,6 +1,7 @@
-// Joystick.swift – Joystick über Pfeiltasten (+ ⌥ als Feuer) oder ein
-// Gamepad (GameController: Xbox, PlayStation, MFi). Beide wirken auf
-// denselben Port, wählbar 1 oder 2 (die meisten Spiele nutzen Port 2).
+// Joystick.swift – Joystick über Pfeiltasten (+ ⌥ als Feuer), ein Gamepad
+// (GameController: Xbox, PlayStation, MFi) oder den Knüppel am Bildschirm
+// (iPhone). Alle wirken auf denselben Port, wählbar 1 oder 2 (die meisten
+// Spiele nutzen Port 2).
 
 import GameController
 
@@ -8,6 +9,7 @@ final class JoystickInput {
     private let host: OpaquePointer
     private var keyBits: Int32 = 0
     private var padBits: Int32 = 0
+    private var touchBits: Int32 = 0        // Joystick am Bildschirm (iPhone)
     private var observers: [NSObjectProtocol] = []
 
     static let up = Int32(C64_JOY_UP), down = Int32(C64_JOY_DOWN)
@@ -57,8 +59,24 @@ final class JoystickInput {
         send()
     }
 
+    /// Richtung des Knüppels am Bildschirm (ohne Feuer)
+    func setTouchDirection(_ bits: Int32) {
+        touchBits = (touchBits & JoystickInput.fire) | (bits & ~JoystickInput.fire)
+        send()
+    }
+
+    func setTouchFire(_ on: Bool) {
+        if on { touchBits |= JoystickInput.fire } else { touchBits &= ~JoystickInput.fire }
+        send()
+    }
+
+    func releaseTouch() {
+        touchBits = 0
+        send()
+    }
+
     private func send() {
-        c64host_joystick(host, port, keyBits | padBits)
+        c64host_joystick(host, port, keyBits | padBits | touchBits)
     }
 
     private func attach(_ controller: GCController) {
