@@ -119,6 +119,12 @@ The core is portable C (C11) without dependencies; the app comes later in Swift/
   filter curve (30 Hz to 12 kHz), strong resonance and almost silent digis. Menu
   "SID-Chip" (iPhone), "Maschine" (Mac), command line `-m 6581|8580`; saved,
   persists across reset and snapshots. Krakout sounds almost the same on both (no filter).
+  Typing fix: SHIFT changes get a frame of their own (a key released and a shifted
+  one pressed in the same instant could arrive without SHIFT, "2" instead of '"').
+  Screen filters (`shared/ScreenRenderer.swift`, Metal, shader compiled at runtime):
+  none (sharp pixels, default), bilinear, bicubic (Catmull-Rom), Lanczos-3. Menu
+  "Bildfilter" (iPhone) and "Fenster" (Mac), saved. Mac self-test `--filters prefix`
+  writes one picture per filter at 3x size.
   Open: tap-to-use on-screen joystick, app icon, switch the Mac code to the
   shared controls, RSID with a BASIC part.
 
@@ -190,6 +196,7 @@ Keys apply by character: whatever your own keyboard produces appears on the C64
 | ⌘J                      | Arrow keys + ⌥ (fire) as joystick     |
 | ⌘1 / ⌘2                 | Joystick on port 1 / port 2           |
 | ⌃⌘F                     | Full screen                           |
+| Fenster › Bildfilter    | screen filter (none, bilinear, bicubic, Lanczos) |
 
 After SAVE the app immediately writes the changed image back to its `.d64` file.
 The quick save lives in `~/Library/Application Support/C64/`.

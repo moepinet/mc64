@@ -1,7 +1,8 @@
 // C64View.swift – shows the picture and accepts keyboard and files.
 //
 // Picture: on every display refresh (CADisplayLink) the view fetches the
-// newest finished frame and sets it as the contents of a layer, without smoothing.
+// newest finished frame and draws it with Metal and the chosen screen filter
+// (ScreenRenderer). Without Metal: as the contents of a layer, without smoothing.
 //
 // Keyboard by character: whatever a key produces on the host keyboard
 // also appears on the C64 ("/" on the German keyboard is SHIFT+7).
@@ -16,9 +17,17 @@ final class C64View: NSView {
     var joystick: JoystickInput?
 
     private let imageLayer = CALayer()
+    private let metalLayer = CAMetalLayer()
+    private let renderer: ScreenRenderer?
     private var link: CADisplayLink?
     private let frames: FrameSource
     private var controlDown = false
+    private var needsRedraw = true
+
+    /// Screen filter for scaling the picture
+    var filter: ScreenFilter = .saved {
+        didSet { needsRedraw = true }
+    }
 
     static let width = FrameSource.width
     static let height = FrameSource.height
@@ -30,13 +39,22 @@ final class C64View: NSView {
     init(frame: NSRect, host: OpaquePointer) {
         self.host = host
         self.frames = FrameSource(host: host)
+        self.renderer = ScreenRenderer(host: host)
         super.init(frame: frame)
         wantsLayer = true
         layer?.backgroundColor = NSColor.black.cgColor
-        imageLayer.contentsGravity = .resizeAspect
-        imageLayer.magnificationFilter = .nearest
-        imageLayer.frame = bounds
-        layer?.addSublayer(imageLayer)
+        if let r = renderer {
+            metalLayer.device = r.device
+            metalLayer.pixelFormat = .bgra8Unorm
+            metalLayer.colorspace = CGColorSpace(name: CGColorSpace.sRGB)
+            metalLayer.frame = bounds
+            layer?.addSublayer(metalLayer)
+        } else {
+            imageLayer.contentsGravity = .resizeAspect
+            imageLayer.magnificationFilter = .nearest
+            imageLayer.frame = bounds
+            layer?.addSublayer(imageLayer)
+        }
         registerForDraggedTypes([.fileURL])
     }
 
@@ -51,7 +69,24 @@ final class C64View: NSView {
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         imageLayer.frame = bounds
+        metalLayer.frame = bounds
+        updateDrawableSize()
         CATransaction.commit()
+    }
+
+    override func viewDidChangeBackingProperties() {
+        super.viewDidChangeBackingProperties()
+        updateDrawableSize()
+    }
+
+    private func updateDrawableSize() {
+        let scale = window?.backingScaleFactor ?? 2
+        metalLayer.contentsScale = scale
+        let size = CGSize(width: bounds.width * scale, height: bounds.height * scale)
+        if size != metalLayer.drawableSize {
+            metalLayer.drawableSize = size
+            needsRedraw = true
+        }
     }
 
     // ---------- Picture ----------
@@ -73,6 +108,13 @@ final class C64View: NSView {
     }
 
     func showLatestFrame() {
+        if let r = renderer {
+            if r.update() || needsRedraw {
+                r.draw(in: metalLayer, filter: filter)
+                needsRedraw = false
+            }
+            return
+        }
         guard let image = frames.nextImage() else { return }
         CATransaction.begin()
         CATransaction.setDisableActions(true)
@@ -198,10 +240,15 @@ final class C64View: NSView {
 
     // ---------- Screenshot (self-test) ----------
 
+    /// The picture as the view shows it, in its pixel size
     func snapshotPNG() -> Data? {
         guard let window = window, let layer = layer else { return nil }
         let scale = window.backingScaleFactor
         let w = Int(bounds.width * scale), h = Int(bounds.height * scale)
+        if let r = renderer {
+            guard let image = r.image(width: w, height: h, filter: filter) else { return nil }
+            return NSBitmapImageRep(cgImage: image).representation(using: .png, properties: [:])
+        }
         guard let ctx = CGContext(data: nil, width: w, height: h, bitsPerComponent: 8,
                                   bytesPerRow: 0, space: CGColorSpace(name: CGColorSpace.sRGB)!,
                                   bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)
@@ -210,6 +257,12 @@ final class C64View: NSView {
         ctx.scaleBy(x: scale, y: scale)
         layer.render(in: ctx)
         guard let image = ctx.makeImage() else { return nil }
+        return NSBitmapImageRep(cgImage: image).representation(using: .png, properties: [:])
+    }
+
+    /// The picture in any pixel size and with any filter (self-test)
+    func filteredPNG(width: Int, height: Int, filter: ScreenFilter) -> Data? {
+        guard let image = renderer?.image(width: width, height: height, filter: filter) else { return nil }
         return NSBitmapImageRep(cgImage: image).representation(using: .png, properties: [:])
     }
 }

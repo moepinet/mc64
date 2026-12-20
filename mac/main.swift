@@ -2,6 +2,7 @@
 //
 //   open build/C64.app
 //   build/C64.app/Contents/MacOS/C64 [-r romdir] [-d disk.d64] [-p file.prg] [--selftest image.png]
+//     [--filters prefix]   (with --selftest: also one picture per screen filter, 3x size)
 //
 // ROMs: -r, else the last chosen folder, else roms/ in the project
 // (next to build/), else roms/ in the current folder. If they are missing, the
@@ -16,6 +17,7 @@ struct Options {
     var selftestPNG: String?
     var selftestText = "print \"hallo\",11*11"
     var selftestExpect = ["HALLO", " 121"]
+    var filterShots: String?        // --filters prefix: one picture per screen filter
 
     init(_ args: [String]) {
         var i = 1
@@ -31,6 +33,7 @@ struct Options {
             case "-t": if let t = next() { selftestText = t.replacingOccurrences(of: "\\n", with: "\r") }
             case "--expect": if let e = next() { selftestExpect = e.components(separatedBy: "|") }
             case "--selftest": selftestPNG = next()
+            case "--filters": filterShots = next()
             default: break          // e.g. -NSDocumentRevisionsDebugMode from Xcode
             }
             i += 1
@@ -154,6 +157,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     private var diskTimer: Timer?
     private var portItems: [NSMenuItem] = []
     private var sidItems: [NSMenuItem] = []
+    private var filterItems: [NSMenuItem] = []
     private var tune: SidTune?
 
     private func openSid(_ url: URL) {
@@ -386,6 +390,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         sidItems.forEach { $0.state = $0.tag == sender.tag ? .on : .off }
     }
 
+    // ---------- Screen filter ----------
+
+    @objc func screenFilter(_ sender: NSMenuItem) {
+        guard let f = ScreenFilter(rawValue: sender.tag) else { return }
+        ScreenFilter.saved = f
+        view.filter = f
+        filterItems.forEach { $0.state = $0.tag == sender.tag ? .on : .off }
+    }
+
     // ---------- C64 menu ----------
 
     @objc func restore(_ sender: Any?) {
@@ -473,10 +486,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             .separator(),
             item("Pfeiltasten und ⌥ als Joystick", #selector(toggleKeyJoystick(_:)), "j"),
         ])
+        filterItems = ScreenFilter.allCases.map {
+            item("Bildfilter: \($0.title)", #selector(screenFilter(_:)), "", tag: $0.rawValue)
+        }
+        filterItems.forEach { $0.state = $0.tag == ScreenFilter.saved.rawValue ? .on : .off }
         submenu("Fenster", [
             item("Im Dock ablegen", #selector(NSWindow.performMiniaturize(_:)), "m"),
             item("Vollbild", #selector(NSWindow.toggleFullScreen(_:)), "f", [.command, .control]),
-        ])
+            .separator(),
+        ] + filterItems)
         NSApp.mainMenu = bar
     }
 }
@@ -557,6 +575,16 @@ final class Selftest {
         if let data = app.view.snapshotPNG() {
             try? data.write(to: URL(fileURLWithPath: png))
             print("Bild: \(png)")
+        }
+        if let prefix = app.options.filterShots {
+            let w = C64View.width * 3, h = C64View.height * 3
+            for f in ScreenFilter.allCases {
+                let file = "\(prefix)-\(f.name).png"
+                if let data = app.view.filteredPNG(width: w, height: h, filter: f) {
+                    try? data.write(to: URL(fileURLWithPath: file))
+                    print("Bildfilter \(f.name): \(file)")
+                }
+            }
         }
         let ok = expect.allSatisfy { screen.contains($0) }
         finish(ok: ok, reason: ok ? "Ausgabe stimmt" : "Ausgabe fehlt")

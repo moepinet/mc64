@@ -228,6 +228,12 @@ struct MainView: View {
                 Label("SID-Chip", systemImage: "waveform")
             }
             .pickerStyle(.menu)
+            Picker(selection: $emu.screenFilter) {
+                ForEach(ScreenFilter.allCases, id: \.self) { Text($0.title).tag($0) }
+            } label: {
+                Label("Bildfilter", systemImage: "camera.filters")
+            }
+            .pickerStyle(.menu)
             Button("RUN/STOP + RESTORE", systemImage: "stop.circle") { emu.stopRestore() }
             Button("Reset (Aus und Ein)", systemImage: "power") { emu.reset() }
             Divider()

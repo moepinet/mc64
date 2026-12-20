@@ -50,6 +50,13 @@ final class Emulator: ObservableObject {
             c64host_sid_model(host, sidModel)
         }
     }
+    /// Screen filter for the picture (saved)
+    @Published var screenFilter = ScreenFilter.saved {
+        didSet {
+            ScreenFilter.saved = screenFilter
+            screen?.filter = screenFilter
+        }
+    }
     private var observers: [NSObjectProtocol] = []
 
     private var diskURL: URL?

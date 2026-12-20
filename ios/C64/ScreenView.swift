@@ -1,7 +1,8 @@
 // ScreenView.swift – the C64 picture and keyboard.
 //
-// Picture: on every display refresh (CADisplayLink) the newest finished frame
-// as the contents of a layer, without smoothing.
+// Picture: on every display refresh (CADisplayLink) the newest finished frame,
+// drawn with Metal and the chosen screen filter (ScreenRenderer). Without
+// Metal: as the contents of a layer, without smoothing.
 //
 // Bluetooth keyboard (and the Mac keyboard in the simulator): pressesBegan/
 // pressesEnded with real press and release events; mapping as
@@ -17,7 +18,15 @@ import UIKit
 final class ScreenView: UIView {
     private let emu: Emulator
     private let imageLayer = CALayer()
+    private let metalLayer = CAMetalLayer()
+    private let renderer: ScreenRenderer?
     private let frames: FrameSource
+    private var needsRedraw = true
+
+    /// Screen filter for scaling the picture
+    var filter: ScreenFilter = .none {
+        didSet { needsRedraw = true }
+    }
     private var link: CADisplayLink?
     private let keyInput = KeyInputView()
     private var controlDown = false
@@ -26,11 +35,20 @@ final class ScreenView: UIView {
     init(emulator: Emulator) {
         emu = emulator
         frames = FrameSource(host: emulator.host)
+        renderer = ScreenRenderer(host: emulator.host)
+        filter = emulator.screenFilter
         super.init(frame: .zero)
         backgroundColor = .black
-        imageLayer.contentsGravity = .resizeAspect
-        imageLayer.magnificationFilter = .nearest
-        layer.addSublayer(imageLayer)
+        if let r = renderer {
+            metalLayer.device = r.device
+            metalLayer.pixelFormat = .bgra8Unorm
+            metalLayer.colorspace = CGColorSpace(name: CGColorSpace.sRGB)
+            layer.addSublayer(metalLayer)
+        } else {
+            imageLayer.contentsGravity = .resizeAspect
+            imageLayer.magnificationFilter = .nearest
+            layer.addSublayer(imageLayer)
+        }
 
         keyInput.frame = CGRect(x: 0, y: 0, width: 1, height: 1)
         keyInput.alpha = 0.01
@@ -55,6 +73,14 @@ final class ScreenView: UIView {
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         imageLayer.frame = bounds
+        metalLayer.frame = bounds
+        let scale = window?.screen.scale ?? UIScreen.main.scale
+        metalLayer.contentsScale = scale
+        let size = CGSize(width: bounds.width * scale, height: bounds.height * scale)
+        if size != metalLayer.drawableSize {
+            metalLayer.drawableSize = size
+            needsRedraw = true
+        }
         CATransaction.commit()
     }
 
@@ -75,6 +101,13 @@ final class ScreenView: UIView {
     }
 
     @objc private func step() {
+        if let r = renderer {
+            if r.update() || needsRedraw {
+                r.draw(in: metalLayer, filter: filter)
+                needsRedraw = false
+            }
+            return
+        }
         guard let image = frames.nextImage() else { return }
         CATransaction.begin()
         CATransaction.setDisableActions(true)
