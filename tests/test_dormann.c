@@ -20,13 +20,13 @@ int main(int argc, char **argv)
     unsigned success = argc > 2 ? (unsigned)strtoul(argv[2], NULL, 16) : 0x3469;
     FILE *f = fopen(path, "rb");
     if (!f) {
-        printf("Dormann-Test übersprungen: %s fehlt\n", path);
+        printf("Dormann test skipped: %s missing\n", path);
         return 0;
     }
     size_t n = fread(mem, 1, sizeof mem, f);
     fclose(f);
     if (n != sizeof mem) {
-        printf("Dormann-Test: %s hat %zu statt 65536 Byte\n", path, n);
+        printf("Dormann test: %s has %zu instead of 65536 bytes\n", path, n);
         return 1;
     }
 
@@ -39,7 +39,7 @@ int main(int argc, char **argv)
     for (;;) {
         cpu_tick(&c);
         if (c.jammed) {
-            printf("FEHLER: unbekannter Opcode $%02X bei $%04X\n", c.ir, c.last_op_pc);
+            printf("FAILED: unknown opcode $%02X at $%04X\n", c.ir, c.last_op_pc);
             return 1;
         }
         if (cpu_at_fetch(&c)) {
@@ -47,19 +47,19 @@ int main(int argc, char **argv)
             prev = c.pc;
         }
         if (c.cycles > 200000000ULL) {
-            printf("FEHLER: kein Ende nach %llu Takten, PC $%04X\n",
+            printf("FAILED: no end after %llu cycles, PC $%04X\n",
                    (unsigned long long)c.cycles, c.pc);
             return 1;
         }
     }
     double secs = (double)(clock() - t0) / CLOCKS_PER_SEC;
     if (c.pc == success) {
-        printf("Dormann-Test bestanden: %llu Befehle, %llu Takte, %.2f s (%.0f MHz)\n",
+        printf("Dormann test passed: %llu instructions, %llu cycles, %.2f s (%.0f MHz)\n",
                (unsigned long long)c.instructions, (unsigned long long)c.cycles,
                secs, c.cycles / secs / 1e6);
         return 0;
     }
-    printf("FEHLER: Falle bei $%04X (A=%02X X=%02X Y=%02X P=%02X S=%02X), "
-           "im Listing nachsehen\n", c.pc, c.a, c.x, c.y, c.p, c.s);
+    printf("FAILED: trap at $%04X (A=%02X X=%02X Y=%02X P=%02X S=%02X), "
+           "check the listing\n", c.pc, c.a, c.x, c.y, c.p, c.s);
     return 1;
 }

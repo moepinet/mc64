@@ -11,7 +11,7 @@ static int fails;
 
 static void check(const char *what, int ok)
 {
-    printf("%-50s %s\n", what, ok ? "ok" : "FEHLER");
+    printf("%-50s %s\n", what, ok ? "ok" : "FAILED");
     if (!ok) fails++;
 }
 
@@ -35,7 +35,7 @@ int main(void)
     ticks_to_underflow(&c.ta, 100);
     int p1 = ticks_to_underflow(&c.ta, 100);
     int p2 = ticks_to_underflow(&c.ta, 100);
-    check("Timer A, Latch 10: Periode 11 Takte", p1 == 11 && p2 == 11);
+    check("Timer A, latch 10: period 11 cycles", p1 == 11 && p2 == 11);
 
     /* 2. Start delay: first count 2 cycles after the write */
     cia_init(&c, NULL, NULL);
@@ -47,7 +47,7 @@ int main(void)
     cia_tick(&c); uint16_t v0 = c.ta.counter;
     cia_tick(&c); uint16_t v1 = c.ta.counter;
     cia_tick(&c); uint16_t v2 = c.ta.counter;
-    check("Laden bei stehendem Timer, Start nach 2 Takten",
+    check("Load while timer stopped, start after 2 cycles",
           loaded && v0 == 0x0100 && v1 == 0x0100 && v2 == 0x00FF);
 
     /* 3. One-Shot */
@@ -57,7 +57,7 @@ int main(void)
     cia_write(&c, 0xE, 0x19);                 /* START + ONESHOT + LOAD */
     int under = 0;
     for (int i = 0; i < 40; i++) { cia_tick(&c); under += c.ta.underflow; }
-    check("One-Shot: ein Unterlauf, dann Stopp mit Latchwert",
+    check("One-shot: one underflow, then stop with latch value",
           under == 1 && !(c.ta.cr & 0x01) && c.ta.counter == 5);
 
     /* 4. Interrupt one cycle after the underflow, reading clears it */
@@ -71,7 +71,7 @@ int main(void)
     cia_tick(&c);
     int irq_after = c.irq;
     uint8_t icr = cia_read(&c, 0xD);
-    check("IRQ 1 Takt nach Unterlauf, ICR = $81, Lesen löscht",
+    check("IRQ 1 cycle after underflow, ICR = $81, reading clears",
           !irq_at && irq_after && icr == 0x81 && !c.irq && cia_read(&c, 0xD) == 0x00);
 
     /* 5. Masked interrupt: bit set, no IRQ */
@@ -81,7 +81,7 @@ int main(void)
     cia_write(&c, 0xE, 0x11);
     ticks_to_underflow(&c.ta, 100);
     cia_tick(&c);
-    check("gesperrter Interrupt: ICR-Bit ohne IRQ", !c.irq && cia_peek(&c, 0xD) == 0x01);
+    check("masked interrupt: ICR bit without IRQ", !c.irq && cia_peek(&c, 0xD) == 0x01);
 
     /* 6. Cascade: timer B counts underflows of timer A */
     cia_init(&c, NULL, NULL);
@@ -92,7 +92,7 @@ int main(void)
     ticks_to_underflow(&c.tb, 200);
     int pb1 = ticks_to_underflow(&c.tb, 200);
     int pb2 = ticks_to_underflow(&c.tb, 200);
-    check("Kaskade: Timer B alle 3 x 4 = 12 Takte", pb1 == 12 && pb2 == 12);
+    check("Cascade: timer B every 3 x 4 = 12 cycles", pb1 == 12 && pb2 == 12);
 
     /* 7. TOD with 50 Hz pulses, latch when reading the hours */
     cia_init(&c, NULL, NULL);
@@ -107,8 +107,8 @@ int main(void)
     for (int i = 0; i < 5; i++) cia_tod_pulse(&c);
     int latched = cia_read(&c, 0x8) == 0;     /* old value, releases */
     int released = cia_read(&c, 0x8) == 1;
-    check("TOD: 1/10 s nach 5 Impulsen, 1 s nach 50", tenth && sec);
-    check("TOD: Lesen der Stunden friert bis zu den Zehnteln ein", latched && released);
+    check("TOD: 1/10 s after 5 pulses, 1 s after 50", tenth && sec);
+    check("TOD: reading the hours freezes until the tenths are read", latched && released);
 
     /* 8. Alarm */
     cia_write(&c, 0xF, 0x80);                 /* writing sets the alarm */
@@ -118,7 +118,7 @@ int main(void)
     cia_write(&c, 0xD, 0x84);
     for (int i = 0; i < 50; i++) cia_tod_pulse(&c);
     cia_tick(&c);
-    check("TOD-Alarm löst IRQ aus", c.irq && (cia_peek(&c, 0xD) & 0x04));
+    check("TOD alarm triggers IRQ", c.irq && (cia_peek(&c, 0xD) & 0x04));
 
     /* 9. Hour rollover 11:59:59.9 AM -> 12:00:00.0 PM */
     cia_init(&c, NULL, NULL);
@@ -139,8 +139,8 @@ int main(void)
     int b1 = (cia_pb_out(&c) >> 6) & 1;
     ticks_to_underflow(&c.ta, 100);
     int b2 = (cia_pb_out(&c) >> 6) & 1;
-    check("PB6 kippt bei jedem Unterlauf", b0 == 1 && b1 == 0 && b2 == 1);
+    check("PB6 toggles on every underflow", b0 == 1 && b1 == 0 && b2 == 1);
 
-    printf("CIA: %d Fehler\n", fails);
+    printf("CIA: %d failed\n", fails);
     return fails ? 1 : 0;
 }

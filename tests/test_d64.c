@@ -13,7 +13,7 @@ static int errors;
 
 static void check(int ok, const char *what)
 {
-    printf("%-58s %s\n", what, ok ? "ok" : "FEHLER");
+    printf("%-58s %s\n", what, ok ? "ok" : "FAILED");
     if (!ok) errors++;
 }
 
@@ -79,7 +79,7 @@ static int write_test_disk(const char *path)
     int ok = f && fwrite(d.data, 1, d.size, f) == d.size;
     if (f) fclose(f);
     d64_free(&d);
-    printf("Testdiskette %s: %s\n", path, ok ? "geschrieben" : "FEHLER");
+    printf("Test disk %s: %s\n", path, ok ? "written" : "FAILED");
     return ok ? 0 : 1;
 }
 
@@ -89,36 +89,36 @@ int main(int argc, char **argv)
 
     d64 d = { 0 };
     uint8_t small[100] = { 0 };
-    check(d64_open(&d, small, sizeof small) == -1, "falsche Größe abgelehnt");
+    check(d64_open(&d, small, sizeof small) == -1, "wrong size rejected");
 
-    check(d64_format(&d, "testdisk", "t1") == 0 && d.size == D64_SIZE_35, "Formatieren: 174848 Byte");
+    check(d64_format(&d, "testdisk", "t1") == 0 && d.size == D64_SIZE_35, "format: 174848 bytes");
     check(d.data[0x16500] == 18 && d.data[0x16501] == 1 && d.data[0x16502] == 0x41,
-          "BAM auf Spur 18/0 (Offset $16500)");
-    check(d.data[0x16600] == 0 && d.data[0x16601] == 0xFF, "Verzeichnis auf Spur 18/1 leer");
-    check(d64_blocks_free(&d) == 664, "664 Blöcke frei");
+          "BAM on track 18/0 (offset $16500)");
+    check(d.data[0x16600] == 0 && d.data[0x16601] == 0xFF, "directory on track 18/1 empty");
+    check(d64_blocks_free(&d) == 664, "664 blocks free");
     char name[17];
     d64_disk_name(&d, name);
-    check(strcmp(name, "TESTDISK") == 0, "Diskname TESTDISK");
+    check(strcmp(name, "TESTDISK") == 0, "disk name TESTDISK");
 
-    check(save(&d, "HALLO", 1000, 1) == 0, "HALLO speichern (1000 Byte = 4 Blöcke)");
-    check(d64_blocks_free(&d) == 660, "danach 660 frei");
+    check(save(&d, "HALLO", 1000, 1) == 0, "save HALLO (1000 bytes = 4 blocks)");
+    check(d64_blocks_free(&d) == 660, "660 free afterwards");
     d64_entry list[144];
     int n = d64_dir(&d, list, 144);
     check(n == 1 && list[0].type == 0x82 && list[0].blocks == 4 && list[0].namelen == 5,
-          "Verzeichniseintrag PRG, 4 Blöcke");
-    check(read_ok(&d, "HALLO", 1000, 1), "Inhalt zurückgelesen");
-    check(d.dirty, "Abbild als geändert markiert");
+          "directory entry PRG, 4 blocks");
+    check(read_ok(&d, "HALLO", 1000, 1), "content read back");
+    check(d.dirty, "image marked as modified");
 
     check(found(&d, "HAL*", "HALLO") && found(&d, "H?LLO", "HALLO") && found(&d, "*", "HALLO"),
-          "Muster: HAL*, H?LLO, *");
-    check(found(&d, "HALL", NULL) && found(&d, "HALLOX", NULL), "Muster: HALL und HALLOX nicht");
-    check(found(&d, "0:HALLO", "HALLO") && found(&d, "HALLO,P", "HALLO"), "0:HALLO und HALLO,P");
+          "pattern: HAL*, H?LLO, *");
+    check(found(&d, "HALL", NULL) && found(&d, "HALLOX", NULL), "pattern: HALL and HALLOX do not match");
+    check(found(&d, "0:HALLO", "HALLO") && found(&d, "HALLO,P", "HALLO"), "0:HALLO and HALLO,P");
 
     check(save(&d, "@0:HALLO", 300, 2) == 0 && d64_dir(&d, list, 144) == 1 &&
           d64_blocks_free(&d) == 662 && read_ok(&d, "HALLO", 300, 2),
-          "@0:HALLO ersetzt (2 Blöcke)");
+          "@0:HALLO replaces (2 blocks)");
     check(save(&d, "HALLO", 600, 3) == 0 && d64_dir(&d, list, 144) == 1 && read_ok(&d, "HALLO", 600, 3),
-          "HALLO ohne @ ersetzt ebenfalls");
+          "HALLO without @ replaces as well");
 
     int ok = 1;
     for (int i = 0; i < 20; i++) {
@@ -127,20 +127,20 @@ int main(int argc, char **argv)
         ok &= save(&d, nm, 254 * (size_t)(i % 3 + 1), (uint8_t)i) == 0;
     }
     n = d64_dir(&d, list, 144);
-    check(ok && n == 21, "21 Dateien: Verzeichnis über mehrere Sektoren");
+    check(ok && n == 21, "21 files: directory spans several sectors");
     ok = 1;
     for (int i = 0; i < 20; i++) {
         char nm[8];
         snprintf(nm, sizeof nm, "DATEI%02d", i);
         ok &= read_ok(&d, nm, 254 * (size_t)(i % 3 + 1), (uint8_t)i);
     }
-    check(ok && consistent(&d), "alle lesbar, Blöcke stimmen mit der BAM");
+    check(ok && consistent(&d), "all readable, blocks match the BAM");
 
     int before = d64_blocks_free(&d);
     check(save(&d, "RIESIG", 200000, 0) == -1 && d64_blocks_free(&d) == before && d64_dir(&d, list, 144) == 21,
-          "zu groß: abgelehnt, nichts verändert");
+          "too large: rejected, nothing changed");
     check(save(&d, "A*", 10, 0) == -2 && save(&d, "", 10, 0) == -2 && save(&d, "0:", 10, 0) == -2,
-          "ungültige Namen abgelehnt");
+          "invalid names rejected");
 
     int k = 0;
     while (k < 1000) {
@@ -149,7 +149,7 @@ int main(int argc, char **argv)
         if (save(&d, nm, 254 * 8, (uint8_t)k) != 0) break;
         k++;
     }
-    check(consistent(&d) && d64_blocks_free(&d) < 8, "Diskette bis zum Rand gefüllt, BAM stimmt");
+    check(consistent(&d) && d64_blocks_free(&d) < 8, "disk filled to the brim, BAM correct");
 
     /* Directory as a BASIC program */
     size_t plen = 0;
@@ -170,10 +170,10 @@ int main(int argc, char **argv)
         pos = end + 1;
         lines++;
     }
-    check(ok, "Verzeichnis: Zeilenzeiger stimmen");
-    check(header_ok, "Verzeichnis: Kopfzeile \"TESTDISK        \" T1 2A");
+    check(ok, "directory: line pointers correct");
+    check(header_ok, "directory: header line \"TESTDISK        \" T1 2A");
     check(footer_ok && last_number == (unsigned)d64_blocks_free(&d) && lines == d64_dir(&d, list, 144) + 2,
-          "Verzeichnis: eine Zeile je Datei, BLOCKS FREE am Ende");
+          "directory: one line per file, BLOCKS FREE at the end");
     free(p);
 
     /* broken chain: sector points to itself */
@@ -191,15 +191,15 @@ int main(int argc, char **argv)
     }
     size_t dummy;
     uint8_t *loop = d64_read_file(&d, &list[0], &dummy);
-    check(loop == NULL, "Kette im Kreis: Abbruch statt Hänger");
+    check(loop == NULL, "chain in a loop: abort instead of hang");
     free(loop);
     d64_free(&d);
 
     uint8_t *big = calloc(1, D64_SIZE_40);
-    check(d64_open(&d, big, D64_SIZE_40) == 0 && d.tracks == 40, "40-Spur-Abbild erkannt");
+    check(d64_open(&d, big, D64_SIZE_40) == 0 && d.tracks == 40, "40-track image detected");
     d64_free(&d);
     free(big);
 
-    printf("%d Fehler\n", errors);
+    printf("%d failed\n", errors);
     return errors != 0;
 }

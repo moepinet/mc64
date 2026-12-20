@@ -164,7 +164,7 @@ static int save_png(const char *path)
         }
     }
     if (png_write_rgb(path, VIC_VIEW_W, VIC_VIEW_H, rgb) != 0) {
-        fprintf(stderr, "%s: kann nicht schreiben\n", path);
+        fprintf(stderr, "%s: cannot write\n", path);
         return -1;
     }
     return 0;
@@ -280,7 +280,7 @@ static int handle_input(int *restore_frames)
 static void interactive(void)
 {
     if (raw_on() != 0) {
-        fprintf(stderr, "Kein Terminal für -i\n");
+        fprintf(stderr, "No terminal for -i\n");
         return;
     }
     printf("\033[2J\033[?25l");
@@ -298,7 +298,7 @@ static void interactive(void)
             first = 0;
             printf("\033[H");
             print_screen(&machine, 1);
-            printf(" Esc = RUN/STOP  Strg-R = RESTORE  Strg-C = Ende\n");
+            printf(" Esc = RUN/STOP  Ctrl-R = RESTORE  Ctrl-C = quit\n");
             fflush(stdout);
         }
         next += frame_s;
@@ -337,14 +337,14 @@ static int insert_disk_file(const char *path)
 {
     FILE *f = fopen(path, "rb");
     if (!f) {
-        fprintf(stderr, "%s: nicht lesbar\n", path);
+        fprintf(stderr, "%s: not readable\n", path);
         return -1;
     }
     static uint8_t buf[D64_SIZE_40_ERR + 1];
     size_t n = fread(buf, 1, sizeof buf, f);
     fclose(f);
     if (d64_open(&disk, buf, n) != 0) {
-        fprintf(stderr, "%s: kein .d64-Abbild (%zu Byte)\n", path, n);
+        fprintf(stderr, "%s: not a .d64 image (%zu bytes)\n", path, n);
         return -1;
     }
     c64_attach_disk(&machine, &disk);
@@ -355,7 +355,7 @@ static int play_sid_file(const char *path, int song)
 {
     FILE *f = fopen(path, "rb");
     if (!f) {
-        fprintf(stderr, "%s: nicht lesbar\n", path);
+        fprintf(stderr, "%s: not readable\n", path);
         return -1;
     }
     static uint8_t buf[65536 + 0x7C + 2];
@@ -363,10 +363,10 @@ static int play_sid_file(const char *path, int song)
     fclose(f);
     psid_info info;
     if (psid_parse(buf, n, &info) != 0 || c64_play_psid(&machine, buf, n, song) != 0) {
-        fprintf(stderr, "%s: keine abspielbare SID-Datei\n", path);
+        fprintf(stderr, "%s: not a playable SID file\n", path);
         return -1;
     }
-    fprintf(stderr, "SID: %s – %s (%s), Lied %d von %d, $%04X-$%04X, Init $%04X, Play $%04X\n",
+    fprintf(stderr, "SID: %s – %s (%s), song %d of %d, $%04X-$%04X, Init $%04X, Play $%04X\n",
             info.name, info.author, info.released, song >= 1 && song <= info.songs ? song : info.start_song,
             info.songs, info.load, info.end, info.init, info.play);
     return 0;
@@ -377,17 +377,17 @@ static int load_prg_file(const char *path)
     static uint8_t buf[65536 + 2];
     FILE *f = fopen(path, "rb");
     if (!f) {
-        fprintf(stderr, "%s: nicht lesbar\n", path);
+        fprintf(stderr, "%s: not readable\n", path);
         return -1;
     }
     size_t n = fread(buf, 1, sizeof buf, f);
     fclose(f);
     uint16_t start, end;
     if (c64_load_prg(&machine, buf, n, &start, &end) != 0) {
-        fprintf(stderr, "%s: kein gültiges .prg\n", path);
+        fprintf(stderr, "%s: not a valid .prg\n", path);
         return -1;
     }
-    fprintf(stderr, "%s geladen: $%04X-$%04X\n", path, start, (unsigned)(end - 1));
+    fprintf(stderr, "%s loaded: $%04X-$%04X\n", path, start, (unsigned)(end - 1));
     return 0;
 }
 
@@ -412,14 +412,14 @@ int main(int argc, char **argv)
         case 'i': inter = 1; break;
         case 'm':
             if (strcmp(optarg, "6581") && strcmp(optarg, "8580")) {
-                fprintf(stderr, "-m: 6581 oder 8580\n");
+                fprintf(stderr, "-m: 6581 or 8580\n");
                 return 2;
             }
             sid_model = !strcmp(optarg, "8580") ? SID_8580 : SID_6581;
             break;
         default:
-            fprintf(stderr, "Aufruf: %s [-r romdir] [-d disk.d64] [-p datei.prg] [-t text] "
-                            "[-s sekunden] [-o bild.png] [-w ton.wav] [-S lied.sid [-n nr]] [-m 6581|8580] [-i]\n", argv[0]);
+            fprintf(stderr, "Usage: %s [-r romdir] [-d disk.d64] [-p file.prg] [-t text] "
+                            "[-s seconds] [-o image.png] [-w sound.wav] [-S song.sid [-n nr]] [-m 6581|8580] [-i]\n", argv[0]);
             return opt == 'h' ? 0 : 2;
         }
     }
@@ -439,7 +439,7 @@ int main(int argc, char **argv)
     if (wavpath) {
         wav = fopen(wavpath, "wb");
         if (!wav) {
-            fprintf(stderr, "%s: kann nicht schreiben\n", wavpath);
+            fprintf(stderr, "%s: cannot write\n", wavpath);
             return 1;
         }
         wav_header(0);
@@ -483,13 +483,13 @@ int main(int argc, char **argv)
         fclose(wav);
     }
     const cpu6510 *c = &machine.cpu;
-    fprintf(stderr, "%.2f s emuliert (%llu Takte) in %.3f s; PC=$%04X A=%02X X=%02X Y=%02X "
+    fprintf(stderr, "%.2f s emulated (%llu cycles) in %.3f s; PC=$%04X A=%02X X=%02X Y=%02X "
             "S=%02X P=%02X%s\n",
             (double)machine.cycle / C64_PAL_HZ, (unsigned long long)machine.cycle, host,
             c->pc, c->a, c->x, c->y, c->s, c->p,
-            c->jammed ? "  [CPU steht: unbekannter Opcode]" : "");
+            c->jammed ? "  [CPU halted: unknown opcode]" : "");
     if (c->jammed) {
-        fprintf(stderr, "Opcode $%02X bei $%04X\n", c->ir, c->last_op_pc);
+        fprintf(stderr, "Opcode $%02X at $%04X\n", c->ir, c->last_op_pc);
         return 1;
     }
     return screen_has_ready(&machine) ? 0 : 3;

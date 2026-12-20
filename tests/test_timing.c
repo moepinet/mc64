@@ -105,7 +105,7 @@ static int run_until(uint16_t target, int max)
 
 static int check(const char *what, int ok)
 {
-    printf("%-46s %s\n", what, ok ? "ok" : "FEHLER");
+    printf("%-46s %s\n", what, ok ? "ok" : "FAILED");
     return ok ? 0 : 1;
 }
 
@@ -123,13 +123,13 @@ static int interrupt_tests(void)
     irq_setup(cli_nop, sizeof cli_nop, CPU_FLAG_U | CPU_FLAG_I);
     cpu_set_irq(&ic, 1, 1);
     n = run_until(0x0300, 50);
-    f += check("IRQ nach CLI erst nach einem weiteren Befehl", n > 0 && stacked_pc() == 0x0202);
+    f += check("IRQ after CLI only after one more instruction", n > 0 && stacked_pc() == 0x0202);
 
     /* IRQ right after SEI: 2 + 7 cycles, stacked P has I=1, B=0 */
     irq_setup(sei_nop, sizeof sei_nop, CPU_FLAG_U);
     cpu_set_irq(&ic, 1, 1);
     n = run_until(0x0300, 50);
-    f += check("IRQ nach SEI: Folge 7 Takte, PC und P gestapelt",
+    f += check("IRQ after SEI: sequence 7 cycles, PC and P stacked",
                n == 9 && stacked_pc() == 0x0201 && (mem[0x01FD] & 0x34) == 0x24
                && (ic.p & CPU_FLAG_I) && ic.s == 0xFC);
 
@@ -138,14 +138,14 @@ static int interrupt_tests(void)
     for (int i = 0; i < 3; i++) cpu_tick(&ic);
     cpu_set_nmi(&ic, 1, 1);
     n = run_until(0x0400, 50);
-    f += check("NMI-Flanke im letzten Takt: nach nächstem Befehl", n > 0 && stacked_pc() == 0x0203);
+    f += check("NMI edge in last cycle: after next instruction", n > 0 && stacked_pc() == 0x0203);
 
     /* NMI during BRK redirects to the NMI vector, B stays set */
     irq_setup(brk, sizeof brk, CPU_FLAG_U);
     for (int i = 0; i < 3; i++) cpu_tick(&ic);
     cpu_set_nmi(&ic, 1, 1);
     n = run_until(0x0400, 50);
-    f += check("NMI kapert BRK (Vektor $FFFA, B=1)",
+    f += check("NMI hijacks BRK (vector $FFFA, B=1)",
                n > 0 && stacked_pc() == 0x0202 && (mem[0x01FD] & 0x10));
 
     /* RDY = 0: read cycles stall, write cycles run */
@@ -158,7 +158,7 @@ static int interrupt_tests(void)
     for (int i = 0; i < 3; i++) cpu_tick(&ic);
     ic.rdy = 0;
     cpu_tick(&ic);
-    f += check("RDY hält Lesen an, Schreiben läuft weiter",
+    f += check("RDY halts reads, writes continue",
                stalled && mem[0x1234] == 0x5A && cpu_at_fetch(&ic) && ic.pc == 0x0203);
     return f;
 }
@@ -180,7 +180,7 @@ int main(void)
                                 branch_flags((uint8_t)op, t[i].taken));
                 checked++;
                 if (n != t[i].want) {
-                    printf("FEHLER $%02X Sprung %d: %d statt %d Takte\n", op, i, n, t[i].want);
+                    printf("FAILED $%02X branch %d: %d instead of %d cycles\n", op, i, n, t[i].want);
                     fails++;
                 }
             }
@@ -190,7 +190,7 @@ int main(void)
         int n = run_one(0x0200, (uint8_t)op, 0x10, 0x30, 0x00, p);
         checked++;
         if (n != base[op]) {
-            printf("FEHLER $%02X: %d statt %d Takte\n", op, n, base[op]);
+            printf("FAILED $%02X: %d instead of %d cycles\n", op, n, base[op]);
             fails++;
         }
         /* with page crossing: $30F0+$20 resp. ($F0),Y with Y=$20 -> $3110 */
@@ -198,11 +198,11 @@ int main(void)
         int want = base[op] + page_penalty((uint8_t)op);
         checked++;
         if (n != want) {
-            printf("FEHLER $%02X mit Seitenwechsel: %d statt %d Takte\n", op, n, want);
+            printf("FAILED $%02X with page crossing: %d instead of %d cycles\n", op, n, want);
             fails++;
         }
     }
-    printf("Takttabelle: %d Fälle, %d Fehler\n", checked, fails);
+    printf("cycle table: %d cases, %d failed\n", checked, fails);
     fails += interrupt_tests();
     return fails ? 1 : 0;
 }

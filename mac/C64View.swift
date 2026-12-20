@@ -59,7 +59,7 @@ final class C64View: NSView {
     }
 
     required init?(coder: NSCoder) {
-        fatalError("init(coder:) wird nicht verwendet")
+        fatalError("init(coder:) is not used")
     }
 
     override var acceptsFirstResponder: Bool { true }

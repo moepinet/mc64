@@ -589,7 +589,7 @@ final class Selftest {
                 type()
             } else if Date().timeIntervalSince(started) > 15 {
                 t.invalidate()
-                finish(ok: false, reason: "kein READY. nach 15 s")
+                finish(ok: false, reason: "no READY. after 15 s")
             }
         }
     }
@@ -635,14 +635,14 @@ final class Selftest {
         let screen = String(cString: buf)
         print(screen)
         if let w = app.window {
-            let s = w.screen.map { "\(Int($0.frame.width))×\(Int($0.frame.height))" } ?? "keiner"
-            print("Fenster \(Int(w.frame.width))×\(Int(w.frame.height)) @\(w.backingScaleFactor)x, "
-                  + "Ansicht \(Int(app.view.bounds.width))×\(Int(app.view.bounds.height)), "
-                  + "sichtbar \(w.isVisible), Bildschirm \(s)")
+            let s = w.screen.map { "\(Int($0.frame.width))×\(Int($0.frame.height))" } ?? "none"
+            print("Window \(Int(w.frame.width))×\(Int(w.frame.height)) @\(w.backingScaleFactor)x, "
+                  + "view \(Int(app.view.bounds.width))×\(Int(app.view.bounds.height)), "
+                  + "visible \(w.isVisible), screen \(s)")
         }
         if let data = app.view.snapshotPNG() {
             try? data.write(to: URL(fileURLWithPath: png))
-            print("Bild: \(png)")
+            print("Image: \(png)")
         }
         if let prefix = app.options.filterShots {
             let w = C64View.width * 3, h = C64View.height * 3
@@ -650,20 +650,20 @@ final class Selftest {
                 let file = "\(prefix)-\(f.name).png"
                 if let data = app.view.filteredPNG(width: w, height: h, filter: f) {
                     try? data.write(to: URL(fileURLWithPath: file))
-                    print("Bildfilter \(f.name): \(file)")
+                    print("Image filter \(f.name): \(file)")
                 }
             }
         }
         let ok = expect.allSatisfy { screen.contains($0) }
-        finish(ok: ok, reason: ok ? "Ausgabe stimmt" : "Ausgabe fehlt")
+        finish(ok: ok, reason: ok ? "output matches" : "output missing")
     }
 
     private func finish(ok: Bool, reason: String) {
         let secs = Date().timeIntervalSince(started)
         let frames = c64host_frames(app.host)
-        print(String(format: "Selbsttest: %@ – %llu Bilder in %.1f s (%.1f/s), Ton: %@",
+        print(String(format: "Selftest: %@ – %llu frames in %.1f s (%.1f/s), Sound: %@",
                      reason, frames, secs, Double(frames) / secs,
-                     app.audio.withSound ? "ja" : "nein (Zeitgeber)"))
+                     app.audio.withSound ? "yes" : "no (timer)"))
         app.writeBackDisk()
         app.audio.stop()
         exit(ok ? 0 : 3)

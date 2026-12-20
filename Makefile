@@ -68,7 +68,7 @@ mactest: mac $(B)/test_d64 $(B)/c64cli
 	$(MACAPP)/Contents/MacOS/C64 -d $(B)/test.d64 --selftest $(B)/fenster-disk.png \
 	  -t 'load"hallo",8\nrun\nsave"neu",8\n' --expect 'LOADING|HALLO VON DISKETTE|SAVING NEU'
 	$(B)/c64cli -d $(B)/test.d64 -t 'LOAD"$$",8\nLIST\n' 2>/dev/null | grep -q '"NEU"'
-	@echo "mactest: alles in Ordnung"
+	@echo "mactest: all good"
 
 # iOS app (Xcode on this Mac, even if xcode-select points to the Command Line Tools)
 XCODE    = DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer xcodebuild

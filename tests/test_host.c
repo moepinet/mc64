@@ -20,7 +20,7 @@ static char screen[25 * 41 + 1];
 
 static void check(int ok, const char *what)
 {
-    printf("%-58s %s\n", what, ok ? "ok" : "FEHLER");
+    printf("%-58s %s\n", what, ok ? "ok" : "FAILED");
     if (!ok) {
         errors++;
         c64host_screen_text(h, screen, sizeof screen);
@@ -80,7 +80,7 @@ int main(void)
     h = c64host_create();
     char err[512];
     if (c64host_load_roms(h, "roms", err, sizeof err) != 0) {
-        printf("ROMs fehlen (%s): Test übersprungen\n", err);
+        printf("ROMs missing (%s): test skipped\n", err);
         c64host_destroy(h);
         return 0;
     }
@@ -102,35 +102,35 @@ int main(void)
             tested++;
         }
         ok &= c64_rom_kind(buf, 100) == C64_ROM_UNKNOWN;
-        check(ok && tested >= 3, "ROM-Art nach Inhalt erkannt");
+        check(ok && tested >= 3, "ROM kind detected by content");
     }
 
     /* Start up to READY. via the audio clock */
     int tenths = 0;
     while (!c64host_ready(h) && tenths < 100) { run(0.1, NULL); tenths++; }
-    check(c64host_ready(h), "READY. nach dem Start");
+    check(c64host_ready(h), "READY. after startup");
     uint64_t f0 = c64host_frames(h);
     run(1.0, NULL);
     uint64_t df = c64host_frames(h) - f0;
     char what[80];
-    snprintf(what, sizeof what, "1 s Ton = 50 Bilder (%llu)", (unsigned long long)df);
+    snprintf(what, sizeof what, "1 s of sound = 50 frames (%llu)", (unsigned long long)df);
     check(df >= 49 && df <= 51, what);
 
     /* Frame: border light blue (14), background blue (6) */
     uint64_t seq = 0;
     const uint8_t *px = c64host_frame(h, &seq);
-    check(seq > 0 && memcmp(px, vic_palette[14], 3) == 0, "Bild: Rand hellblau");
+    check(seq > 0 && memcmp(px, vic_palette[14], 3) == 0, "Frame: border light blue");
     const uint8_t *bg = px + ((35 + 100) * C64HOST_W + 32 + 300) * 4;
-    check(memcmp(bg, vic_palette[6], 3) == 0, "Bild: Hintergrund blau");
+    check(memcmp(bg, vic_palette[6], 3) == 0, "Frame: background blue");
     uint64_t seq2 = 0;
     run(0.1, NULL);
     c64host_frame(h, &seq2);
-    check(seq2 >= seq + 4, "Bild: neue Bilder kommen nach");
+    check(seq2 >= seq + 4, "Frame: new frames keep coming");
 
     /* all keys at once into the queue, with a doubled 1 */
     type_fast("print 11*11\r");
     run(1.5, NULL);
-    check(on_screen(" 121"), "schnelles Tippen, doppelte Taste (11*11 = 121)");
+    check(on_screen(" 121"), "fast typing, repeated key (11*11 = 121)");
 
     /* SHIFT held, "/" suppresses SHIFT (German keyboard) */
     type_fast("print 8");
@@ -139,12 +139,12 @@ int main(void)
     c64host_shift(h, 0);
     type_fast("2\r");
     run(1.5, NULL);
-    check(on_screen(" 4 "), "SHIFT + / ergibt / (8/2 = 4)");
+    check(on_screen(" 4 "), "SHIFT + / yields / (8/2 = 4)");
 
     /* forced SHIFT: quotation marks */
     type_fast("print \"ok\"\r");
     run(1.5, NULL);
-    check(on_screen("\nOK "), "\" mit erzwungenem SHIFT");
+    check(on_screen("\nOK "), "\" with forced SHIFT");
 
     /* an unshifted key released and a shifted one pressed in the same instant:
      * SHIFT needs a frame of its own, or a keyboard scan running then reads
@@ -152,10 +152,10 @@ int main(void)
     type_fast("print \"a\"a\"a\"a\"a\"a\"a\"a\"a\"a\"a\"a\"a\"a\"a\"a\"\r");
     run(4.0, NULL);
     check(on_screen("\nPRINT \"A\"A\"A\"A\"A\"A\"A\"A\"A\"A\"A\"A\"A\"A\"A\"A\""),
-          "16-mal A und \" getippt: SHIFT kommt immer an");
+          "typed A and \" 16 times: SHIFT always arrives");
     typed("print \"a\"b\"c\"d\"e\"f\"g\"h\"i\"j\"k\"l\"m\"n\"o\"p\"\n");
     check(on_screen("\nPRINT \"A\"B\"C\"D\"E\"F\"G\"H\"I\"J\"K\"L\"M\"N\"O\"P\""),
-          "16-mal Buchstabe und \" eingefügt: SHIFT kommt immer an");
+          "pasted letter and \" 16 times: SHIFT always arrives");
 
     /* the computer's SHIFT with letters: a graphics character in uppercase mode */
     type_fast("print \"");
@@ -164,19 +164,19 @@ int main(void)
     c64host_shift(h, 0);
     type_fast("\"\r");
     run(1.5, NULL);
-    check(on_screen("\n~ "), "SHIFT + A ergibt Grafikzeichen");
+    check(on_screen("\n~ "), "SHIFT + A yields graphics character");
 
     /* Paste */
-    check(c64host_paste(h, "print 6*7\r\n") == 10, "Einfügen nimmt 10 Tasten an");
+    check(c64host_paste(h, "print 6*7\r\n") == 10, "paste accepts 10 keys");
     run(1.5, NULL);
-    check(on_screen(" 42 "), "Einfügen tippt (6*7 = 42)");
+    check(on_screen(" 42 "), "paste types (6*7 = 42)");
 
     /* RUN/STOP via a key */
     c64host_paste(h, "10 goto 10\nrun\n");
     run(1.5, NULL);
     tap(300, C64K_RUNSTOP);
     run(0.5, NULL);
-    check(on_screen("BREAK IN 10"), "RUN/STOP hält das Programm an");
+    check(on_screen("BREAK IN 10"), "RUN/STOP halts the program");
 
     /* RUN/STOP + RESTORE: warm start, screen empty */
     c64host_paste(h, "run\n");
@@ -188,17 +188,17 @@ int main(void)
     run(0.1, NULL);
     c64host_key(h, 301, C64K_RUNSTOP, 0);
     run(0.5, NULL);
-    check(on_screen("READY.") && !on_screen("BREAK"), "RUN/STOP + RESTORE: Warmstart");
+    check(on_screen("READY.") && !on_screen("BREAK"), "RUN/STOP + RESTORE: warm start");
 
     /* .prg with RUN: 10 PRINT "PRG OK" */
     static const uint8_t prg[] = {
         0x01, 0x08, 0x10, 0x08, 0x0A, 0x00, 0x99, 0x20, 0x22,
         'P', 'R', 'G', ' ', 'O', 'K', 0x22, 0x00, 0x00, 0x00
     };
-    check(c64host_load_prg(h, prg, 2, 1) == -1, ".prg zu kurz abgelehnt");
-    check(c64host_load_prg(h, prg, sizeof prg, 1) == 0, ".prg angenommen");
+    check(c64host_load_prg(h, prg, 2, 1) == -1, ".prg too short: rejected");
+    check(c64host_load_prg(h, prg, sizeof prg, 1) == 0, ".prg accepted");
     run(1.5, NULL);
-    check(on_screen("\nPRG OK"), ".prg geladen und gestartet");
+    check(on_screen("\nPRG OK"), ".prg loaded and started");
 
     /* Sound: 440 Hz square wave from BASIC */
     c64host_paste(h, "s=54272:poke s+24,15:poke s+5,0:poke s+6,240\n"
@@ -213,7 +213,7 @@ int main(void)
         if (i > 0 && (snd[i - 1] < 0) != (snd[i] < 0)) cross++;
     }
     double rms = sqrt(sum / (C64_SAMPLE_RATE / 2));
-    snprintf(what, sizeof what, "Ton: RMS %.3f, %d Hz", rms, cross);
+    snprintf(what, sizeof what, "Sound: RMS %.3f, %d Hz", rms, cross);
     check(rms > 0.05 && cross >= 420 && cross <= 460, what);
 
     /* Focus loss: all keys released */
@@ -224,47 +224,47 @@ int main(void)
     run(0.1, NULL);
     type_fast("\rprint 5+4\r");
     run(1.5, NULL);
-    check(on_screen("\n 9 "), "nach Fokusverlust hängt keine Taste");
+    check(on_screen("\n 9 "), "no key stuck after focus loss");
 
     /* Disk: SAVE, LOAD, VERIFY, directory, errors */
     typed("\r");
-    check(c64host_new_disk(h, "test") == 0, "leere Diskette eingelegt");
+    check(c64host_new_disk(h, "test") == 0, "empty disk inserted");
     char dname[20];
-    check(c64host_disk_name(h, dname, sizeof dname) == 1 && strcmp(dname, "TEST") == 0, "Diskname TEST");
+    check(c64host_disk_name(h, dname, sizeof dname) == 1 && strcmp(dname, "TEST") == 0, "disk name TEST");
     typed("new\n10 print \"vom laufwerk\"\nsave \"prog\",8\n");
-    check(on_screen("SAVING PROG") && c64host_disk_event(h) == 1, "SAVE \"PROG\",8 schreibt aufs Abbild");
+    check(on_screen("SAVING PROG") && c64host_disk_event(h) == 1, "SAVE \"PROG\",8 writes to the image");
     size_t dlen = 0;
     uint8_t *img = c64host_take_dirty_disk(h, &dlen);
     check(img && dlen == D64_SIZE_35 && c64host_take_dirty_disk(h, &dlen) == NULL,
-          "geändertes Abbild einmal abholen");
+          "fetch modified image once");
     typed("new\nload \"prog\",8\n");
     check(on_screen("SEARCHING FOR PROG") && on_screen("LOADING"), "LOAD: SEARCHING FOR, LOADING");
     typed("run\n");
-    check(on_screen("\nVOM LAUFWERK"), "geladenes Programm läuft");
+    check(on_screen("\nVOM LAUFWERK"), "loaded program runs");
     typed("verify \"prog\",8\n");
-    check(on_screen("VERIFYING") && on_screen("\nOK"), "VERIFY meldet OK");
+    check(on_screen("VERIFYING") && on_screen("\nOK"), "VERIFY reports OK");
     typed("load \"$\",8\n");
     typed("list\n");
     check(on_screen("\"TEST            \" 01 2A") && on_screen("\"PROG\"") && on_screen("663 BLOCKS FREE."),
-          "LOAD \"$\",8 + LIST zeigt das Verzeichnis");
+          "LOAD \"$\",8 + LIST shows the directory");
     typed("load \"fehlt\",8\n");
-    check(on_screen("?FILE NOT FOUND"), "fehlende Datei: ?FILE NOT FOUND");
+    check(on_screen("?FILE NOT FOUND"), "missing file: ?FILE NOT FOUND");
 
     /* Autostart from disk: LOAD"*",8,1 and RUN */
     d64 disk = { 0 };
     d64_format(&disk, "AUTO", "42");
     d64_save(&disk, (const uint8_t *)"START", 5, prg, sizeof prg);
-    check(c64host_insert_disk(h, prg, sizeof prg, 1) == -1, "kein .d64: abgelehnt");
-    check(c64host_insert_disk(h, disk.data, disk.size, 1) == 0, ".d64 eingelegt");
+    check(c64host_insert_disk(h, prg, sizeof prg, 1) == -1, "not a .d64: rejected");
+    check(c64host_insert_disk(h, disk.data, disk.size, 1) == 0, ".d64 inserted");
     d64_free(&disk);
     free(img);
     run(3.0, NULL);
-    check(on_screen("LOAD\"*\",8,1") && on_screen("\nPRG OK"), "Autostart: LOAD\"*\",8,1 und RUN");
+    check(on_screen("LOAD\"*\",8,1") && on_screen("\nPRG OK"), "autostart: LOAD\"*\",8,1 and RUN");
 
     c64host_eject_disk(h);
-    check(c64host_disk_name(h, dname, sizeof dname) == 0, "Diskette ausgeworfen");
+    check(c64host_disk_name(h, dname, sizeof dname) == 0, "disk ejected");
     typed("load \"x\",8\n");
-    check(on_screen("?DEVICE NOT PRESENT"), "ohne Diskette: ?DEVICE NOT PRESENT");
+    check(on_screen("?DEVICE NOT PRESENT"), "without disk: ?DEVICE NOT PRESENT");
 
     /* Joystick in port 2 ($DC00). As on a real C64, a pressed joystick 2
      * disturbs typing; so first the program, then the joystick. */
@@ -273,9 +273,9 @@ int main(void)
     run(0.5, NULL);
     c64host_joystick(h, 2, 0);
     run(0.2, NULL);
-    check(on_screen("\n 11 "), "Joystick 2 Feuer + links: PEEK(56320) AND 31 = 11");
+    check(on_screen("\n 11 "), "joystick 2 fire + left: PEEK(56320) AND 31 = 11");
     typed("print peek(56320) and 31\n");
-    check(on_screen("\n 31 "), "Joystick 2 los: 31");
+    check(on_screen("\n 31 "), "joystick 2 released: 31");
 
     /* Snapshot */
     typed("a=42\n");
@@ -285,21 +285,21 @@ int main(void)
     for (size_t i = 0; no_rom && i < 8192; i++) no_rom = snap[C64_SNAPSHOT_HEADER + offsetof(c64, kernal) + i] == 0;
     for (size_t i = 0; no_rom && i < 8192; i++) no_rom = snap[C64_SNAPSHOT_HEADER + offsetof(c64, basic) + i] == 0;
     for (size_t i = 0; no_rom && i < 4096; i++) no_rom = snap[C64_SNAPSHOT_HEADER + offsetof(c64, chargen) + i] == 0;
-    check(no_rom, "Spielstand enthält keine ROMs");
+    check(no_rom, "snapshot contains no ROMs");
     typed("a=7:print \"vorher\"\n");
-    check(c64host_snapshot_load(h, snap, slen - 1) == -1, "abgeschnittener Spielstand abgelehnt");
-    check(c64host_snapshot_load(h, snap, slen) == 0, "Spielstand geladen");
+    check(c64host_snapshot_load(h, snap, slen - 1) == -1, "truncated snapshot rejected");
+    check(c64host_snapshot_load(h, snap, slen) == 0, "snapshot loaded");
     run(0.2, NULL);
-    check(!on_screen("VORHER"), "Bildschirm wie beim Speichern");
+    check(!on_screen("VORHER"), "screen as when saved");
     typed("print a\n");
-    check(on_screen("\n 42 "), "Variable wie beim Speichern (A = 42)");
+    check(on_screen("\n 42 "), "variable as when saved (A = 42)");
 
     /* snapshot details and checks before loading */
     {
         c64_snapinfo info;
         int flags = c64host_snapshot_check(h, snap, slen, &info);
         check(flags == 0 && info.version == 2 && info.compatible && info.time > 0 &&
-              info.rom_crc[1] != 0 && !info.has_disk, "Spielstand: Kopf mit Angaben, passt ohne Warnung");
+              info.rom_crc[1] != 0 && !info.has_disk, "snapshot: header with details, fits without warning");
 
         /* version 1 (16-byte header) still loads if the size fits */
         size_t v1len = 16 + (slen - C64_SNAPSHOT_HEADER);
@@ -308,22 +308,22 @@ int main(void)
         v1[12] = 1; v1[13] = v1[14] = v1[15] = 0;
         memcpy(v1 + 16, snap + C64_SNAPSHOT_HEADER, slen - C64_SNAPSHOT_HEADER);
         check(c64host_snapshot_check(h, v1, v1len, NULL) == 0 && c64host_snapshot_load(h, v1, v1len) == 0,
-              "Spielstand im alten Format 1 lädt");
+              "snapshot in old format 1 loads");
         free(v1);
 
         uint8_t *bad = malloc(slen);
         memcpy(bad, snap, slen);
         bad[16] ^= 1;                                   /* other layout */
         check(c64host_snapshot_check(h, bad, slen, NULL) == C64SNAP_INCOMPATIBLE &&
-              c64host_snapshot_load(h, bad, slen) == -1, "anderer Aufbau: unpassend, wird nicht geladen");
+              c64host_snapshot_load(h, bad, slen) == -1, "different layout: incompatible, not loaded");
         memcpy(bad, snap, slen);
         bad[24] ^= 1;                                   /* other KERNAL CRC */
-        check(c64host_snapshot_check(h, bad, slen, NULL) == C64SNAP_OTHER_ROMS, "andere ROMs: Warnung");
+        check(c64host_snapshot_check(h, bad, slen, NULL) == C64SNAP_OTHER_ROMS, "other ROMs: warning");
         memcpy(bad, snap, slen);
         bad[32] = SID_8580;
-        check(c64host_snapshot_check(h, bad, slen, NULL) == C64SNAP_OTHER_SID, "anderer SID-Chip: Hinweis");
+        check(c64host_snapshot_check(h, bad, slen, NULL) == C64SNAP_OTHER_SID, "other SID chip: notice");
         check(c64host_snapshot_check(h, (const uint8_t *)"PSID", 4, NULL) == C64SNAP_NOT_SNAPSHOT,
-              "kein Spielstand erkannt");
+              "not recognized as snapshot");
         free(bad);
 
         /* with a disk: missing or another disk gives a warning */
@@ -337,7 +337,7 @@ int main(void)
         int other = c64host_snapshot_check(h, dsnap, slen, NULL) == C64SNAP_DISK_MISSING;
         c64host_eject_disk(h);
         check(info.has_disk && strcmp(info.disk_name, "SPIELDISK") == 0 && strcmp(info.disk_id, "01") == 0 &&
-              same && missing && other, "Diskette des Spielstands: fehlt oder andere gibt Warnung");
+              same && missing && other, "disk of snapshot: missing or different one warns");
         free(dsnap);
     }
 
@@ -347,8 +347,8 @@ int main(void)
     {
         const uint32_t expected = 0x599a928au;
         char what[160];
-        snprintf(what, sizeof what, "Spielstand-Aufbau unverändert (%08x%s)", c64_snapshot_layout(),
-                 c64_snapshot_layout() == expected ? "" : ": ÄNDERUNG, alte Spielstände laden nicht mehr");
+        snprintf(what, sizeof what, "Snapshot layout unchanged (%08x%s)", c64_snapshot_layout(),
+                 c64_snapshot_layout() == expected ? "" : ": CHANGED, old snapshots no longer load");
         check(c64_snapshot_layout() == expected, what);
     }
     free(snap);
@@ -390,25 +390,25 @@ int main(void)
             int calls = (uint8_t)(c64host_ram(h, (uint16_t)(base + 0x100)) - c0);
             int cr = 0;                                             /* zero crossings in 0.5 s = Hz */
             for (int i = 1; i < C64_SAMPLE_RATE / 2; i++) if ((snd[i - 1] < 0) != (snd[i] < 0)) cr++;
-            snprintf(what, sizeof what, "SID-Datei bei $%04X: Play %d-mal in 2 s, %d Hz", base, calls, cr);
+            snprintf(what, sizeof what, "SID file at $%04X: play called %d times in 2 s, %d Hz", base, calls, cr);
             check(calls >= 98 && calls <= 102 && cr >= 420 && cr <= 460, what);
             c64host_play_sid(h, sidf, 0x7C + 0x44, 3);              /* song change immediately */
             run(0.1, NULL);
             ok &= c64host_ram(h, (uint16_t)(base + 0x101)) == 2;
         }
-        check(ok, "SID-Datei: Liednummer an Init, Liedwechsel");
-        check(c64host_play_sid(h, prg, sizeof prg, 0) == -1, "keine SID-Datei: abgelehnt");
+        check(ok, "SID file: song number passed to init, song change");
+        check(c64host_play_sid(h, prg, sizeof prg, 0) == -1, "not a SID file: rejected");
     }
 
     /* Reset */
     c64host_reset(h);
     run(0.1, NULL);
-    check(!c64host_ready(h), "Reset löscht den Schirm");
+    check(!c64host_ready(h), "reset clears the screen");
     tenths = 0;
     while (!c64host_ready(h) && tenths < 100) { run(0.1, NULL); tenths++; }
-    check(c64host_ready(h) && on_screen("BYTES FREE"), "nach Reset wieder READY.");
+    check(c64host_ready(h) && on_screen("BYTES FREE"), "READY. again after reset");
 
     c64host_destroy(h);
-    printf("%d Fehler\n", errors);
+    printf("%d failed\n", errors);
     return errors != 0;
 }

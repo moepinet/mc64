@@ -9,12 +9,12 @@ with wave.open(sys.argv[1], 'rb') as w:
     data = w.readframes(w.getnframes())
 samples = struct.unpack('<%dh' % (len(data) // 2), data)[-rate:]
 if len(samples) < rate:
-    print('zu kurz')
+    print('too short')
     sys.exit(1)
 f = sum(1 for a, b in zip(samples, samples[1:]) if a < 0 <= b)
 peak = max(abs(x) for x in samples)
-print('%d Hz, Spitze %d' % (f, peak))
+print('%d Hz, peak %d' % (f, peak))
 if len(sys.argv) > 2:
     ok = abs(f - float(sys.argv[2])) <= 3 and peak > 1000
-    print('OK' if ok else 'ABWEICHUNG')
+    print('OK' if ok else 'MISMATCH')
     sys.exit(0 if ok else 1)

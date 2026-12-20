@@ -19,7 +19,7 @@ static int nsmp;
 
 static void check(const char *what, int ok)
 {
-    printf("%-52s %s\n", what, ok ? "ok" : "FEHLER");
+    printf("%-52s %s\n", what, ok ? "ok" : "FAILED");
     if (!ok) fails++;
 }
 
@@ -115,8 +115,8 @@ int main(void)
     note(0, 0x1D45, 0x21, 0x00, 0xF0);
     run(CLOCK);
     int z = crossings(RATE / 10, RATE);
-    check("Sägezahn $1D45 klingt mit 440 Hz", z >= 394 && z <= 398);   /* 0.9 s */
-    check("Ausgabe 44100 Samples pro Sekunde", nsmp >= RATE - 2 && nsmp <= RATE + 2);
+    check("Sawtooth $1D45 sounds at 440 Hz", z >= 394 && z <= 398);   /* 0.9 s */
+    check("Output 44100 samples per second", nsmp >= RATE - 2 && nsmp <= RATE + 2);
 
     /* Attack 8 = 100 ms */
     setup();
@@ -124,18 +124,18 @@ int main(void)
     run(CLOCK / 20);
     int half = s.v[0].env;
     run(CLOCK / 20 + CLOCK / 100);
-    check("Attack 100 ms: nach 50 ms halb, nach 110 ms voll",
+    check("Attack 100 ms: half after 50 ms, full after 110 ms",
           half >= 120 && half <= 132 && s.v[0].env == 255);
 
     /* decay to sustain, then release */
     setup();
     note(0, 0x1000, 0x21, 0x04, 0x80);                 /* decay 114 ms, sustain 8 */
     run(CLOCK);
-    check("Decay endet auf dem Sustain-Pegel $88", s.v[0].env == 0x88);
+    check("Decay ends at sustain level $88", s.v[0].env == 0x88);
     sid_write(&s, 0x06, 0x80);                          /* release 6 ms */
     sid_write(&s, 0x04, 0x20);                          /* gate off */
     run(CLOCK / 5);
-    check("Release nach Gate aus bis 0", s.v[0].env == 0);
+    check("Release after gate off down to 0", s.v[0].env == 0);
 
     /* Pulse width: fraction of cycles with a high output */
     setup();
@@ -144,12 +144,12 @@ int main(void)
     sid_write(&s, 0x03, 0x04);                          /* PW $400 = 25 % */
     long high = 0, total = 4096;                        /* exactly one period */
     for (long i = 0; i < total; i++) { sid_tick(&s); high += sid_wave(&s, 0) == 0x0FFF; }
-    check("Pulsbreite $400 ergibt 75 % hoch", high > total * 74 / 100 && high < total * 76 / 100);
+    check("Pulse width $400 gives 75 % high", high > total * 74 / 100 && high < total * 76 / 100);
 
     /* Test bit holds the oscillator at 0 */
     sid_write(&s, 0x04, 0x49);
     run(1000);
-    check("Test-Bit: Oszillator steht auf 0", s.v[0].acc == 0);
+    check("Test bit: oscillator held at 0", s.v[0].acc == 0);
 
     /* Sync: voice 2 restarts with voice 1 */
     setup();
@@ -160,7 +160,7 @@ int main(void)
         sid_tick(&s);
         if (s.v[0].msb_rise && s.v[1].acc != 0) synced = 0;
     }
-    check("Hard-Sync setzt Stimme 2 zurück", synced);
+    check("Hard sync resets voice 2", synced);
 
     /* OSC3 and ENV3 */
     setup();
@@ -169,7 +169,7 @@ int main(void)
     uint8_t o1 = sid_read(&s, 0x1B);
     run(37);
     uint8_t o2 = sid_read(&s, 0x1B);
-    check("OSC3 folgt Stimme 3, ENV3 = Hüllkurve",
+    check("OSC3 follows voice 3, ENV3 = envelope",
           o1 != o2 && sid_read(&s, 0x1C) == s.v[2].env && s.v[2].env > 0);
 
     /* Noise: many different values */
@@ -181,7 +181,7 @@ int main(void)
         uint8_t v = sid_read(&s, 0x1B);
         if (!seen[v]++) distinct++;
     }
-    check("Rauschen liefert viele verschiedene Werte", distinct > 200);
+    check("Noise yields many different values", distinct > 200);
 
     /* Filter: 3.6 kHz pulse through low-pass with a low cutoff */
     setup();
@@ -199,8 +199,8 @@ int main(void)
     sid_write(&s, 0x03, 0x08);
     run(CLOCK / 2);
     double r_lp = rms(RATE / 4, nsmp);
-    printf("  (RMS direkt %.0f, mit Tiefpass %.0f)\n", r_direct, r_lp);
-    check("Tiefpass dämpft 3,6 kHz deutlich", r_direct > 1000 && r_lp < r_direct * 0.2);
+    printf("  (RMS direct %.0f, with low-pass %.0f)\n", r_direct, r_lp);
+    check("Low-pass clearly attenuates 3.6 kHz", r_direct > 1000 && r_lp < r_direct * 0.2);
 
     /* Digi: only change the volume, no voice */
     setup();
@@ -208,21 +208,21 @@ int main(void)
         sid_write(&s, 0x18, (i & 1) ? 0x0F : 0x00);
         run(CLOCK / 2000);
     }
-    check("Lautstärkewechsel allein ergeben Ton (Digi)", rms(RATE / 10, nsmp) > 500);
+    check("Volume changes alone produce sound (digi)", rms(RATE / 10, nsmp) > 500);
 
     /* 6581 and 8580 */
     setup();
-    check("Vorgabe ist der 6581, Reset behält das Modell",
+    check("Default is the 6581, reset keeps the model",
           s.model == SID_6581 && (sid_set_model(&s, SID_8580), sid_reset(&s), s.model == SID_8580));
     double lp81 = lowpass_rms(SID_6581, 0x200), lp85 = lowpass_rms(SID_8580, 0x200);
-    printf("  (Tiefpass bei fc $200: 6581 RMS %.0f, 8580 RMS %.0f)\n", lp81, lp85);
-    check("6581: Filter bei mittlerem Register viel dunkler", lp85 > 1000 && lp81 < lp85 * 0.5);
+    printf("  (Low-pass at fc $200: 6581 RMS %.0f, 8580 RMS %.0f)\n", lp81, lp85);
+    check("6581: filter much darker at mid register", lp85 > 1000 && lp81 < lp85 * 0.5);
     double d81 = digi_rms(SID_6581), d85 = digi_rms(SID_8580);
     printf("  (Digi: 6581 RMS %.0f, 8580 RMS %.0f)\n", d81, d85);
-    check("8580: Digi über die Lautstärke fast stumm", d81 > 500 && d85 < d81 * 0.15);
-    check("Filter stabil bei höchster Grenze und Resonanz",
+    check("8580: digi via volume nearly silent", d81 > 500 && d85 < d81 * 0.15);
+    check("Filter stable at highest cutoff and resonance",
           filter_stable(SID_6581) && filter_stable(SID_8580));
 
-    printf("SID: %d Fehler\n", fails);
+    printf("SID: %d failed\n", fails);
     return fails ? 1 : 0;
 }
