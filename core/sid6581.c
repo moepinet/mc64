@@ -129,7 +129,7 @@ static void make_sample(sid6581 *s)
     s->dc_x = mix;
     s->dc_y = y;
 
-    float v = y * 10000.0f;
+    float v = y * 7000.0f;                                 /* etwas Reserve gegen Übersteuern */
     if (v > 32767.0f) v = 32767.0f;
     if (v < -32768.0f) v = -32768.0f;
     push_sample(s, (int16_t)v);
