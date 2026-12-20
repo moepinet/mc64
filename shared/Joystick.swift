@@ -10,6 +10,8 @@ final class JoystickInput {
     private var keyBits: Int32 = 0
     private var padBits: Int32 = 0
     private var touchBits: Int32 = 0        // Joystick am Bildschirm (iPhone)
+    private var autoBits: Int32 = 0         // Dauerfeuer
+    private var autoTimer: DispatchSourceTimer?
     private var observers: [NSObjectProtocol] = []
 
     static let up = Int32(C64_JOY_UP), down = Int32(C64_JOY_DOWN)
@@ -72,11 +74,30 @@ final class JoystickInput {
 
     func releaseTouch() {
         touchBits = 0
+        setAutofire(false)
+    }
+
+    /// Dauerfeuer: Feuer etwa 8-mal pro Sekunde drücken und loslassen
+    func setAutofire(_ on: Bool) {
+        autoTimer?.cancel()
+        autoTimer = nil
+        autoBits = 0
+        if on {
+            let t = DispatchSource.makeTimerSource(queue: .main)
+            t.schedule(deadline: .now(), repeating: .milliseconds(60))
+            t.setEventHandler { [weak self] in
+                guard let self else { return }
+                self.autoBits ^= JoystickInput.fire
+                self.send()
+            }
+            t.resume()
+            autoTimer = t
+        }
         send()
     }
 
     private func send() {
-        c64host_joystick(host, port, keyBits | padBits | touchBits)
+        c64host_joystick(host, port, keyBits | padBits | touchBits | autoBits)
     }
 
     private func attach(_ controller: GCController) {

@@ -98,6 +98,7 @@ struct MainView: View {
                 Color.black.frame(height: f.frame.height)
                 controls(padHeight: min(300, max(140, free)))
                     .environment(\.keyHeight, min(56, max(28, free - 2 * KeyBar<EmptyView>.spacing)))
+                    .ignoresSafeArea(.container, edges: .horizontal)
                 Spacer(minLength: 0)
             }
             .ignoresSafeArea(.keyboard)
@@ -107,6 +108,7 @@ struct MainView: View {
                 Color.black.frame(width: f.frame.width)
                 controls(twoRows: true, padHeight: min(280, size.height * 0.5))
                     .environment(\.keyHeight, 64)
+                    .ignoresSafeArea(.container, edges: .trailing)
                     .frame(maxHeight: .infinity, alignment: .bottom)
             }
         } else if imageBeside > imageBelow * 1.05 {
@@ -133,11 +135,13 @@ struct MainView: View {
                 screenArea
                 controls(padHeight: min(240, padHeight + max(0, spare) * 0.5))
                     .environment(\.keyHeight, spare > 160 ? 46 : 38)
+                    .ignoresSafeArea(.container, edges: .horizontal)
             }
         }
     }
 
-    /// Querformat mit Joystick: eine Seite Knüppel, die andere Tasten und Feuer
+    /// Querformat mit Joystick: eine Seite Knüppel (mittig), die andere oben
+    /// die Tasten und darunter mittig die beiden Feuerknöpfe
     @ViewBuilder
     private func sideColumn(fire: Bool, width: CGFloat, height: CGFloat) -> some View {
         VStack(spacing: 8) {
@@ -145,10 +149,12 @@ struct MainView: View {
                 JoystickKeys(columns: 2) { menu }
                     .environment(\.keyHeight, 34)
                 Spacer(minLength: 0)
-                FireButton(size: min(width - 16, height * 0.4))
+                FireButtons(size: min(width - 24, (height - 3 * 38 - 40) / 1.9))
+                Spacer(minLength: 0)
             } else {
                 Spacer(minLength: 0)
-                StickView(size: min(width - 16, height * 0.55))
+                StickView(size: min(width - 16, height * 0.6))
+                Spacer(minLength: 0)
             }
         }
         .padding(8)
@@ -210,7 +216,7 @@ struct MainView: View {
             Divider()
             Button("Text einsetzen (tippen)", systemImage: "doc.on.clipboard") { emu.paste() }
             Toggle("Joystick am Bildschirm", systemImage: "gamecontroller", isOn: $emu.joystickMode)
-            Toggle("Feuerknopf links (Linkshänder)", systemImage: "hand.raised", isOn: $emu.fireOnLeft)
+            Toggle("Linkshänder (Feuer rechts)", systemImage: "hand.raised", isOn: $emu.leftHanded)
             Picker("Joystick", selection: $emu.joystickPort) {
                 Text("Joystick an Port 1").tag(Int32(1))
                 Text("Joystick an Port 2").tag(Int32(2))

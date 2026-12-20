@@ -1,7 +1,8 @@
 // JoystickPad.swift – Joystick am Bildschirm: Knüppel mit 8 Richtungen,
-// großer Feuerknopf und dazwischen die Tasten, die Spiele oft brauchen
-// (SPACE, RETURN, F1–F8, RUN/STOP). Feuerknopf rechts (Rechtshänder) oder
-// links (Linkshänder). Knüppel und Feuer lassen sich gleichzeitig drücken.
+// zwei Feuerknöpfe übereinander (FEUER und DAUER für Dauerfeuer) und
+// dazwischen die Tasten, die Spiele oft brauchen (SPACE, RETURN, F1–F8,
+// RUN/STOP). Rechtshänder: Feuer links, Knüppel rechts; Linkshänder
+// gespiegelt. Knüppel und Feuer lassen sich gleichzeitig drücken.
 
 import SwiftUI
 import UIKit
@@ -72,27 +73,48 @@ struct StickView: View {
     }
 }
 
-/// Feuerknopf
-struct FireButton: View {
+/// Zwei graue Knöpfe übereinander: unten groß FEUER, oben etwas kleiner
+/// DAUER (Dauerfeuer, solange gedrückt)
+struct FireButtons: View {
+    let size: CGFloat           // Durchmesser des großen Knopfs
+
+    var body: some View {
+        VStack(spacing: size * 0.12) {
+            RoundFireButton(label: "DAUER", size: size * 0.78, autofire: true)
+            RoundFireButton(label: "FEUER", size: size, autofire: false)
+        }
+    }
+}
+
+struct RoundFireButton: View {
     @EnvironmentObject var emu: Emulator
+    let label: String
     let size: CGFloat
+    let autofire: Bool
     @State private var down = false
     @State private var pressedAt = Date.distantPast
+
+    private func press() {
+        pressedAt = Date()
+        UIImpactFeedbackGenerator(style: .medium).impactOccurred()
+        if autofire { emu.joystick.setAutofire(true) } else { emu.joystick.setTouchFire(true) }
+    }
 
     /// Spiele fragen den Joystick oft nur einmal pro Bild ab: mindestens 60 ms halten
     private func release() {
         let wait = max(0, 0.06 - Date().timeIntervalSince(pressedAt))
+        let auto = autofire
         DispatchQueue.main.asyncAfter(deadline: .now() + wait) { [emu] in
-            emu.joystick.setTouchFire(false)
+            if auto { emu.joystick.setAutofire(false) } else { emu.joystick.setTouchFire(false) }
         }
     }
 
     var body: some View {
         Circle()
-            .fill(down ? Color(red: 1, green: 0.35, blue: 0.3) : Color(red: 0.78, green: 0.12, blue: 0.1))
-            .overlay(Circle().stroke(Color(white: 0.1), lineWidth: 3))
-            .overlay(Text("FEUER")
-                .font(.system(size: size * 0.15, weight: .heavy, design: .monospaced))
+            .fill(down ? Color(white: 0.62) : Color(white: 0.4))
+            .overlay(Circle().stroke(Color(white: 0.18), lineWidth: 3))
+            .overlay(Text(label)
+                .font(.system(size: size * 0.17, weight: .heavy, design: .monospaced))
                 .foregroundStyle(.white))
             .frame(width: size, height: size)
             .contentShape(Circle())
@@ -100,19 +122,14 @@ struct FireButton: View {
                 .onChanged { _ in
                     guard !down else { return }
                     down = true
-                    pressedAt = Date()
-                    UIImpactFeedbackGenerator(style: .medium).impactOccurred()
-                    emu.joystick.setTouchFire(true)
+                    press()
                 }
                 .onEnded { _ in
-                    if !down {                      // sehr kurzer Tipp
-                        pressedAt = Date()
-                        emu.joystick.setTouchFire(true)
-                    }
+                    if !down { press() }        // sehr kurzer Tipp
                     down = false
                     release()
                 })
-            .accessibilityLabel("Feuer")
+            .accessibilityLabel(autofire ? "Dauerfeuer" : "Feuer")
             .accessibilityAddTraits(.isButton)
     }
 }
@@ -135,7 +152,8 @@ struct JoystickKeys<Menu: View>: View {
     }
 }
 
-/// Zeile für unter dem Bild: Knüppel | Tasten | Feuer (oder gespiegelt)
+/// Zeile für unter dem Bild: Feuer | Tasten | Knüppel (Rechtshänder) oder
+/// gespiegelt; Knüppel und Feuerknöpfe jeweils mittig in ihrer Seite
 struct JoystickRow<Menu: View>: View {
     @EnvironmentObject var emu: Emulator
     let height: CGFloat
@@ -143,16 +161,24 @@ struct JoystickRow<Menu: View>: View {
 
     var body: some View {
         GeometryReader { g in
-            let inner = CGSize(width: g.size.width - 16, height: g.size.height - 16)
-            let stick = min(inner.height, inner.width * 0.36)
-            let fire = stick * 0.82
-            let keyHeight = min(50, max(30, (inner.height - 8) / 3))
+            let innerW = g.size.width - 16, innerH = g.size.height - 16
+            let keysW = min(innerW * 0.34, 156)
+            let side = max(60, (innerW - keysW - 16) / 2)
+            let stick = min(side, innerH)
+            let big = min(side * 0.8, innerH / 1.9)          // zwei Knöpfe übereinander
+            let keyHeight = min(50, max(30, (innerH - 8) / 3))
             HStack(spacing: 8) {
-                if emu.fireOnLeft { FireButton(size: fire) } else { StickView(size: stick) }
+                Group {
+                    if emu.fireOnLeft { FireButtons(size: big) } else { StickView(size: stick) }
+                }
+                .frame(width: side, height: innerH)
                 JoystickKeys(columns: 2, menu: menu)
                     .environment(\.keyHeight, keyHeight)
-                    .frame(maxWidth: .infinity)
-                if emu.fireOnLeft { StickView(size: stick) } else { FireButton(size: fire) }
+                    .frame(width: keysW, height: innerH)
+                Group {
+                    if emu.fireOnLeft { StickView(size: stick) } else { FireButtons(size: big) }
+                }
+                .frame(width: side, height: innerH)
             }
             .padding(8)
             .frame(width: g.size.width, height: g.size.height)

@@ -97,11 +97,14 @@ Der Kern ist portables C (C11) ohne Abhängigkeiten; die App kommt später in Sw
   die Anordnung mit dem größeren Bild. Tastenleiste einzeilig mit 12 Tasten (RUN/STOP,
   F1–F8 als Menü, SHIFT, C=, CTRL, CLR/HOME, Cursor, Joystick-Umschalter, App-Menü);
   RESTORE und „Tastatur zeigen“ im App-Menü, Antippen des Bildes öffnet die Tastatur.
-  Joystick am Bildschirm (`ios/C64/JoystickPad.swift`): Knüppel mit 8 Richtungen,
-  Feuerknopf, dazwischen SPACE, RETURN, F1–F8, RUN/STOP; Feuer rechts oder links
-  (Linkshänder, im Menü, gespeichert); im Querformat Knüppel und Feuer links und rechts
-  neben dem Bild, beim Duo als Laptop unter dem Knick. Geprüft mit PEEK(56320):
-  Feuer 15, links 27, links oben 26. Alle Haltungen im Simulator angesehen.
+  Joystick am Bildschirm (`ios/C64/JoystickPad.swift`): Knüppel mit 8 Richtungen, zwei
+  graue Feuerknöpfe übereinander (unten FEUER, oben kleiner DAUER für Dauerfeuer, etwa
+  8-mal pro Sekunde), dazwischen SPACE, RETURN, F1–F8, RUN/STOP; Knüppel und Knöpfe
+  jeweils mittig in ihrer Seite; Tastenleiste und Joystick unten über die ganze Breite
+  (auch unter dem Streifen mit Uhrzeit und Kamera). Vorgabe Rechtshänder: Feuer links, Knüppel rechts;
+  „Linkshänder (Feuer rechts)“ im Menü, gespeichert. Im Querformat links und rechts
+  neben dem Bild, beim Duo als Laptop unter dem Knick. Geprüft mit PEEK(56320): Feuer
+  15, links 27, links oben 26; Dauerfeuer 20 Wechsel in 2 s. Alle Haltungen angesehen.
   Noch nicht auf einem echten iPhone (braucht die Signatur mit der eigenen Apple-ID).
   SID-Musikdateien (`.sid`, PSID/RSID, `core/psid.[ch]`): Daten ins RAM (auch unter
   die ROMs), ein kleiner Treiber ruft Init mit der Liednummer und Play 50-mal pro

@@ -37,10 +37,12 @@ final class Emulator: ObservableObject {
             if joystickMode { showKeyboard(false) } else { joystick.releaseTouch() }
         }
     }
-    /// Feuerknopf links (Linkshänder), sonst rechts (gespeichert)
-    @Published var fireOnLeft = UserDefaults.standard.bool(forKey: "fireOnLeft") {
-        didSet { UserDefaults.standard.set(fireOnLeft, forKey: "fireOnLeft") }
+    /// Linkshänder: Feuer rechts, Knüppel links. Vorgabe (Rechtshänder):
+    /// Feuer links, Knüppel rechts (gespeichert)
+    @Published var leftHanded = UserDefaults.standard.bool(forKey: "leftHanded") {
+        didSet { UserDefaults.standard.set(leftHanded, forKey: "leftHanded") }
     }
+    var fireOnLeft: Bool { !leftHanded }
     private var observers: [NSObjectProtocol] = []
 
     private var diskURL: URL?
