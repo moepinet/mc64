@@ -125,6 +125,16 @@ The core is portable C (C11) without dependencies; the app comes later in Swift/
   none (sharp pixels, default), bilinear, bicubic (Catmull-Rom), Lanczos-3. Menu
   "Bildfilter" (iPhone) and "Fenster" (Mac), saved. Mac self-test `--filters prefix`
   writes one picture per filter at 3x size.
+  Save games (`shared/SaveGames.swift`): "Spiel speichern …" stores the snapshot with a
+  name and a picture of the screen (iPhone: Documents/Spielstände, list with pictures,
+  swipe to delete; Mac: ~/Library/Application Support/C64/Spielstände); quick save
+  and quick load stay. Snapshot format 2: 128-byte header with layout fingerprint,
+  ROM CRCs, SID chip, disk name and ID, time; format 1 files still load. Before
+  loading: another program version is refused, other ROMs or a missing disk ask
+  for confirmation, a missing disk is inserted automatically if found by name and
+  ID, another SID chip is mentioned. Developer warning: `make test` fails when a
+  struct change alters the snapshot layout (enter the new value in
+  `tests/test_host.c`, older snapshots then no longer load).
   Open: tap-to-use on-screen joystick, app icon, switch the Mac code to the
   shared controls, RSID with a BASIC part.
 
@@ -190,8 +200,8 @@ Keys apply by character: whatever your own keyboard produces appears on the C64
 | ⌘D                      | Insert disk without starting          |
 | ⌘N                      | Create an empty disk (for SAVE)       |
 | ⌘E                      | Eject disk                            |
-| ⌘S / ⌘L                 | Save / load snapshot (quick save)     |
-| ⇧⌘S                     | Save snapshot as …                    |
+| ⌘S / ⌘L                 | Quick save / quick load               |
+| ⇧⌘S / ⇧⌘L               | Save game … / load game … (with name, warnings) |
 | ⌘] / ⌘[                 | Next / previous song of a `.sid`      |
 | ⌘J                      | Arrow keys + ⌥ (fire) as joystick     |
 | ⌘1 / ⌘2                 | Joystick on port 1 / port 2           |
@@ -199,4 +209,5 @@ Keys apply by character: whatever your own keyboard produces appears on the C64
 | Fenster › Bildfilter    | screen filter (none, bilinear, bicubic, Lanczos) |
 
 After SAVE the app immediately writes the changed image back to its `.d64` file.
-The quick save lives in `~/Library/Application Support/C64/`.
+The quick save lives in `~/Library/Application Support/C64/`, save games in its
+`Spielstände/` folder.

@@ -9,6 +9,7 @@
 // app asks for the folder. The ROMs are never copied into the app.
 
 import AppKit
+import UniformTypeIdentifiers
 
 struct Options {
     var romDir: String?
@@ -315,20 +316,27 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         window?.title = "C64"
     }
 
+    private static let supportDir = FileManager.default.urls(for: .applicationSupportDirectory,
+                                                              in: .userDomainMask)[0]
+        .appendingPathComponent("C64")
+
     private var quickSaveURL: URL {
-        let dir = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
-            .appendingPathComponent("C64")
-        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
-        return dir.appendingPathComponent("Schnellspeicher.c64snap")
+        try? FileManager.default.createDirectory(at: AppDelegate.supportDir, withIntermediateDirectories: true)
+        return AppDelegate.supportDir.appendingPathComponent("Schnellspeicher.c64snap")
     }
 
-    private func saveSnapshot(to url: URL) -> Bool {
-        var len = 0
-        guard let p = c64host_snapshot_save(host, &len) else { return false }
-        let data = Data(bytes: p, count: len)
-        free(p)
+    /// Save games: ~/Library/Application Support/C64/Spielstände
+    private var saveDir: URL {
+        let dir = AppDelegate.supportDir.appendingPathComponent("Spielstände", isDirectory: true)
+        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        return dir
+    }
+
+    private static let snapshotType = UTType(filenameExtension: "c64snap") ?? .data
+
+    private func saveSnapshot(to url: URL, picture: Bool) -> Bool {
         do {
-            try data.write(to: url, options: .atomic)
+            try SaveGames.save(host: host, to: url, picture: picture)
             return true
         } catch {
             showMessage("Kann den Spielstand nicht speichern", error.localizedDescription)
@@ -336,36 +344,84 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         }
     }
 
+    /// Check before loading: refuse unloadable snapshots, insert a missing
+    /// disk if found (folder of the current disk, recent files), ask before
+    /// loading despite warnings
     private func loadSnapshot(from url: URL) {
         guard let data = readFile(url) else { return }
+        var check = SnapshotCheck(host: host, data: data)
+        if let r = check.refusal {
+            showMessage(r.title, r.text)
+            return
+        }
+        if check.diskMissing {
+            var candidates = NSDocumentController.shared.recentDocumentURLs
+            for dir in [diskURL?.deletingLastPathComponent(), url.deletingLastPathComponent()].compactMap({ $0 }) {
+                candidates += (try? FileManager.default.contentsOfDirectory(
+                    at: dir, includingPropertiesForKeys: nil)) ?? []
+            }
+            if let disk = check.findDisk(in: candidates) {
+                insertDisk(disk, autostart: false)
+                check = SnapshotCheck(host: host, data: data)
+            }
+        }
+        if !check.warnings.isEmpty {
+            let alert = NSAlert()
+            alert.messageText = "Spielstand trotzdem laden?"
+            alert.informativeText = check.warnings.joined(separator: "\n\n")
+            alert.addButton(withTitle: "Trotzdem laden")
+            alert.addButton(withTitle: "Abbrechen")
+            guard alert.runModal() == .alertFirstButtonReturn else { return }
+        }
         let rc = data.withUnsafeBytes { raw in
             c64host_snapshot_load(host, raw.bindMemory(to: UInt8.self).baseAddress, raw.count)
         }
         if rc == 0 {
-            note("Spielstand geladen")
+            note(check.note.map { "Spielstand geladen (\($0))" } ?? "Spielstand geladen")
         } else {
             showMessage("Spielstand passt nicht", "Er stammt von einer anderen Version des Emulators.")
         }
     }
 
     @objc func quickSave(_ sender: Any?) {
-        if saveSnapshot(to: quickSaveURL) { note("Spielstand gespeichert") }
+        if saveSnapshot(to: quickSaveURL, picture: false) { note("Schnell gespeichert") }
     }
 
     @objc func quickLoad(_ sender: Any?) {
         guard FileManager.default.fileExists(atPath: quickSaveURL.path) else {
-            showMessage("Noch kein Spielstand", "Mit ⌘S speichern, mit ⌘L laden.")
+            showMessage("Noch nichts schnell gespeichert", "Mit ⌘S speichern, mit ⌘L laden.")
             return
         }
         loadSnapshot(from: quickSaveURL)
     }
 
-    @objc func saveSnapshotAs(_ sender: Any?) {
-        let panel = NSSavePanel()
-        panel.nameFieldStringValue = "Spielstand.c64snap"
-        if panel.runModal() == .OK, let url = panel.url, saveSnapshot(to: url) {
-            note("Spielstand gespeichert")
+    /// Suggested name: disk file or program from the window title
+    private var saveName: String {
+        if let d = diskURL { return d.deletingPathExtension().lastPathComponent }
+        let t = window?.title ?? ""
+        if t.hasPrefix("C64 – "), let file = t.dropFirst(6).split(separator: " ").first {
+            return (String(file) as NSString).deletingPathExtension
         }
+        return "Spielstand"
+    }
+
+    @objc func saveGame(_ sender: Any?) {
+        let panel = NSSavePanel()
+        panel.directoryURL = saveDir
+        panel.nameFieldStringValue = SaveGames.fileName(saveName) + ".c64snap"
+        panel.allowedContentTypes = [AppDelegate.snapshotType]
+        panel.message = "Spiel speichern (der ganze Rechner, mit einem Bild des Bildschirms)"
+        if panel.runModal() == .OK, let url = panel.url, saveSnapshot(to: url, picture: true) {
+            note("Gespeichert: \(url.deletingPathExtension().lastPathComponent)")
+        }
+    }
+
+    @objc func loadGame(_ sender: Any?) {
+        let panel = NSOpenPanel()
+        panel.directoryURL = saveDir
+        panel.allowedContentTypes = [AppDelegate.snapshotType]
+        panel.message = "Spiel laden"
+        if panel.runModal() == .OK, let url = panel.url { loadSnapshot(from: url) }
     }
 
     // ---------- Joystick ----------
@@ -458,9 +514,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             item("Nächstes Lied (.sid)", #selector(nextSong(_:)), "]"),
             item("Voriges Lied (.sid)", #selector(previousSong(_:)), "["),
             .separator(),
-            item("Spielstand speichern", #selector(quickSave(_:)), "s"),
-            item("Spielstand laden", #selector(quickLoad(_:)), "l"),
-            item("Spielstand sichern unter …", #selector(saveSnapshotAs(_:)), "s", [.command, .shift]),
+            item("Spiel speichern …", #selector(saveGame(_:)), "s", [.command, .shift]),
+            item("Spiel laden …", #selector(loadGame(_:)), "l", [.command, .shift]),
+            item("Schnell speichern", #selector(quickSave(_:)), "s"),
+            item("Schnell laden", #selector(quickLoad(_:)), "l"),
             .separator(),
             item("Fenster schließen", #selector(NSWindow.performClose(_:)), "w"),
         ])
@@ -537,18 +594,29 @@ final class Selftest {
         }
     }
 
-    // Type fast: 10 ms down, one key every 40 ms. The minimum
-    // duration in c64host makes sure the C64 sees every key.
+    // Type fast: 10 ms down, one key every 40 ms. The minimum duration in
+    // c64host makes sure the C64 sees every key. Each event schedules the
+    // next one: timers planned all at once may fire out of order when the
+    // main thread is busy for a moment (RETURN before ",8").
     private func type() {
-        var t = 0.0
+        var steps: [(type: NSEvent.EventType, chars: String, code: UInt16, delay: Double)] = []
         for ch in text + "\r" {
             let code = Selftest.codes[Character(ch.lowercased())] ?? 0
-            let s = String(ch)
-            DispatchQueue.main.asyncAfter(deadline: .now() + t) { [self] in send(.keyDown, s, code) }
-            DispatchQueue.main.asyncAfter(deadline: .now() + t + 0.01) { [self] in send(.keyUp, s, code) }
-            t += 0.04
+            steps.append((.keyDown, String(ch), code, 0.03))
+            steps.append((.keyUp, String(ch), code, 0.01))
         }
-        DispatchQueue.main.asyncAfter(deadline: .now() + t + 2.0) { [self] in check() }
+        step(steps[...])
+    }
+
+    private func step(_ steps: ArraySlice<(type: NSEvent.EventType, chars: String, code: UInt16, delay: Double)>) {
+        guard let s = steps.first else {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 2.0) { [self] in check() }
+            return
+        }
+        DispatchQueue.main.asyncAfter(deadline: .now() + s.delay) { [self] in
+            send(s.type, s.chars, s.code)
+            step(steps.dropFirst())
+        }
     }
 
     private func send(_ type: NSEvent.EventType, _ s: String, _ code: UInt16) {

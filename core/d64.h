@@ -70,4 +70,7 @@ int d64_blocks_free(const d64 *d);
 /* Disk name as ASCII (for the host layer), out at least 17 bytes */
 void d64_disk_name(const d64 *d, char *out);
 
+/* Disk ID (2 characters from the BAM) as ASCII, out at least 3 bytes */
+void d64_disk_id(const d64 *d, char *out);
+
 #endif

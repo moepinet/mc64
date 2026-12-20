@@ -43,7 +43,8 @@ ARCH    := $(shell uname -m)
 MACOBJ   = $(B)/mac-obj
 MACAPP   = $(B)/C64.app
 SWIFTSRC = mac/main.swift mac/C64View.swift shared/Audio.swift shared/Joystick.swift \
-           shared/Frame.swift shared/KeyMap.swift shared/SidTune.swift shared/ScreenRenderer.swift
+           shared/Frame.swift shared/KeyMap.swift shared/SidTune.swift shared/ScreenRenderer.swift \
+           shared/SaveGames.swift
 MACOBJS  = $(patsubst core/%.c,$(MACOBJ)/%.o,$(CORE))
 
 mac: $(MACAPP)

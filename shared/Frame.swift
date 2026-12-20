@@ -8,7 +8,6 @@ final class FrameSource {
 
     private let host: OpaquePointer
     private var lastSeq: UInt64 = 0
-    private let colorSpace = CGColorSpace(name: CGColorSpace.sRGB)!
 
     init(host: OpaquePointer) {
         self.host = host
@@ -19,6 +18,18 @@ final class FrameSource {
         var seq: UInt64 = 0
         guard let pixels = c64host_frame(host, &seq), seq != lastSeq else { return nil }
         lastSeq = seq
+        return FrameSource.image(pixels)
+    }
+
+    /// The newest finished frame, whether new or not (e.g. for save game pictures)
+    static func currentImage(host: OpaquePointer) -> CGImage? {
+        var seq: UInt64 = 0
+        guard let pixels = c64host_frame(host, &seq) else { return nil }
+        return image(pixels)
+    }
+
+    private static func image(_ pixels: UnsafePointer<UInt8>) -> CGImage? {
+        let colorSpace = CGColorSpace(name: CGColorSpace.sRGB)!
         let w = FrameSource.width, h = FrameSource.height
         guard let data = CFDataCreate(nil, pixels, w * h * 4),
               let provider = CGDataProvider(data: data) else { return nil }

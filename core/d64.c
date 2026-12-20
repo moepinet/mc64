@@ -104,6 +104,14 @@ void d64_disk_name(const d64 *d, char *out)
     out[n] = 0;
 }
 
+void d64_disk_id(const d64 *d, char *out)
+{
+    const uint8_t *b = sector(d, 18, 0);
+    out[0] = b ? petscii_to_ascii(b[0xA2]) : 0;
+    out[1] = b ? petscii_to_ascii(b[0xA3]) : 0;
+    out[2] = 0;
+}
+
 int d64_format(d64 *d, const char *name, const char *id)
 {
     uint8_t *p = calloc(1, D64_SIZE_35);

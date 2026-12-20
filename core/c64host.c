@@ -540,6 +540,40 @@ uint8_t *c64host_snapshot_save(c64host *h, size_t *len)
     return buf;
 }
 
+int c64host_snapshot_check(c64host *h, const uint8_t *data, size_t len, c64_snapinfo *info)
+{
+    c64_snapinfo tmp;
+    if (!info) info = &tmp;
+    if (c64_snapshot_info(data, len, info) != 0) return C64SNAP_NOT_SNAPSHOT;
+    if (!info->compatible) return C64SNAP_INCOMPATIBLE;
+    int flags = 0;
+    pthread_mutex_lock(&h->lock);
+    for (int i = 0; i < 3; i++)
+        if (info->rom_crc[i] && info->rom_crc[i] != c64_rom_crc(&h->m, i)) flags |= C64SNAP_OTHER_ROMS;
+    if (info->has_disk) {
+        char name[17] = "", id[3] = "";
+        if (h->disk.data) {
+            d64_disk_name(&h->disk, name);
+            d64_disk_id(&h->disk, id);
+        }
+        if (!h->disk.data || strcmp(name, info->disk_name) != 0 || strcmp(id, info->disk_id) != 0)
+            flags |= C64SNAP_DISK_MISSING;
+    }
+    if (info->sid_model >= 0 && info->sid_model != h->m.sid.model) flags |= C64SNAP_OTHER_SID;
+    pthread_mutex_unlock(&h->lock);
+    return flags;
+}
+
+int c64host_disk_ident(const uint8_t *data, size_t len, char *name, char *id)
+{
+    d64 d = { 0 };
+    if (d64_open(&d, data, len) != 0) return -1;
+    d64_disk_name(&d, name);
+    d64_disk_id(&d, id);
+    d64_free(&d);
+    return 0;
+}
+
 void c64host_sid_model(c64host *h, int model)
 {
     pthread_mutex_lock(&h->lock);

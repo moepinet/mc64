@@ -282,9 +282,9 @@ int main(void)
     size_t slen = 0;
     uint8_t *snap = c64host_snapshot_save(h, &slen);
     int no_rom = snap != NULL;
-    for (size_t i = 0; no_rom && i < 8192; i++) no_rom = snap[16 + offsetof(c64, kernal) + i] == 0;
-    for (size_t i = 0; no_rom && i < 8192; i++) no_rom = snap[16 + offsetof(c64, basic) + i] == 0;
-    for (size_t i = 0; no_rom && i < 4096; i++) no_rom = snap[16 + offsetof(c64, chargen) + i] == 0;
+    for (size_t i = 0; no_rom && i < 8192; i++) no_rom = snap[C64_SNAPSHOT_HEADER + offsetof(c64, kernal) + i] == 0;
+    for (size_t i = 0; no_rom && i < 8192; i++) no_rom = snap[C64_SNAPSHOT_HEADER + offsetof(c64, basic) + i] == 0;
+    for (size_t i = 0; no_rom && i < 4096; i++) no_rom = snap[C64_SNAPSHOT_HEADER + offsetof(c64, chargen) + i] == 0;
     check(no_rom, "Spielstand enthält keine ROMs");
     typed("a=7:print \"vorher\"\n");
     check(c64host_snapshot_load(h, snap, slen - 1) == -1, "abgeschnittener Spielstand abgelehnt");
@@ -293,6 +293,64 @@ int main(void)
     check(!on_screen("VORHER"), "Bildschirm wie beim Speichern");
     typed("print a\n");
     check(on_screen("\n 42 "), "Variable wie beim Speichern (A = 42)");
+
+    /* snapshot details and checks before loading */
+    {
+        c64_snapinfo info;
+        int flags = c64host_snapshot_check(h, snap, slen, &info);
+        check(flags == 0 && info.version == 2 && info.compatible && info.time > 0 &&
+              info.rom_crc[1] != 0 && !info.has_disk, "Spielstand: Kopf mit Angaben, passt ohne Warnung");
+
+        /* version 1 (16-byte header) still loads if the size fits */
+        size_t v1len = 16 + (slen - C64_SNAPSHOT_HEADER);
+        uint8_t *v1 = malloc(v1len);
+        memcpy(v1, snap, 12);
+        v1[12] = 1; v1[13] = v1[14] = v1[15] = 0;
+        memcpy(v1 + 16, snap + C64_SNAPSHOT_HEADER, slen - C64_SNAPSHOT_HEADER);
+        check(c64host_snapshot_check(h, v1, v1len, NULL) == 0 && c64host_snapshot_load(h, v1, v1len) == 0,
+              "Spielstand im alten Format 1 lädt");
+        free(v1);
+
+        uint8_t *bad = malloc(slen);
+        memcpy(bad, snap, slen);
+        bad[16] ^= 1;                                   /* other layout */
+        check(c64host_snapshot_check(h, bad, slen, NULL) == C64SNAP_INCOMPATIBLE &&
+              c64host_snapshot_load(h, bad, slen) == -1, "anderer Aufbau: unpassend, wird nicht geladen");
+        memcpy(bad, snap, slen);
+        bad[24] ^= 1;                                   /* other KERNAL CRC */
+        check(c64host_snapshot_check(h, bad, slen, NULL) == C64SNAP_OTHER_ROMS, "andere ROMs: Warnung");
+        memcpy(bad, snap, slen);
+        bad[32] = SID_8580;
+        check(c64host_snapshot_check(h, bad, slen, NULL) == C64SNAP_OTHER_SID, "anderer SID-Chip: Hinweis");
+        check(c64host_snapshot_check(h, (const uint8_t *)"PSID", 4, NULL) == C64SNAP_NOT_SNAPSHOT,
+              "kein Spielstand erkannt");
+        free(bad);
+
+        /* with a disk: missing or another disk gives a warning */
+        c64host_new_disk(h, "spieldisk");
+        uint8_t *dsnap = c64host_snapshot_save(h, &slen);
+        c64host_snapshot_check(h, dsnap, slen, &info);
+        int same = c64host_snapshot_check(h, dsnap, slen, NULL) == 0;
+        c64host_eject_disk(h);
+        int missing = c64host_snapshot_check(h, dsnap, slen, NULL) == C64SNAP_DISK_MISSING;
+        c64host_new_disk(h, "andere");
+        int other = c64host_snapshot_check(h, dsnap, slen, NULL) == C64SNAP_DISK_MISSING;
+        c64host_eject_disk(h);
+        check(info.has_disk && strcmp(info.disk_name, "SPIELDISK") == 0 && strcmp(info.disk_id, "01") == 0 &&
+              same && missing && other, "Diskette des Spielstands: fehlt oder andere gibt Warnung");
+        free(dsnap);
+    }
+
+    /* Changing the structs makes old snapshots unloadable. If this check fails
+     * after such a change, that is intended: enter the new value here and say
+     * in the commit that older snapshots no longer load. */
+    {
+        const uint32_t expected = 0x599a928au;
+        char what[160];
+        snprintf(what, sizeof what, "Spielstand-Aufbau unverändert (%08x%s)", c64_snapshot_layout(),
+                 c64_snapshot_layout() == expected ? "" : ": ÄNDERUNG, alte Spielstände laden nicht mehr");
+        check(c64_snapshot_layout() == expected, what);
+    }
     free(snap);
 
     /* SID music file: init with song number, play 50 times per second, sound */

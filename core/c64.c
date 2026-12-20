@@ -11,9 +11,11 @@
  */
 #include "c64.h"
 
+#include <stddef.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <time.h>
 
 #include "d64.h"
 
@@ -293,9 +295,15 @@ void c64_attach_disk(c64 *m, struct d64 *d)
 
 /* ---------- Snapshots ---------- */
 
-#define SNAP_MAGIC   "C64SNAP\0"
-#define SNAP_VERSION 1u
-#define SNAP_HEADER  16
+/* Snapshot file (little endian): header of C64_SNAPSHOT_HEADER bytes, then
+ * struct c64 without ROMs and pointers.
+ *   0 magic, 8 state size, 12 format version, 16 layout fingerprint,
+ *   20/24/28 CRC32 of BASIC, KERNAL, CHARGEN, 32 SID model, 33 disk inserted,
+ *   34 disk name (16 bytes, ASCII), 50 disk ID (2), 56 time (64 bit), rest 0.
+ * Version 1: 16-byte header (magic, size, version). */
+#define SNAP_MAGIC     "C64SNAP\0"
+#define SNAP_VERSION   2u
+#define SNAP_HEADER_V1 16
 
 static void put32(uint8_t *p, uint32_t v)
 {
@@ -307,17 +315,63 @@ static uint32_t get32(const uint8_t *p)
     return (uint32_t)p[0] | (uint32_t)p[1] << 8 | (uint32_t)p[2] << 16 | (uint32_t)p[3] << 24;
 }
 
+static void put64(uint8_t *p, int64_t v)
+{
+    put32(p, (uint32_t)((uint64_t)v & 0xFFFFFFFFu));
+    put32(p + 4, (uint32_t)((uint64_t)v >> 32));
+}
+
+static int64_t get64(const uint8_t *p)
+{
+    return (int64_t)((uint64_t)get32(p) | (uint64_t)get32(p + 4) << 32);
+}
+
+uint32_t c64_snapshot_layout(void)
+{
+    const uint32_t v[] = {
+        SNAP_VERSION,
+        (uint32_t)sizeof(c64), (uint32_t)sizeof(cpu6510), (uint32_t)sizeof(vic6569),
+        (uint32_t)sizeof(cia6526), (uint32_t)sizeof(sid6581), (uint32_t)sizeof(sid_voice),
+        (uint32_t)offsetof(c64, ram), (uint32_t)offsetof(c64, basic),
+        (uint32_t)offsetof(c64, kernal), (uint32_t)offsetof(c64, chargen),
+        (uint32_t)offsetof(c64, color), (uint32_t)offsetof(c64, port_ddr),
+        (uint32_t)offsetof(c64, vic), (uint32_t)offsetof(c64, cia1),
+        (uint32_t)offsetof(c64, cia2), (uint32_t)offsetof(c64, sid),
+        (uint32_t)offsetof(c64, keys), (uint32_t)offsetof(c64, joy),
+        (uint32_t)offsetof(c64, tod_acc), (uint32_t)offsetof(c64, cycle),
+        (uint32_t)offsetof(c64, disk), (uint32_t)offsetof(c64, disk_result),
+        (uint32_t)offsetof(sid6581, model), (uint32_t)offsetof(sid6581, buf),
+    };
+    uint32_t h = 2166136261u;                          /* FNV-1a */
+    for (size_t i = 0; i < sizeof v / sizeof v[0]; i++)
+        for (int k = 0; k < 4; k++) h = (h ^ ((v[i] >> (8 * k)) & 0xFF)) * 16777619u;
+    return h;
+}
+
 size_t c64_snapshot_size(void)
 {
-    return SNAP_HEADER + sizeof(c64);
+    return C64_SNAPSHOT_HEADER + sizeof(c64);
 }
 
 int c64_snapshot_save(const c64 *m, uint8_t *out, size_t len)
 {
     if (len < c64_snapshot_size()) return -1;
+    memset(out, 0, C64_SNAPSHOT_HEADER);
     memcpy(out, SNAP_MAGIC, 8);
     put32(out + 8, (uint32_t)sizeof(c64));
     put32(out + 12, SNAP_VERSION);
+    put32(out + 16, c64_snapshot_layout());
+    for (int i = 0; i < 3; i++) put32(out + 20 + 4 * i, c64_rom_crc(m, i));
+    out[32] = m->sid.model;
+    if (m->disk && m->disk->data) {
+        char name[17], id[3];
+        d64_disk_name(m->disk, name);
+        d64_disk_id(m->disk, id);
+        out[33] = 1;
+        memcpy(out + 34, name, strlen(name));
+        memcpy(out + 50, id, 2);
+    }
+    put64(out + 56, (int64_t)time(NULL));
     c64 *copy = (c64 *)malloc(sizeof *copy);
     if (!copy) return -1;
     memcpy(copy, m, sizeof *copy);
@@ -330,19 +384,45 @@ int c64_snapshot_save(const c64 *m, uint8_t *out, size_t len)
     copy->cia1.port_in = NULL; copy->cia1.ctx = NULL;
     copy->cia2.port_in = NULL; copy->cia2.ctx = NULL;
     copy->disk = NULL;
-    memcpy(out + SNAP_HEADER, copy, sizeof *copy);
+    memcpy(out + C64_SNAPSHOT_HEADER, copy, sizeof *copy);
     free(copy);
+    return 0;
+}
+
+int c64_snapshot_info(const uint8_t *in, size_t len, c64_snapinfo *info)
+{
+    memset(info, 0, sizeof *info);
+    info->sid_model = -1;
+    if (len < SNAP_HEADER_V1 || memcmp(in, SNAP_MAGIC, 8) != 0) return -1;
+    uint32_t size = get32(in + 8);
+    info->version = (int)get32(in + 12);
+    if (info->version == 1) {
+        info->compatible = size == sizeof(c64) && len == SNAP_HEADER_V1 + sizeof(c64);
+        return 0;
+    }
+    if (len < C64_SNAPSHOT_HEADER) return 0;
+    info->layout = get32(in + 16);
+    for (int i = 0; i < 3; i++) info->rom_crc[i] = get32(in + 20 + 4 * i);
+    info->sid_model = in[32];
+    info->has_disk = in[33] != 0;
+    memcpy(info->disk_name, in + 34, 16);
+    info->disk_name[16] = 0;
+    memcpy(info->disk_id, in + 50, 2);
+    info->disk_id[2] = 0;
+    info->time = get64(in + 56);
+    info->compatible = info->version == (int)SNAP_VERSION && size == sizeof(c64) &&
+                       info->layout == c64_snapshot_layout() && len == c64_snapshot_size();
     return 0;
 }
 
 int c64_snapshot_load(c64 *m, const uint8_t *in, size_t len)
 {
-    if (len != c64_snapshot_size() || memcmp(in, SNAP_MAGIC, 8) != 0 ||
-        get32(in + 8) != sizeof(c64) || get32(in + 12) != SNAP_VERSION)
-        return -1;
+    c64_snapinfo info;
+    if (c64_snapshot_info(in, len, &info) != 0 || !info.compatible) return -1;
+    size_t off = info.version == 1 ? SNAP_HEADER_V1 : C64_SNAPSHOT_HEADER;
     c64 *s = (c64 *)malloc(sizeof *s);
     if (!s) return -1;
-    memcpy(s, in + SNAP_HEADER, sizeof *s);
+    memcpy(s, in + off, sizeof *s);
     memcpy(s->basic, m->basic, sizeof s->basic);
     memcpy(s->kernal, m->kernal, sizeof s->kernal);
     memcpy(s->chargen, m->chargen, sizeof s->chargen);
@@ -437,6 +517,16 @@ static uint32_t crc32(const uint8_t *p, size_t n)
         for (int k = 0; k < 8; k++) c = (c >> 1) ^ (0xEDB88320u & (0u - (c & 1)));
     }
     return ~c;
+}
+
+uint32_t c64_rom_crc(const c64 *m, int which)
+{
+    switch (which) {
+    case 0: return crc32(m->basic, sizeof m->basic);
+    case 1: return crc32(m->kernal, sizeof m->kernal);
+    case 2: return crc32(m->chargen, sizeof m->chargen);
+    default: return 0;
+    }
 }
 
 static int load_one(const char *dir, const char *const *names, uint8_t *dst, size_t size,

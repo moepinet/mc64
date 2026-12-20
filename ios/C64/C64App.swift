@@ -38,6 +38,9 @@ struct MainView: View {
     @State private var importMode = ImportMode.start
     @State private var askDiskName = false
     @State private var diskName = ""
+    @State private var askSaveName = false
+    @State private var saveName = ""
+    @State private var showSaveGames = false
 
     enum ImportMode { case start, insert, roms }
 
@@ -69,6 +72,24 @@ struct MainView: View {
             Button("Abbrechen", role: .cancel) {}
         } message: {
             Text("SAVE \"NAME\",8 speichert dann darauf.")
+        }
+        .alert("Spiel speichern", isPresented: $askSaveName) {
+            TextField("Name", text: $saveName)
+            Button("Speichern") { emu.saveGame(named: saveName) }
+            Button("Abbrechen", role: .cancel) {}
+        } message: {
+            Text("Der ganze Rechner wird gespeichert, mit einem Bild des Bildschirms.")
+        }
+        .alert(emu.confirmation?.title ?? "", isPresented: Binding(
+            get: { emu.confirmation != nil }, set: { if !$0 { emu.confirmation = nil } }),
+               presenting: emu.confirmation) { c in
+            Button(c.button) { c.action() }
+            Button("Abbrechen", role: .cancel) {}
+        } message: { c in
+            Text(c.text)
+        }
+        .sheet(isPresented: $showSaveGames) {
+            SaveGameList().environmentObject(emu)
         }
     }
 
@@ -211,8 +232,13 @@ struct MainView: View {
                 Button("Voriges Lied", systemImage: "backward") { emu.switchSong(-1) }
             }
             Divider()
-            Button("Spielstand speichern", systemImage: "square.and.arrow.down") { emu.quickSave() }
-            Button("Spielstand laden", systemImage: "square.and.arrow.up") { emu.quickLoad() }
+            Button("Spiel speichern …", systemImage: "square.and.arrow.down.on.square") {
+                saveName = emu.saveName
+                askSaveName = true
+            }
+            Button("Spiel laden …", systemImage: "list.bullet.rectangle") { showSaveGames = true }
+            Button("Schnell speichern", systemImage: "square.and.arrow.down") { emu.quickSave() }
+            Button("Schnell laden", systemImage: "square.and.arrow.up") { emu.quickLoad() }
             Divider()
             Button("Text einsetzen (tippen)", systemImage: "doc.on.clipboard") { emu.paste() }
             Toggle("Joystick am Bildschirm", systemImage: "gamecontroller", isOn: $emu.joystickMode)

@@ -112,11 +112,40 @@ int c64_load_prg(c64 *m, const uint8_t *data, size_t len, uint16_t *start, uint1
  * (OPEN, games' own fast loaders) still see no drive. */
 void c64_attach_disk(c64 *m, struct d64 *d);
 
-/* Snapshot: the entire state except ROMs and disk. Readable only with the
- * same program version (size and version are in the header). */
+/* Snapshot: the entire state except ROMs and disk, after a header of
+ * C64_SNAPSHOT_HEADER bytes with details for checks before loading (format
+ * version, layout of the state, CRC32 of the ROMs, SID chip, disk name and
+ * ID, time). Loadable only if format and layout match this program; version 1
+ * files (16-byte header without details) load if their size still fits. */
+#define C64_SNAPSHOT_HEADER 128
+
+typedef struct c64_snapinfo {
+    int version;            /* format version of the file */
+    int compatible;         /* 1 = this program can load it */
+    uint32_t layout;        /* layout fingerprint stored in the file (0 = unknown) */
+    uint32_t rom_crc[3];    /* BASIC, KERNAL, CHARGEN when saved (0 = unknown) */
+    int sid_model;          /* SID_6581 / SID_8580, -1 = unknown */
+    int has_disk;           /* a disk was inserted when saving */
+    char disk_name[17];     /* its name and ID (ASCII) */
+    char disk_id[3];
+    int64_t time;           /* seconds since 1970, 0 = unknown */
+} c64_snapinfo;
+
 size_t c64_snapshot_size(void);
 int c64_snapshot_save(const c64 *m, uint8_t *out, size_t len);   /* 0 = ok */
 int c64_snapshot_load(c64 *m, const uint8_t *in, size_t len);    /* 0 = ok, -1 = does not fit */
+
+/* Reads the header: 0 = a snapshot (info->compatible says whether it loads),
+ * -1 = not a snapshot */
+int c64_snapshot_info(const uint8_t *in, size_t len, c64_snapinfo *info);
+
+/* Fingerprint of the state layout (sizes and offsets of struct c64 and its
+ * chips). Changes whenever a change to the structs makes old snapshots
+ * unloadable; tests/test_host.c checks it against the expected value. */
+uint32_t c64_snapshot_layout(void);
+
+/* CRC32 of the loaded ROMs: 0 BASIC, 1 KERNAL, 2 CHARGEN */
+uint32_t c64_rom_crc(const c64 *m, int which);
 
 /* Address of the screen memory the VIC-II is currently showing */
 uint16_t c64_screen_addr(const c64 *m);
