@@ -1,4 +1,4 @@
-// C64App.swift – der C64 als iOS-App (SwiftUI).
+// C64App.swift – the C64 as an iOS app (SwiftUI).
 
 import SwiftUI
 import UniformTypeIdentifiers
@@ -50,7 +50,7 @@ struct MainView: View {
         }
         .background(FoldProbe { fold = $0 })
         .onChange(of: fold) { _, f in
-            // in die Laptop-Haltung gewechselt: Tastatur in die untere Hälfte
+            // switched to the laptop posture: keyboard into the lower half
             if let f, f.horizontal, !emu.joystickMode { emu.showKeyboard(true) }
         }
         .background(Color.black)
@@ -72,12 +72,12 @@ struct MainView: View {
         }
     }
 
-    /// Anordnung je nach Gerät und Haltung. Beim iPhone Duo bleibt der Knick
-    /// frei: halb aufgeklappt wie ein Laptop oben das ganze Bild, unten
-    /// Tastenleiste und iPhone-Tastatur (oder der Joystick); wie ein Buch
-    /// links Bild, rechts die Bedienung. Sonst gewinnt die Anordnung mit dem
-    /// größeren Bild. Im Joystick-Modus im Querformat: Knüppel und Feuer
-    /// links und rechts neben dem Bild.
+    /// Layout depending on device and posture. On the iPhone Duo the fold stays
+    /// free: half open like a laptop, the whole picture on top, below it the
+    /// key bar and iPhone keyboard (or the joystick); like a book, the picture
+    /// on the left, the controls on the right. Otherwise the layout with the
+    /// larger picture wins. In joystick mode in landscape: stick and fire
+    /// left and right of the picture.
     @ViewBuilder
     private func layout(in size: CGSize, bottomInset: CGFloat) -> some View {
         let aspect = CGFloat(FrameSource.width) / CGFloat(FrameSource.height)
@@ -90,7 +90,7 @@ struct MainView: View {
         let imageBelow = min(size.width, (size.height - barBelow) * aspect)
 
         if let f = fold, f.horizontal, f.frame.minY > 120 {
-            // Platz zwischen Knick und iPhone-Tastatur bestimmt die Höhe der Bedienung
+            // the space between fold and iPhone keyboard determines the height of the controls
             let keyboard = joy ? 0 : max(0, emu.keyboardHeight - bottomInset)
             let free = size.height - f.frame.maxY - keyboard
             VStack(spacing: 0) {
@@ -129,7 +129,7 @@ struct MainView: View {
                 }
             }
         } else {
-            // Bedienung darunter; bei viel Platz (Hochformat) größer
+            // controls below; larger when there is plenty of space (portrait)
             let spare = size.height - imageBelow / aspect - barBelow
             VStack(spacing: 0) {
                 screenArea
@@ -140,8 +140,8 @@ struct MainView: View {
         }
     }
 
-    /// Querformat mit Joystick: eine Seite Knüppel (mittig), die andere oben
-    /// die Tasten und darunter mittig die beiden Feuerknöpfe
+    /// Landscape with joystick: one side the stick (centered), the other the
+    /// keys on top and the two fire buttons centered below them
     @ViewBuilder
     private func sideColumn(fire: Bool, width: CGFloat, height: CGFloat) -> some View {
         VStack(spacing: 8) {
@@ -245,7 +245,7 @@ struct MainView: View {
     }
 }
 
-/// Erster Start: Der Nutzer bringt seine eigenen ROM-Dateien mit.
+/// First launch: the user brings their own ROM files.
 struct RomSetupView: View {
     @EnvironmentObject var emu: Emulator
     @State private var importing = false

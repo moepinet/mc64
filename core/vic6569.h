@@ -1,14 +1,14 @@
 /*
- * vic6569.h – MOS 6569 VIC-II (PAL), ein Takt pro vic_tick().
+ * vic6569.h – MOS 6569 VIC-II (PAL), one cycle per vic_tick().
  *
- * Nach Christian Bauer, "The MOS 6567/6569 video controller (VIC-II) and
- * its application in the Commodore 64": 63 Takte × 312 Zeilen, 8 Pixel pro
- * Takt. Badlines, Rand-Flipflops, alle Grafikmodi, Sprites mit DMA nach
- * Bauers Regeln, Kollisionen, Raster-IRQ. BA (= CPU anhalten) wird pro Takt
- * berechnet.
+ * After Christian Bauer, "The MOS 6567/6569 video controller (VIC-II) and
+ * its application in the Commodore 64": 63 cycles × 312 lines, 8 pixels per
+ * cycle. Badlines, border flip-flops, all graphics modes, sprites with DMA
+ * following Bauer's rules, collisions, raster IRQ. BA (= halt the CPU) is
+ * computed every cycle.
  *
- * Bildspeicher: 312 Zeilen × 504 Pixel in Taktreihenfolge (Spalte 0 =
- * Takt 1 = X-Koordinate $194). Sichtbarer Ausschnitt: VIC_VIEW_*.
+ * Frame buffer: 312 lines × 504 pixels in cycle order (column 0 =
+ * cycle 1 = X coordinate $194). Visible area: VIC_VIEW_*.
  */
 #ifndef VIC6569_H
 #define VIC6569_H
@@ -19,54 +19,54 @@
 #define VIC_CYCLES       63
 #define VIC_LINE_PIXELS  504
 
-/* üblicher sichtbarer Ausschnitt 384 × 272, Anzeigefenster bei (32, 35) */
+/* usual visible area 384 × 272, display window at (32, 35) */
 #define VIC_VIEW_X0      92
 #define VIC_VIEW_Y0      16
 #define VIC_VIEW_W       384
 #define VIC_VIEW_H       272
 
-/* Speicherzugriff des VIC: 14-Bit-Adresse innerhalb der aktuellen Bank */
+/* VIC memory access: 14-bit address within the current bank */
 typedef uint8_t (*vic_mem_fn)(void *ctx, uint16_t addr14);
 
 typedef struct vic6569 {
-    uint8_t reg[64];        /* Register wie geschrieben */
+    uint8_t reg[64];        /* registers as written */
 
-    uint16_t raster;        /* Rasterzeile 0..311 */
-    uint8_t cycle;          /* Takt in der Zeile 1..63 */
+    uint16_t raster;        /* raster line 0..311 */
+    uint8_t cycle;          /* cycle within the line 1..63 */
     uint16_t raster_cmp;
-    uint8_t raster_match;   /* Vergleich war schon wahr (Flanke) */
+    uint8_t raster_match;   /* comparison was already true (edge) */
     uint8_t irq_latch;      /* $D019 Bits 0-3 */
-    uint8_t irq;            /* IRQ-Ausgang */
+    uint8_t irq;            /* IRQ output */
 
-    /* Videologik */
+    /* video logic */
     uint16_t vc, vcbase;
     uint8_t rc, vmli;
-    uint8_t display;        /* 1 = Display-, 0 = Idle-Zustand */
+    uint8_t display;        /* 1 = display state, 0 = idle state */
     uint8_t badline;
-    uint8_t den_latch;      /* DEN war in Zeile $30 gesetzt */
-    uint16_t matrix[40];    /* Videomatrix-Zeile: Farbe << 8 | Zeichen */
-    uint8_t ba;             /* 1 = BA low, CPU hält bei Lesezugriffen */
+    uint8_t den_latch;      /* DEN was set in line $30 */
+    uint16_t matrix[40];    /* video matrix line: colour << 8 | character */
+    uint8_t ba;             /* 1 = BA low, CPU halts on read accesses */
 
-    /* Rand */
+    /* border */
     uint8_t main_ff, vert_ff;
 
     /* Sprites */
     uint8_t mc[8], mcbase[8], ptr[8];
-    uint8_t exp_ff;         /* Bitmasken je Sprite */
+    uint8_t exp_ff;         /* bit masks, one bit per sprite */
     uint8_t dma;
     uint8_t disp;
-    uint32_t sdata[8];      /* 24 Bit aus den s-Zugriffen */
-    uint32_t shift[8];      /* Schieberegister der laufenden Ausgabe */
-    int16_t spos[8];        /* Ausgabeposition in Pixeln, -1 = wartet */
+    uint32_t sdata[8];      /* 24 bits from the s accesses */
+    uint32_t shift[8];      /* shift register of the current output */
+    int16_t spos[8];        /* output position in pixels, -1 = waiting */
     uint8_t ss_coll, sb_coll;
 
-    /* Grafikdaten der Zeile nach X: Farbe 0-15 oder 16+n = Hintergrund n */
+    /* graphics data of the line by X: colour 0-15 or 16+n = background n */
     uint8_t gfx_col[VIC_LINE_PIXELS];
     uint8_t gfx_fg[VIC_LINE_PIXELS];
 
     uint8_t fb[2][VIC_LINES * VIC_LINE_PIXELS];
-    uint8_t cur;            /* Puffer, in den gerade gezeichnet wird */
-    uint64_t frames;        /* fertige Bilder */
+    uint8_t cur;            /* buffer currently being drawn into */
+    uint64_t frames;        /* completed frames */
 
     vic_mem_fn mem;
     void *ctx;
@@ -76,19 +76,19 @@ typedef struct vic6569 {
 void vic_init(vic6569 *v, vic_mem_fn mem, void *ctx, const uint8_t *color_ram);
 void vic_reset(vic6569 *v);
 
-void vic_tick(vic6569 *v);  /* ein Takt (Phase 1: Zugriffe, Logik, 8 Pixel) */
+void vic_tick(vic6569 *v);  /* one cycle (phase 1: accesses, logic, 8 pixels) */
 
-uint8_t vic_read(vic6569 *v, uint8_t reg);         /* mit Nebenwirkungen */
+uint8_t vic_read(vic6569 *v, uint8_t reg);         /* with side effects */
 uint8_t vic_peek(const vic6569 *v, uint8_t reg);
 void vic_write(vic6569 *v, uint8_t reg, uint8_t val);
 
-/* zuletzt fertiges Bild (VIC_LINES × VIC_LINE_PIXELS Farbnummern) */
+/* most recently completed frame (VIC_LINES × VIC_LINE_PIXELS colour numbers) */
 const uint8_t *vic_frame(const vic6569 *v);
 
-/* Spalte im Bildspeicher für eine X-Koordinate */
+/* column in the frame buffer for an X coordinate */
 int vic_fb_column(int x);
 
-/* Pepto-Palette, RGB */
+/* Pepto palette, RGB */
 extern const uint8_t vic_palette[16][3];
 
 #endif

@@ -1,20 +1,21 @@
 /*
- * vic6569.c – MOS 6569 VIC-II (PAL) nach Christian Bauer.
+ * vic6569.c – MOS 6569 VIC-II (PAL) after Christian Bauer.
  *
- * Ablauf eines Takts (vic_tick):
- *   1. Takt/Zeile weiterschalten, Raster-IRQ (Zeile 0: erst in Takt 2)
- *   2. Badline-Bedingung, Display/Idle, Sprite-Regeln 1-7. Abweichung von
- *      Bauers Regel 7: in Takt 16 endet nur die DMA; die Anzeige endet erst
- *      in Takt 58 (sonst fehlte die 21. Spritezeile rechts von Takt 16).
- *   3. Speicherzugriffe: p/s (Sprites), g (Grafik, Takt 16-55),
- *      c (Videomatrix, Takt 15-54 nur in Badlines)
- *   4. BA berechnen (Badline: Takt 12-54; Sprite n: 3 Takte vor seinem
- *      p-Zugriff bis zum Ende seiner s-Zugriffe)
- *   5. 8 Pixel ausgeben: Rand-Flipflops, Grafik, Sprites, Kollisionen
+ * Sequence of one cycle (vic_tick):
+ *   1. Advance cycle/line, raster IRQ (line 0: only in cycle 2)
+ *   2. Badline condition, display/idle, sprite rules 1-7. Deviation from
+ *      Bauer's rule 7: in cycle 16 only the DMA ends; the display ends only
+ *      in cycle 58 (otherwise the 21st sprite line right of cycle 16 would
+ *      be missing).
+ *   3. Memory accesses: p/s (sprites), g (graphics, cycles 16-55),
+ *      c (video matrix, cycles 15-54, badlines only)
+ *   4. Compute BA (badline: cycles 12-54; sprite n: 3 cycles before its
+ *      p access until the end of its s accesses)
+ *   5. Output 8 pixels: border flip-flops, graphics, sprites, collisions
  *
- * Die g-Zugriffe schreiben ihre 8 Pixel in einen Zeilenpuffer nach X
- * (Spalte c ab X = 24 + 8c + XSCROLL). Hintergrundfarben werden erst bei
- * der Ausgabe aufgelöst, damit Registerwechsel mitten in der Zeile wirken.
+ * The g accesses write their 8 pixels into a line buffer by X
+ * (column c from X = 24 + 8c + XSCROLL). Background colours are resolved
+ * only at output time, so register changes in mid-line take effect.
  */
 #include "vic6569.h"
 
@@ -27,12 +28,12 @@ const uint8_t vic_palette[16][3] = {
     { 0x6C, 0x6C, 0x6C }, { 0x9A, 0xD2, 0x84 }, { 0x6C, 0x5E, 0xB5 }, { 0x95, 0x95, 0x95 },
 };
 
-/* Takt des p-Zugriffs je Sprite (6569) */
+/* cycle of the p access per sprite (6569) */
 static const uint8_t sprite_pcycle[8] = { 58, 60, 62, 1, 3, 5, 7, 9 };
 
-static uint8_t ba_sprite[VIC_CYCLES + 1];   /* Sprites, die in Takt c BA brauchen */
-static int8_t sp_first[VIC_CYCLES + 1];     /* Takt mit p- und erstem s-Zugriff */
-static int8_t sp_second[VIC_CYCLES + 1];    /* Takt mit zweitem und drittem s-Zugriff */
+static uint8_t ba_sprite[VIC_CYCLES + 1];   /* sprites that need BA in cycle c */
+static int8_t sp_first[VIC_CYCLES + 1];     /* cycle with p and first s access */
+static int8_t sp_second[VIC_CYCLES + 1];    /* cycle with second and third s access */
 
 static void init_tables(void)
 {
@@ -65,7 +66,7 @@ static void update_irq(vic6569 *v)
     v->irq = (v->irq_latch & v->reg[0x1A] & 0x0F) != 0;
 }
 
-/* Raster-IRQ bei der Flanke "Zeile == Vergleichswert" */
+/* Raster IRQ on the edge "line == compare value" */
 static void raster_compare(vic6569 *v)
 {
     int match = v->raster == v->raster_cmp;
@@ -78,7 +79,7 @@ static void raster_compare(vic6569 *v)
 
 /* ---------- Sprites ---------- */
 
-static void sprite_dma_check(vic6569 *v)          /* Regel 3, Takt 55 und 56 */
+static void sprite_dma_check(vic6569 *v)          /* rule 3, cycles 55 and 56 */
 {
     for (int n = 0; n < 8; n++) {
         uint8_t bit = (uint8_t)(1 << n);
@@ -97,7 +98,7 @@ static uint8_t s_access(vic6569 *v, int n)
     return d;
 }
 
-/* ---------- Grafik ---------- */
+/* ---------- Graphics ---------- */
 
 static void g_access(vic6569 *v)
 {
@@ -112,10 +113,10 @@ static void g_access(vic6569 *v)
         v->vc = (v->vc + 1) & 0x3FF;
         v->vmli = (v->vmli + 1) & 0x3F;
     } else {
-        addr = ecm ? 0x39FF : 0x3FFF;           /* Idle: c-Daten sind 0 */
+        addr = ecm ? 0x39FF : 0x3FFF;           /* idle: c data is 0 */
     }
     uint8_t g = v->mem(v->ctx, addr);
-    uint8_t cc = (cdata >> 8) & 0x0F;           /* Farb-RAM */
+    uint8_t cc = (cdata >> 8) & 0x0F;           /* colour RAM */
     uint8_t hi = (cdata >> 4) & 0x0F, lo = cdata & 0x0F;
     int mode = ecm << 2 | bmm << 1 | mcm;
     int x0 = 24 + (v->cycle - 16) * 8 + (d016 & 0x07);
@@ -125,9 +126,9 @@ static void g_access(vic6569 *v)
         int pair = (g >> (6 - (i & 6))) & 3;
         uint8_t col, fg;
         switch (mode) {
-        case 0:  /* Standard-Text */
+        case 0:  /* standard text */
             col = bit ? cc : 16; fg = (uint8_t)bit; break;
-        case 1:  /* Multicolor-Text */
+        case 1:  /* multicolour text */
             if (cc & 0x08) {
                 col = pair == 0 ? 16 : pair == 1 ? 17 : pair == 2 ? 18 : (cc & 0x07);
                 fg = pair >= 2;
@@ -135,18 +136,18 @@ static void g_access(vic6569 *v)
                 col = bit ? (cc & 0x07) : 16; fg = (uint8_t)bit;
             }
             break;
-        case 2:  /* Standard-Bitmap */
+        case 2:  /* standard bitmap */
             col = bit ? hi : lo; fg = (uint8_t)bit; break;
-        case 3:  /* Multicolor-Bitmap */
+        case 3:  /* multicolour bitmap */
             col = pair == 0 ? 16 : pair == 1 ? hi : pair == 2 ? lo : cc;
             fg = pair >= 2; break;
-        case 4:  /* ECM-Text */
+        case 4:  /* ECM text */
             col = bit ? cc : (uint8_t)(16 + ((cdata >> 6) & 3)); fg = (uint8_t)bit; break;
-        case 5:  /* ungültig: schwarz, Vordergrund wie Multicolor-Text */
+        case 5:  /* invalid: black, foreground like multicolour text */
             col = 0; fg = (cc & 0x08) ? pair >= 2 : (uint8_t)bit; break;
-        case 6:  /* ungültig: schwarz, wie Bitmap */
+        case 6:  /* invalid: black, like bitmap */
             col = 0; fg = (uint8_t)bit; break;
-        default: /* ungültig: schwarz, wie Multicolor-Bitmap */
+        default: /* invalid: black, like multicolour bitmap */
             col = 0; fg = pair >= 2; break;
         }
         v->gfx_col[x0 + i] = col;
@@ -161,7 +162,7 @@ static void c_access(vic6569 *v)
     v->matrix[v->vmli] = (uint16_t)((v->color_ram[v->vc] & 0x0F) << 8 | ch);
 }
 
-/* ---------- Ausgabe ---------- */
+/* ---------- Output ---------- */
 
 static void output_pixels(vic6569 *v)
 {
@@ -174,7 +175,7 @@ static void output_pixels(vic6569 *v)
     for (int n = 0; n < 8; n++) if (v->spos[n] >= 0) shifting |= (uint8_t)(1 << n);
 
     for (int i = 0; i < 8; i++, x = (x + 1) % VIC_LINE_PIXELS) {
-        /* Rand-Flipflops (Bauer 3.9, Regeln 1, 4, 5, 6) */
+        /* border flip-flops (Bauer 3.9, rules 1, 4, 5, 6) */
         if (x == right) v->main_ff = 1;
         if (x == left) {
             if (v->raster == bottom) v->vert_ff = 1;
@@ -183,7 +184,7 @@ static void output_pixels(vic6569 *v)
         }
 
         uint8_t gc = v->gfx_col[x], fg = v->gfx_fg[x];
-        v->gfx_col[x] = 16;                     /* frei für die nächste Zeile */
+        v->gfx_col[x] = 16;                     /* free for the next line */
         v->gfx_fg[x] = 0;
         uint8_t col = gc >= 16 ? (v->reg[0x21 + gc - 16] & 0x0F) : gc;
 
@@ -221,11 +222,11 @@ static void output_pixels(vic6569 *v)
                 }
             }
             if (hit) {
-                if (hit & (hit - 1)) {                      /* Sprite-Sprite */
+                if (hit & (hit - 1)) {                      /* sprite-sprite */
                     if (!v->ss_coll) { v->irq_latch |= 0x04; update_irq(v); }
                     v->ss_coll |= hit;
                 }
-                if (fg) {                                   /* Sprite-Grafik */
+                if (fg) {                                   /* sprite-graphics */
                     if (!v->sb_coll) { v->irq_latch |= 0x02; update_irq(v); }
                     v->sb_coll |= hit;
                 }
@@ -236,7 +237,7 @@ static void output_pixels(vic6569 *v)
     }
 }
 
-/* ---------- Takt ---------- */
+/* ---------- Cycle ---------- */
 
 void vic_tick(vic6569 *v)
 {
@@ -244,10 +245,10 @@ void vic_tick(vic6569 *v)
         v->cycle = 1;
         if (++v->raster >= VIC_LINES) {
             v->raster = 0;
-            v->cur ^= 1;                        /* fertiges Bild umschalten */
+            v->cur ^= 1;                        /* switch the completed frame */
             v->frames++;
             v->den_latch = 0;
-            v->vcbase = 0;                      /* Bauer: in Zeile 0 */
+            v->vcbase = 0;                      /* Bauer: in line 0 */
         }
         if (v->raster != 0) raster_compare(v);
     } else if (v->cycle == 2 && v->raster == 0) {
@@ -261,7 +262,7 @@ void vic_tick(vic6569 *v)
                  && (v->raster & 7) == (d011 & 7) && v->den_latch;
     if (v->badline) v->display = 1;
 
-    v->exp_ff |= (uint8_t)~v->reg[0x17];         /* Sprite-Regel 1 */
+    v->exp_ff |= (uint8_t)~v->reg[0x17];         /* sprite rule 1 */
 
     switch (c) {
     case 14:
@@ -269,11 +270,11 @@ void vic_tick(vic6569 *v)
         v->vmli = 0;
         if (v->badline) v->rc = 0;
         break;
-    case 15:                                     /* Regel 6 */
+    case 15:                                     /* rule 6 */
         for (int n = 0; n < 8; n++)
             if ((v->dma & v->exp_ff) & (1 << n)) v->mcbase[n] = (v->mcbase[n] + 2) & 0x3F;
         break;
-    case 16:                                     /* Regel 7 */
+    case 16:                                     /* rule 7 */
         for (int n = 0; n < 8; n++) {
             uint8_t bit = (uint8_t)(1 << n);
             if (!(v->dma & bit)) continue;
@@ -282,14 +283,14 @@ void vic_tick(vic6569 *v)
         }
         break;
     case 55:
-        v->exp_ff ^= v->reg[0x17];               /* Regel 2 */
-        sprite_dma_check(v);                     /* Regel 3 */
+        v->exp_ff ^= v->reg[0x17];               /* rule 2 */
+        sprite_dma_check(v);                     /* rule 3 */
         break;
     case 56:
         sprite_dma_check(v);
         break;
     case 58:
-        for (int n = 0; n < 8; n++) {            /* Regel 4 */
+        for (int n = 0; n < 8; n++) {            /* rule 4 */
             uint8_t bit = (uint8_t)(1 << n);
             v->mc[n] = v->mcbase[n];
             if (!(v->dma & bit)) v->disp &= (uint8_t)~bit;
@@ -301,7 +302,7 @@ void vic_tick(vic6569 *v)
         }
         if (v->display) v->rc = (v->rc + 1) & 7;
         break;
-    case 63: {                                   /* Rand-Regeln 2 und 3 */
+    case 63: {                                   /* border rules 2 and 3 */
         int top = (d011 & 0x08) ? 51 : 55, bottom = (d011 & 0x08) ? 251 : 247;
         if (v->raster == bottom) v->vert_ff = 1;
         else if (v->raster == top && (d011 & 0x10)) v->vert_ff = 0;
@@ -311,7 +312,7 @@ void vic_tick(vic6569 *v)
         break;
     }
 
-    /* Speicherzugriffe der Sprites */
+    /* sprite memory accesses */
     int n = sp_first[c];
     if (n >= 0) {
         uint16_t vm = (uint16_t)((v->reg[0x18] & 0xF0) << 6);
@@ -324,7 +325,7 @@ void vic_tick(vic6569 *v)
         v->sdata[n] |= s_access(v, n);
     }
 
-    /* Grafik und Videomatrix */
+    /* graphics and video matrix */
     if (c >= 16 && c <= 55) g_access(v);
     if (v->badline && c >= 15 && c <= 54) c_access(v);
 
@@ -333,7 +334,7 @@ void vic_tick(vic6569 *v)
     output_pixels(v);
 }
 
-/* ---------- Register ---------- */
+/* ---------- Registers ---------- */
 
 uint8_t vic_peek(const vic6569 *v, uint8_t r)
 {
@@ -341,7 +342,7 @@ uint8_t vic_peek(const vic6569 *v, uint8_t r)
     switch (r) {
     case 0x11: return (uint8_t)((v->reg[0x11] & 0x7F) | ((v->raster & 0x100) >> 1));
     case 0x12: return (uint8_t)(v->raster & 0xFF);
-    case 0x13: case 0x14: return 0x00;          /* Lightpen: nicht angeschlossen */
+    case 0x13: case 0x14: return 0x00;          /* light pen: not connected */
     case 0x16: return (uint8_t)(v->reg[0x16] | 0xC0);
     case 0x18: return (uint8_t)(v->reg[0x18] | 0x01);
     case 0x19: return (uint8_t)(v->irq_latch | 0x70 | (v->irq ? 0x80 : 0));
@@ -393,7 +394,7 @@ void vic_write(vic6569 *v, uint8_t r, uint8_t val)
     }
 }
 
-/* ---------- Verwaltung ---------- */
+/* ---------- Management ---------- */
 
 void vic_init(vic6569 *v, vic_mem_fn mem, void *ctx, const uint8_t *color_ram)
 {

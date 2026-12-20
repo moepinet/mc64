@@ -1,8 +1,8 @@
-// Audio.swift – Ton und Takt: Der Audio-Rückruf treibt die Emulation.
+// Audio.swift – sound and timing: the audio callback drives the emulation.
 //
-// AVAudioEngine fragt Samples ab, c64host_render() emuliert genau so lange,
-// bis sie fertig sind. Ohne Tonausgabe (kein Gerät) übernimmt ein Zeitgeber
-// den Takt. Für macOS und iOS.
+// AVAudioEngine requests samples, c64host_render() emulates exactly until
+// they are done. Without audio output (no device) a timer provides
+// the timing. For macOS and iOS.
 
 import AVFoundation
 
@@ -59,7 +59,7 @@ final class EmulatorAudio {
         }
     }
 
-    /// Emulation anhalten (z. B. App im Hintergrund)
+    /// Stop the emulation (e.g. app in the background)
     func pause() {
         guard running else { return }
         running = false
@@ -82,7 +82,7 @@ final class EmulatorAudio {
         }
     }
 
-    // Gerät gewechselt (Kopfhörer, Bildschirm): neu starten
+    // device changed (headphones, display): restart
     private func restart() {
         guard running, timer == nil, !engine.isRunning else { return }
         do {
@@ -107,7 +107,7 @@ final class EmulatorAudio {
             let now = DispatchTime.now().uptimeNanoseconds
             debt += Double(now - last) * rate / 1e9
             last = now
-            if debt > rate { debt = rate / 10 }      // nach einer Pause nicht nachholen
+            if debt > rate { debt = rate / 10 }      // don't catch up after a pause
             let n = Int(debt)
             if n > 0 {
                 debt -= Double(n)
@@ -123,7 +123,7 @@ final class EmulatorAudio {
         observer = nil
         engine.stop()
         if let t = timer {
-            if !running { t.resume() }  // angehaltene Zeitgeber dürfen nicht freigegeben werden
+            if !running { t.resume() }  // suspended timers must not be released
             t.cancel()
         }
         timer = nil

@@ -1,7 +1,7 @@
 /*
- * test_vic.c – VIC-II ohne ROMs: Taktraub durch Badlines und Sprites,
- * Raster-IRQ-Zeitpunkt, Pixel in Text-, Bitmap- und Multicolor-Modus,
- * Rand, XSCROLL, Sprites mit Vergrößerung, Priorität und Kollisionen.
+ * test_vic.c – VIC-II without ROMs: cycle stealing by badlines and sprites,
+ * raster IRQ timing, pixels in text, bitmap and multicolour mode,
+ * border, XSCROLL, sprites with expansion, priority and collisions.
  */
 #include "c64.h"
 
@@ -17,7 +17,7 @@ static void check(const char *what, int ok)
     if (!ok) fails++;
 }
 
-/* Maschine ohne ROMs: nur RAM + I/O ($01 = $35), CPU in einer NOP-Schleife */
+/* Machine without ROMs: RAM + I/O only ($01 = $35), CPU in a NOP loop */
 static void setup(void)
 {
     c64_init(&m);
@@ -27,10 +27,10 @@ static void setup(void)
     m.ram[0x1200] = 0x4C; m.ram[0x1201] = 0x00; m.ram[0x1202] = 0x10;  /* JMP $1000 */
     m.cpu.p |= CPU_FLAG_I;
     cpu_set_pc(&m.cpu, 0x1000);
-    memset(&m.ram[0x0400], 0x00, 1000);                  /* Zeichen 0 */
-    memset(&m.ram[0x2000], 0x00, 0x800);                 /* Zeichensatz in RAM $2000 */
+    memset(&m.ram[0x0400], 0x00, 1000);                  /* character 0 */
+    memset(&m.ram[0x2000], 0x00, 0x800);                 /* character set in RAM $2000 */
     memset(m.color, 0, sizeof m.color);
-    c64_poke(&m, 0xD018, 0x18);                          /* Bildschirm $0400, Zeichen $2000 */
+    c64_poke(&m, 0xD018, 0x18);                          /* screen $0400, characters $2000 */
     c64_poke(&m, 0xD016, 0x08);                          /* CSEL, XSCROLL 0 */
     c64_poke(&m, 0xD011, 0x1B);                          /* DEN, RSEL, YSCROLL 3 */
     c64_poke(&m, 0xD020, 14);
@@ -42,7 +42,7 @@ static void to_frame_start(void)
     while (!(m.vic.raster == 0 && m.vic.cycle == VIC_CYCLES)) c64_tick(&m);
 }
 
-/* BA-Takte in einem ganzen Bild */
+/* BA cycles in a whole frame */
 static int ba_cycles_per_frame(uint64_t *instr)
 {
     to_frame_start();
@@ -71,11 +71,11 @@ int main(void)
 {
     uint64_t on, off;
 
-    /* ---- Taktraub ---- */
+    /* ---- Cycle stealing ---- */
     setup();
     run_frames(1);
     int ba_on = ba_cycles_per_frame(&on);
-    c64_poke(&m, 0xD011, 0x0B);                          /* DEN aus */
+    c64_poke(&m, 0xD011, 0x0B);                          /* DEN off */
     run_frames(1);
     int ba_off = ba_cycles_per_frame(&off);
     long diff = (long)off - (long)on;
@@ -97,7 +97,7 @@ int main(void)
     c64_poke(&m, 0xD012, 100);
     c64_poke(&m, 0xD01A, 0x01);
     to_frame_start();
-    c64_poke(&m, 0xD019, 0x0F);                          /* alte Ereignisse quittieren */
+    c64_poke(&m, 0xD019, 0x0F);                          /* acknowledge old events */
     while (!m.vic.irq) c64_tick(&m);
     check("Raster-IRQ Zeile 100 in Takt 1", m.vic.raster == 100 && m.vic.cycle == 1);
     c64_poke(&m, 0xD019, 0x01);
@@ -106,9 +106,9 @@ int main(void)
     while (!m.vic.irq) c64_tick(&m);
     check("Raster-IRQ Zeile 0 erst in Takt 2", m.vic.raster == 0 && m.vic.cycle == 2);
 
-    /* ---- Text, Rand, XSCROLL ---- */
+    /* ---- Text, border, XSCROLL ---- */
     setup();
-    for (int r = 0; r < 8; r++) m.ram[0x2008 + r] = 0x80;  /* Zeichen 1: linke Spalte */
+    for (int r = 0; r < 8; r++) m.ram[0x2008 + r] = 0x80;  /* character 1: left column */
     m.ram[0x0400] = 1;
     m.color[0] = 7;
     run_frames(2);
@@ -120,14 +120,14 @@ int main(void)
     c64_poke(&m, 0xD016, 0x0B);                          /* XSCROLL 3 */
     run_frames(2);
     check("XSCROLL 3 verschiebt um 3 Pixel", px(27, 51) == 7 && px(24, 51) == 6);
-    c64_poke(&m, 0xD016, 0x00);                          /* 38 Spalten */
-    c64_poke(&m, 0xD011, 0x13);                          /* 24 Zeilen */
+    c64_poke(&m, 0xD016, 0x00);                          /* 38 columns */
+    c64_poke(&m, 0xD011, 0x13);                          /* 24 rows */
     run_frames(2);
     check("38 Spalten / 24 Zeilen: breiterer Rand",
           px(30, 100) == 14 && px(31, 100) == 6 && px(335, 100) == 14 && px(100, 54) == 14
           && px(100, 55) == 6);
 
-    /* ---- Bitmap und Multicolor ---- */
+    /* ---- Bitmap and multicolour ---- */
     setup();
     c64_poke(&m, 0xD011, 0x3B);                          /* BMM */
     m.ram[0x2000] = 0x80;
@@ -144,7 +144,7 @@ int main(void)
 
     /* ---- Sprites ---- */
     setup();
-    m.ram[0x07F8] = 0x0F;                                /* Daten bei $03C0 */
+    m.ram[0x07F8] = 0x0F;                                /* data at $03C0 */
     memset(&m.ram[0x03C0], 0, 63);
     for (int r = 0; r < 21; r++) m.ram[0x03C0 + 3 * r] = 0xC0;
     c64_poke(&m, 0xD000, 100);
@@ -155,21 +155,21 @@ int main(void)
     check("Sprite: erste Zeile eine Rasterzeile unter Y",
           px(100, 100) == 6 && px(100, 101) == 1 && px(101, 101) == 1 && px(102, 101) == 6);
     check("Sprite: 21 Zeilen hoch", px(100, 121) == 1 && px(100, 122) == 6);
-    c64_poke(&m, 0xD01D, 0x01);                          /* X doppelt */
-    c64_poke(&m, 0xD017, 0x01);                          /* Y doppelt */
+    c64_poke(&m, 0xD01D, 0x01);                          /* X doubled */
+    c64_poke(&m, 0xD017, 0x01);                          /* Y doubled */
     run_frames(2);
     check("Sprite vergrößert: 4 Pixel breit, 42 Zeilen hoch",
           px(103, 101) == 1 && px(104, 101) == 6 && px(100, 142) == 1 && px(100, 143) == 6);
 
-    /* Priorität und Kollision mit Text */
+    /* priority and collision with text */
     setup();
-    for (int r = 0; r < 8; r++) m.ram[0x2008 + r] = 0xFF;  /* Zeichen 1: voll */
+    for (int r = 0; r < 8; r++) m.ram[0x2008 + r] = 0xFF;  /* character 1: solid */
     m.ram[0x0400] = 1;
     m.color[0] = 7;
     m.ram[0x07F8] = 0x0F;
     for (int r = 0; r < 21; r++) m.ram[0x03C0 + 3 * r] = 0x80;
     c64_poke(&m, 0xD000, 24);
-    c64_poke(&m, 0xD001, 50);                            /* erste Zeile 51 */
+    c64_poke(&m, 0xD001, 50);                            /* first line 51 */
     c64_poke(&m, 0xD027, 1);
     c64_poke(&m, 0xD015, 0x01);
     run_frames(2);
@@ -178,11 +178,11 @@ int main(void)
           (vic_peek(&m.vic, 0x1F) & 1) && (vic_peek(&m.vic, 0x19) & 0x02));
     vic_read(&m.vic, 0x1F);
     check("Lesen von $D01F löscht", vic_peek(&m.vic, 0x1F) == 0);
-    c64_poke(&m, 0xD01B, 0x01);                          /* hinter dem Text */
+    c64_poke(&m, 0xD01B, 0x01);                          /* behind the text */
     run_frames(2);
     check("Sprite hinter dem Text", px(24, 51) == 7);
 
-    /* Sprite-Sprite-Kollision */
+    /* sprite-sprite collision */
     m.ram[0x07F9] = 0x0F;
     c64_poke(&m, 0xD002, 24);
     c64_poke(&m, 0xD003, 50);

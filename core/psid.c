@@ -1,5 +1,5 @@
 /*
- * psid.c – SID-Musikdateien abspielen, siehe psid.h.
+ * psid.c – play SID music files, see psid.h.
  */
 #include "psid.h"
 
@@ -32,7 +32,7 @@ int psid_parse(const uint8_t *data, size_t len, psid_info *info)
     unsigned load = be16(data + 8);
     const uint8_t *body = data + off;
     size_t blen = len - off;
-    if (load == 0) {                    /* Ladeadresse steht vor den Daten */
+    if (load == 0) {                    /* load address precedes the data */
         load = (unsigned)(body[0] | body[1] << 8);
         blen -= 2;
     }
@@ -54,8 +54,8 @@ int psid_parse(const uint8_t *data, size_t len, psid_info *info)
     return 0;
 }
 
-/* Wert für $01, damit die Routine an addr sichtbar ist (I/O bleibt an,
- * außer die Routine liegt selbst unter dem I/O-Bereich) */
+/* Value for $01 so that the routine at addr is visible (I/O stays on,
+ * unless the routine itself lies under the I/O area) */
 static uint8_t bank_for(uint16_t addr)
 {
     if (addr < 0xA000) return 0x37;
@@ -75,12 +75,12 @@ int c64_play_psid(c64 *m, const uint8_t *data, size_t len, int song)
     if (psid_parse(data, len, &info) != 0 || info.basic) return -1;
     if (song < 1 || song > info.songs) song = info.start_song;
 
-    /* Daten direkt ins RAM, auch unter die ROMs */
+    /* data straight into RAM, also under the ROMs */
     unsigned off = be16(data + 6);
     const uint8_t *body = data + off + (be16(data + 8) == 0 ? 2 : 0);
     memcpy(&m->ram[info.load], body, (size_t)(info.end - info.load));
 
-    /* Platz für den Treiber (höchstens 96 Byte) */
+    /* room for the driver (at most 96 bytes) */
     enum { DRIVER_LEN = 96 };
     unsigned drv = 0;
     if (info.version >= 2 && off >= 0x7C && data[0x78] != 0 && data[0x78] != 0xFF && data[0x79] >= 1)
@@ -92,7 +92,7 @@ int c64_play_psid(c64 *m, const uint8_t *data, size_t len, int song)
 
     int bit = song - 1 < 32 ? song - 1 : 31;
     int cia = info.rsid || ((info.speed >> bit) & 1);
-    int own_irq = info.rsid || info.play == 0;      /* Lied richtet seinen Interrupt selbst ein */
+    int own_irq = info.rsid || info.play == 0;      /* song sets up its own interrupt */
 
     uint8_t code[DRIVER_LEN];
     unsigned n = 0;
@@ -101,20 +101,20 @@ int c64_play_psid(c64 *m, const uint8_t *data, size_t len, int song)
     B(0x78);                                        /* SEI */
     if (!own_irq) {
         if (!cia) {
-            B(0xA9); B(0x7F); B(0x8D); W(0xDC0D);   /* CIA1-Interrupts aus */
+            B(0xA9); B(0x7F); B(0x8D); W(0xDC0D);   /* CIA1 interrupts off */
             B(0xAD); W(0xDC0D);
         }
-        unsigned irq_lo = n + 1, irq_hi;            /* Adresse von irq unten einsetzen */
+        unsigned irq_lo = n + 1, irq_hi;            /* fill in the address of irq below */
         B(0xA9); B(0x00); B(0x8D); W(0x0314);
         irq_hi = n + 1;
         B(0xA9); B(0x00); B(0x8D); W(0x0315);
         if (!cia) {
-            B(0xA9); B(0x00); B(0x8D); W(0xD012);   /* Raster-IRQ in Zeile 0, 50 Hz */
+            B(0xA9); B(0x00); B(0x8D); W(0xD012);   /* raster IRQ in line 0, 50 Hz */
             B(0xA9); B(0x01); B(0x8D); W(0xD01A);
             B(0x8D); W(0xD019);
         }
         B(0xA9); B(bank_for(info.init)); B(0x85); B(0x01);
-        B(0xA9); B(song - 1);                       /* LDA #Lied */
+        B(0xA9); B(song - 1);                       /* LDA #song */
         B(0x20); W(info.init);                      /* JSR init */
         B(0xA9); B(0x37); B(0x85); B(0x01);
         B(0x58);                                    /* CLI */
@@ -123,12 +123,12 @@ int c64_play_psid(c64 *m, const uint8_t *data, size_t len, int song)
         unsigned irq = drv + n;
         code[irq_lo] = (uint8_t)(irq & 0xFF);
         code[irq_hi] = (uint8_t)(irq >> 8);
-        if (cia) { B(0xAD); W(0xDC0D); }            /* CIA quittieren */
-        else { B(0xA9); B(0x01); B(0x8D); W(0xD019); }  /* Raster quittieren */
+        if (cia) { B(0xAD); W(0xDC0D); }            /* acknowledge CIA */
+        else { B(0xA9); B(0x01); B(0x8D); W(0xD019); }  /* acknowledge raster */
         B(0xA9); B(bank_for(info.play)); B(0x85); B(0x01);
         B(0x20); W(info.play);                      /* JSR play */
         B(0xA9); B(0x37); B(0x85); B(0x01);
-        B(0x4C); W(0xEA81);                         /* Register zurück, RTI */
+        B(0x4C); W(0xEA81);                         /* restore registers, RTI */
     } else {
         B(0xA9); B(bank_for(info.init)); B(0x85); B(0x01);
         B(0xA9); B(song - 1);
@@ -142,7 +142,7 @@ int c64_play_psid(c64 *m, const uint8_t *data, size_t len, int song)
 #undef W
     memcpy(&m->ram[drv], code, n);
 
-    /* SID stumm, Raster-IRQ quittieren, dann den Treiber anspringen */
+    /* silence SID, acknowledge raster IRQ, then jump to the driver */
     for (uint8_t r = 0; r < 0x19; r++) sid_write(&m->sid, r, 0);
     m->vic.irq_latch = 0;
     c64_poke(m, 0x0000, 0x2F);

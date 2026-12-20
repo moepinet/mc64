@@ -1,6 +1,6 @@
 /*
- * test_cia.c – prüft das CIA-Modell: Timerperiode, Startverzögerung,
- * One-Shot, Interrupts, Kaskade, TOD-Uhr mit Latch und Alarm, PB6.
+ * test_cia.c – checks the CIA model: timer period, start delay,
+ * one-shot, interrupts, cascade, TOD clock with latch and alarm, PB6.
  */
 #include "cia6526.h"
 
@@ -15,7 +15,7 @@ static void check(const char *what, int ok)
     if (!ok) fails++;
 }
 
-/* Takte bis zum nächsten Unterlauf von Timer A (höchstens max) */
+/* Cycles until the next underflow of timer A (at most max) */
 static int ticks_to_underflow(cia_timer *t, int max)
 {
     for (int n = 1; n <= max; n++) {
@@ -27,7 +27,7 @@ static int ticks_to_underflow(cia_timer *t, int max)
 
 int main(void)
 {
-    /* 1. Periode Latch+1 */
+    /* 1. Period latch+1 */
     cia_init(&c, NULL, NULL);
     cia_write(&c, 0x4, 10);
     cia_write(&c, 0x5, 0);
@@ -37,10 +37,10 @@ int main(void)
     int p2 = ticks_to_underflow(&c.ta, 100);
     check("Timer A, Latch 10: Periode 11 Takte", p1 == 11 && p2 == 11);
 
-    /* 2. Startverzögerung: erstes Zählen 2 Takte nach dem Schreiben */
+    /* 2. Start delay: first count 2 cycles after the write */
     cia_init(&c, NULL, NULL);
     cia_write(&c, 0x4, 0x00);
-    cia_write(&c, 0x5, 0x01);                 /* steht: lädt $0100 */
+    cia_write(&c, 0x5, 0x01);                 /* stopped: loads $0100 */
     cia_tick(&c); cia_tick(&c);
     int loaded = c.ta.counter == 0x0100;
     cia_write(&c, 0xE, 0x01);
@@ -60,7 +60,7 @@ int main(void)
     check("One-Shot: ein Unterlauf, dann Stopp mit Latchwert",
           under == 1 && !(c.ta.cr & 0x01) && c.ta.counter == 5);
 
-    /* 4. Interrupt einen Takt nach dem Unterlauf, Lesen löscht */
+    /* 4. Interrupt one cycle after the underflow, reading clears it */
     cia_init(&c, NULL, NULL);
     cia_write(&c, 0x4, 3);
     cia_write(&c, 0x5, 0);
@@ -74,7 +74,7 @@ int main(void)
     check("IRQ 1 Takt nach Unterlauf, ICR = $81, Lesen löscht",
           !irq_at && irq_after && icr == 0x81 && !c.irq && cia_read(&c, 0xD) == 0x00);
 
-    /* 5. gesperrter Interrupt: Bit gesetzt, kein IRQ */
+    /* 5. Masked interrupt: bit set, no IRQ */
     cia_init(&c, NULL, NULL);
     cia_write(&c, 0x4, 3);
     cia_write(&c, 0x5, 0);
@@ -83,18 +83,18 @@ int main(void)
     cia_tick(&c);
     check("gesperrter Interrupt: ICR-Bit ohne IRQ", !c.irq && cia_peek(&c, 0xD) == 0x01);
 
-    /* 6. Kaskade: Timer B zählt Unterläufe von Timer A */
+    /* 6. Cascade: timer B counts underflows of timer A */
     cia_init(&c, NULL, NULL);
-    cia_write(&c, 0x4, 3);  cia_write(&c, 0x5, 0);     /* A: alle 4 Takte */
-    cia_write(&c, 0x6, 2);  cia_write(&c, 0x7, 0);     /* B: alle 3 A-Unterläufe */
-    cia_write(&c, 0xF, 0x51);                          /* START + LOAD + A-Unterläufe */
+    cia_write(&c, 0x4, 3);  cia_write(&c, 0x5, 0);     /* A: every 4 cycles */
+    cia_write(&c, 0x6, 2);  cia_write(&c, 0x7, 0);     /* B: every 3 A underflows */
+    cia_write(&c, 0xF, 0x51);                          /* START + LOAD + A underflows */
     cia_write(&c, 0xE, 0x11);
     ticks_to_underflow(&c.tb, 200);
     int pb1 = ticks_to_underflow(&c.tb, 200);
     int pb2 = ticks_to_underflow(&c.tb, 200);
     check("Kaskade: Timer B alle 3 x 4 = 12 Takte", pb1 == 12 && pb2 == 12);
 
-    /* 7. TOD mit 50-Hz-Impulsen, Latch beim Lesen der Stunden */
+    /* 7. TOD with 50 Hz pulses, latch when reading the hours */
     cia_init(&c, NULL, NULL);
     cia_write(&c, 0xE, 0x80);                 /* 50 Hz */
     cia_write(&c, 0xB, 0x01); cia_write(&c, 0xA, 0x00);
@@ -103,15 +103,15 @@ int main(void)
     int tenth = cia_read(&c, 0x8) == 1;
     for (int i = 0; i < 45; i++) cia_tod_pulse(&c);
     int sec = cia_read(&c, 0x9) == 0x01 && cia_read(&c, 0x8) == 0;
-    cia_read(&c, 0xB);                        /* friert ein */
+    cia_read(&c, 0xB);                        /* freezes */
     for (int i = 0; i < 5; i++) cia_tod_pulse(&c);
-    int latched = cia_read(&c, 0x8) == 0;     /* alter Wert, gibt frei */
+    int latched = cia_read(&c, 0x8) == 0;     /* old value, releases */
     int released = cia_read(&c, 0x8) == 1;
     check("TOD: 1/10 s nach 5 Impulsen, 1 s nach 50", tenth && sec);
     check("TOD: Lesen der Stunden friert bis zu den Zehnteln ein", latched && released);
 
     /* 8. Alarm */
-    cia_write(&c, 0xF, 0x80);                 /* Schreiben setzt den Alarm */
+    cia_write(&c, 0xF, 0x80);                 /* writing sets the alarm */
     cia_write(&c, 0xB, 0x01); cia_write(&c, 0xA, 0x00);
     cia_write(&c, 0x9, 0x02); cia_write(&c, 0x8, 0x00);
     cia_write(&c, 0xF, 0x00);
@@ -120,7 +120,7 @@ int main(void)
     cia_tick(&c);
     check("TOD-Alarm löst IRQ aus", c.irq && (cia_peek(&c, 0xD) & 0x04));
 
-    /* 9. Stundenwechsel 11:59:59.9 AM -> 12:00:00.0 PM */
+    /* 9. Hour rollover 11:59:59.9 AM -> 12:00:00.0 PM */
     cia_init(&c, NULL, NULL);
     cia_write(&c, 0xE, 0x80);
     cia_write(&c, 0xB, 0x11); cia_write(&c, 0xA, 0x59);
@@ -130,7 +130,7 @@ int main(void)
           cia_read(&c, 0xB) == 0x92 && cia_read(&c, 0xA) == 0 && cia_read(&c, 0x9) == 0
           && cia_read(&c, 0x8) == 0);
 
-    /* 10. Timer A kippt PB6 */
+    /* 10. Timer A toggles PB6 */
     cia_init(&c, NULL, NULL);
     cia_write(&c, 0x4, 4); cia_write(&c, 0x5, 0);
     cia_write(&c, 0xE, 0x17);                 /* START + PBON + TOGGLE + LOAD */

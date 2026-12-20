@@ -1,6 +1,6 @@
 /*
- * png.c – PNG schreiben ohne Bibliotheken (Deflate nur "stored", also
- * unkomprimiert; ein Bild 384 × 272 hat damit gut 300 KB).
+ * png.c – write PNG without libraries (deflate only "stored", i.e.
+ * uncompressed; a 384 × 272 image is thus a good 300 KB).
  */
 #include "png.h"
 
@@ -53,7 +53,7 @@ int png_write_rgb(const char *path, int w, int h, const uint8_t *rgb)
     uint8_t *raw = malloc(raw_len), *z = malloc(z_len);
     if (!raw || !z) { free(raw); free(z); return -1; }
 
-    for (int y = 0; y < h; y++) {               /* Filter 0 pro Zeile */
+    for (int y = 0; y < h; y++) {               /* filter 0 per line */
         uint8_t *row = raw + (size_t)y * (1 + (size_t)w * 3);
         row[0] = 0;
         memcpy(row + 1, rgb + (size_t)y * w * 3, (size_t)w * 3);

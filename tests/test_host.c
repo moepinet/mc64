@@ -1,7 +1,7 @@
 /*
- * test_host.c – Oberflächen-Schicht c64host ohne Fenster: Takt über die
- * Samples, Tasten mit Mindestdauer, SHIFT-Regeln, Einfügen, .prg, RESTORE,
- * Bild und Ton. Braucht die ROMs in roms/ (sonst übersprungen).
+ * test_host.c – host layer c64host without a window: clock via the
+ * samples, keys with minimum duration, SHIFT rules, paste, .prg, RESTORE,
+ * picture and sound. Needs the ROMs in roms/ (otherwise skipped).
  */
 #include <math.h>
 #include <stddef.h>
@@ -28,7 +28,7 @@ static void check(int ok, const char *what)
     }
 }
 
-/* Sekunden emulieren, Ton in buf (falls angegeben) */
+/* Emulate seconds, sound into buf (if given) */
 static void run(double seconds, float *buf)
 {
     int n = (int)(seconds * C64_SAMPLE_RATE);
@@ -47,15 +47,15 @@ static int on_screen(const char *s)
     return strstr(screen, s) != NULL;
 }
 
-/* Taste mit Kennung id drücken und sofort loslassen (beides in der
- * Warteschlange, bevor die Emulation weiterläuft) */
+/* Press the key with id and release it right away (both in the queue
+ * before the emulation continues) */
 static void tap(int id, int key)
 {
     c64host_key(h, id, key, 1);
     c64host_key(h, id, key, 0);
 }
 
-/* wie die Fenster-Oberfläche: Zeichen -> Taste mit SHIFT-Regel */
+/* like the window host layer: character -> key with SHIFT rule */
 static int key_for(char ch)
 {
     int k = c64_ascii_key((unsigned char)ch);
@@ -63,7 +63,7 @@ static int key_for(char ch)
     return (k & C64_SHIFTED) ? k : k | C64HOST_NOSHIFT;
 }
 
-/* Text einfügen und so lange laufen lassen, bis er getippt ist */
+/* Paste text and run until it has been typed */
 static void typed(const char *s)
 {
     c64host_paste(h, s);
@@ -85,7 +85,7 @@ int main(void)
         return 0;
     }
 
-    /* ROM-Art nach Inhalt */
+    /* ROM kind by content */
     {
         static const struct { const char *file; int kind; } roms[] = {
             { "roms/basic.rom", C64_ROM_BASIC }, { "roms/kernal.rom", C64_ROM_KERNAL },
@@ -105,7 +105,7 @@ int main(void)
         check(ok && tested >= 3, "ROM-Art nach Inhalt erkannt");
     }
 
-    /* Start bis READY. über den Ton-Takt */
+    /* Start up to READY. via the audio clock */
     int tenths = 0;
     while (!c64host_ready(h) && tenths < 100) { run(0.1, NULL); tenths++; }
     check(c64host_ready(h), "READY. nach dem Start");
@@ -116,7 +116,7 @@ int main(void)
     snprintf(what, sizeof what, "1 s Ton = 50 Bilder (%llu)", (unsigned long long)df);
     check(df >= 49 && df <= 51, what);
 
-    /* Bild: Rand hellblau (14), Hintergrund blau (6) */
+    /* Frame: border light blue (14), background blue (6) */
     uint64_t seq = 0;
     const uint8_t *px = c64host_frame(h, &seq);
     check(seq > 0 && memcmp(px, vic_palette[14], 3) == 0, "Bild: Rand hellblau");
@@ -127,12 +127,12 @@ int main(void)
     c64host_frame(h, &seq2);
     check(seq2 >= seq + 4, "Bild: neue Bilder kommen nach");
 
-    /* alle Tasten auf einmal in die Warteschlange, mit doppelter 1 */
+    /* all keys at once into the queue, with a doubled 1 */
     type_fast("print 11*11\r");
     run(1.5, NULL);
     check(on_screen(" 121"), "schnelles Tippen, doppelte Taste (11*11 = 121)");
 
-    /* SHIFT gehalten, "/" unterdrückt SHIFT (deutsche Tastatur) */
+    /* SHIFT held, "/" suppresses SHIFT (German keyboard) */
     type_fast("print 8");
     c64host_shift(h, 1);
     tap(200, C64K_SLASH | C64HOST_NOSHIFT);
@@ -141,12 +141,12 @@ int main(void)
     run(1.5, NULL);
     check(on_screen(" 4 "), "SHIFT + / ergibt / (8/2 = 4)");
 
-    /* erzwungenes SHIFT: Anführungszeichen */
+    /* forced SHIFT: quotation marks */
     type_fast("print \"ok\"\r");
     run(1.5, NULL);
     check(on_screen("\nOK "), "\" mit erzwungenem SHIFT");
 
-    /* SHIFT des Rechners bei Buchstaben: in Großschrift ein Grafikzeichen */
+    /* the computer's SHIFT with letters: a graphics character in uppercase mode */
     type_fast("print \"");
     c64host_shift(h, 1);
     tap(201, C64K_A);
@@ -155,19 +155,19 @@ int main(void)
     run(1.5, NULL);
     check(on_screen("\n~ "), "SHIFT + A ergibt Grafikzeichen");
 
-    /* Einfügen */
+    /* Paste */
     check(c64host_paste(h, "print 6*7\r\n") == 10, "Einfügen nimmt 10 Tasten an");
     run(1.5, NULL);
     check(on_screen(" 42 "), "Einfügen tippt (6*7 = 42)");
 
-    /* RUN/STOP über eine Taste */
+    /* RUN/STOP via a key */
     c64host_paste(h, "10 goto 10\nrun\n");
     run(1.5, NULL);
     tap(300, C64K_RUNSTOP);
     run(0.5, NULL);
     check(on_screen("BREAK IN 10"), "RUN/STOP hält das Programm an");
 
-    /* RUN/STOP + RESTORE: Warmstart, Bildschirm leer */
+    /* RUN/STOP + RESTORE: warm start, screen empty */
     c64host_paste(h, "run\n");
     run(1.0, NULL);
     c64host_key(h, 301, C64K_RUNSTOP, 1);
@@ -179,7 +179,7 @@ int main(void)
     run(0.5, NULL);
     check(on_screen("READY.") && !on_screen("BREAK"), "RUN/STOP + RESTORE: Warmstart");
 
-    /* .prg mit RUN: 10 PRINT "PRG OK" */
+    /* .prg with RUN: 10 PRINT "PRG OK" */
     static const uint8_t prg[] = {
         0x01, 0x08, 0x10, 0x08, 0x0A, 0x00, 0x99, 0x20, 0x22,
         'P', 'R', 'G', ' ', 'O', 'K', 0x22, 0x00, 0x00, 0x00
@@ -189,10 +189,10 @@ int main(void)
     run(1.5, NULL);
     check(on_screen("\nPRG OK"), ".prg geladen und gestartet");
 
-    /* Ton: Rechteck 440 Hz aus BASIC */
+    /* Sound: 440 Hz square wave from BASIC */
     c64host_paste(h, "s=54272:poke s+24,15:poke s+5,0:poke s+6,240\n"
                      "poke s+1,29:poke s,69:poke s+3,8:poke s+4,65\n");
-    run(7.0, NULL);             /* 91 Tasten à 60 ms */
+    run(7.0, NULL);             /* 91 keys at 60 ms each */
     static float snd[C64_SAMPLE_RATE / 2];
     run(0.5, snd);
     double sum = 0;
@@ -205,7 +205,7 @@ int main(void)
     snprintf(what, sizeof what, "Ton: RMS %.3f, %d Hz", rms, cross);
     check(rms > 0.05 && cross >= 420 && cross <= 460, what);
 
-    /* Fokusverlust: alle Tasten los */
+    /* Focus loss: all keys released */
     c64host_key(h, 400, C64K_A, 1);
     c64host_shift(h, 1);
     run(0.1, NULL);
@@ -215,7 +215,7 @@ int main(void)
     run(1.5, NULL);
     check(on_screen("\n 9 "), "nach Fokusverlust hängt keine Taste");
 
-    /* Diskette: SAVE, LOAD, VERIFY, Verzeichnis, Fehler */
+    /* Disk: SAVE, LOAD, VERIFY, directory, errors */
     typed("\r");
     check(c64host_new_disk(h, "test") == 0, "leere Diskette eingelegt");
     char dname[20];
@@ -239,7 +239,7 @@ int main(void)
     typed("load \"fehlt\",8\n");
     check(on_screen("?FILE NOT FOUND"), "fehlende Datei: ?FILE NOT FOUND");
 
-    /* Autostart von Diskette: LOAD"*",8,1 und RUN */
+    /* Autostart from disk: LOAD"*",8,1 and RUN */
     d64 disk = { 0 };
     d64_format(&disk, "AUTO", "42");
     d64_save(&disk, (const uint8_t *)"START", 5, prg, sizeof prg);
@@ -255,8 +255,8 @@ int main(void)
     typed("load \"x\",8\n");
     check(on_screen("?DEVICE NOT PRESENT"), "ohne Diskette: ?DEVICE NOT PRESENT");
 
-    /* Joystick in Port 2 ($DC00). Wie am echten C64 stört ein gedrückter
-     * Joystick 2 das Tippen; daher erst das Programm, dann der Joystick. */
+    /* Joystick in port 2 ($DC00). As on a real C64, a pressed joystick 2
+     * disturbs typing; so first the program, then the joystick. */
     typed("new\n10 j=peek(56320) and 31:if j=31 goto 10\n20 print j\nrun\n");
     c64host_joystick(h, 2, C64_JOY_FIRE | C64_JOY_LEFT);
     run(0.5, NULL);
@@ -266,7 +266,7 @@ int main(void)
     typed("print peek(56320) and 31\n");
     check(on_screen("\n 31 "), "Joystick 2 los: 31");
 
-    /* Spielstand */
+    /* Snapshot */
     typed("a=42\n");
     size_t slen = 0;
     uint8_t *snap = c64host_snapshot_save(h, &slen);
@@ -284,46 +284,46 @@ int main(void)
     check(on_screen("\n 42 "), "Variable wie beim Speichern (A = 42)");
     free(snap);
 
-    /* SID-Musikdatei: Init mit Liednummer, Play 50-mal pro Sekunde, Ton */
+    /* SID music file: init with song number, play 50 times per second, sound */
     {
         static uint8_t sidf[0x7C + 0x50];
         int ok = 1;
         for (int pass = 0; pass < 2; pass++) {
-            unsigned base = pass == 0 ? 0x1000 : 0xE000;    /* zweites Lied unter dem KERNAL */
+            unsigned base = pass == 0 ? 0x1000 : 0xE000;    /* second song under the KERNAL */
             memset(sidf, 0, sizeof sidf);
             memcpy(sidf, "PSID", 4);
-            sidf[5] = 2; sidf[7] = 0x7C;                    /* Version 2, Daten ab $7C */
-            sidf[8] = (uint8_t)(base >> 8);                 /* Ladeadresse */
-            sidf[10] = (uint8_t)(base >> 8);                /* Init = Ladeadresse */
+            sidf[5] = 2; sidf[7] = 0x7C;                    /* version 2, data from $7C */
+            sidf[8] = (uint8_t)(base >> 8);                 /* load address */
+            sidf[10] = (uint8_t)(base >> 8);                /* init = load address */
             sidf[12] = (uint8_t)(base >> 8); sidf[13] = 0x40;   /* Play = +$40 */
-            sidf[15] = 3; sidf[17] = 2;                     /* 3 Lieder, Start mit 2 */
+            sidf[15] = 3; sidf[17] = 2;                     /* 3 songs, start with 2 */
             memcpy(sidf + 0x16, "Testlied", 8);
             uint8_t hi = (uint8_t)(base >> 8);
             const uint8_t init[] = {
-                0x8D, 0x01, (uint8_t)(hi + 1),              /* STA base+$101 (Lied) */
-                0xA9, 0x0F, 0x8D, 0x18, 0xD4,               /* Lautstärke 15 */
+                0x8D, 0x01, (uint8_t)(hi + 1),              /* STA base+$101 (song) */
+                0xA9, 0x0F, 0x8D, 0x18, 0xD4,               /* volume 15 */
                 0xA9, 0x45, 0x8D, 0x00, 0xD4, 0xA9, 0x1D, 0x8D, 0x01, 0xD4,   /* 440 Hz */
                 0xA9, 0x00, 0x8D, 0x05, 0xD4, 0xA9, 0xF0, 0x8D, 0x06, 0xD4,
-                0xA9, 0x08, 0x8D, 0x03, 0xD4, 0xA9, 0x41, 0x8D, 0x04, 0xD4,   /* Rechteck, Gate */
-                0xA9, 0x00, 0x8D, 0x00, (uint8_t)(hi + 1),  /* Zähler = 0 */
+                0xA9, 0x08, 0x8D, 0x03, 0xD4, 0xA9, 0x41, 0x8D, 0x04, 0xD4,   /* square wave, gate */
+                0xA9, 0x00, 0x8D, 0x00, (uint8_t)(hi + 1),  /* counter = 0 */
                 0x60
             };
             memcpy(sidf + 0x7C, init, sizeof init);
-            sidf[0x7C + 0x40] = 0xEE; sidf[0x7C + 0x41] = 0x00; sidf[0x7C + 0x42] = (uint8_t)(hi + 1); /* INC Zähler */
+            sidf[0x7C + 0x40] = 0xEE; sidf[0x7C + 0x41] = 0x00; sidf[0x7C + 0x42] = (uint8_t)(hi + 1); /* INC counter */
             sidf[0x7C + 0x43] = 0x60;
             ok &= c64host_play_sid(h, sidf, 0x7C + 0x44, 0) == 0;
             int tenths = 0;
             while (c64host_ram(h, (uint16_t)(base + 0x101)) != 1 && tenths < 60) { run(0.1, NULL); tenths++; }
-            ok &= c64host_ram(h, (uint16_t)(base + 0x101)) == 1;        /* Startlied 2 -> A = 1 */
+            ok &= c64host_ram(h, (uint16_t)(base + 0x101)) == 1;        /* start song 2 -> A = 1 */
             uint8_t c0 = c64host_ram(h, (uint16_t)(base + 0x100));
             run(1.5, NULL);
-            run(0.5, snd);                                          /* zusammen 2 s */
+            run(0.5, snd);                                          /* 2 s in total */
             int calls = (uint8_t)(c64host_ram(h, (uint16_t)(base + 0x100)) - c0);
-            int cr = 0;                                             /* Nulldurchgänge in 0,5 s = Hz */
+            int cr = 0;                                             /* zero crossings in 0.5 s = Hz */
             for (int i = 1; i < C64_SAMPLE_RATE / 2; i++) if ((snd[i - 1] < 0) != (snd[i] < 0)) cr++;
             snprintf(what, sizeof what, "SID-Datei bei $%04X: Play %d-mal in 2 s, %d Hz", base, calls, cr);
             check(calls >= 98 && calls <= 102 && cr >= 420 && cr <= 460, what);
-            c64host_play_sid(h, sidf, 0x7C + 0x44, 3);              /* Liedwechsel sofort */
+            c64host_play_sid(h, sidf, 0x7C + 0x44, 3);              /* song change immediately */
             run(0.1, NULL);
             ok &= c64host_ram(h, (uint16_t)(base + 0x101)) == 2;
         }

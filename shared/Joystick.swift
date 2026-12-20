@@ -1,7 +1,7 @@
-// Joystick.swift – Joystick über Pfeiltasten (+ ⌥ als Feuer), ein Gamepad
-// (GameController: Xbox, PlayStation, MFi) oder den Knüppel am Bildschirm
-// (iPhone). Alle wirken auf denselben Port, wählbar 1 oder 2 (die meisten
-// Spiele nutzen Port 2).
+// Joystick.swift – joystick via arrow keys (+ ⌥ as fire), a gamepad
+// (GameController: Xbox, PlayStation, MFi) or the on-screen stick
+// (iPhone). All act on the same port, selectable 1 or 2 (most
+// games use port 2).
 
 import GameController
 
@@ -9,8 +9,8 @@ final class JoystickInput {
     private let host: OpaquePointer
     private var keyBits: Int32 = 0
     private var padBits: Int32 = 0
-    private var touchBits: Int32 = 0        // Joystick am Bildschirm (iPhone)
-    private var autoBits: Int32 = 0         // Dauerfeuer
+    private var touchBits: Int32 = 0        // on-screen joystick (iPhone)
+    private var autoBits: Int32 = 0         // autofire
     private var autoTimer: DispatchSourceTimer?
     private var observers: [NSObjectProtocol] = []
 
@@ -25,7 +25,7 @@ final class JoystickInput {
         }
     }
 
-    /// Pfeiltasten und ⌥ steuern den Joystick statt der Tastatur
+    /// Arrow keys and ⌥ control the joystick instead of the keyboard
     var keyboardEnabled = false {
         didSet {
             keyBits = 0
@@ -33,7 +33,7 @@ final class JoystickInput {
         }
     }
 
-    /// Name des ersten Gamepads oder nil
+    /// Name of the first gamepad or nil
     var controllerName: String? { GCController.controllers().first?.vendorName }
 
     init(host: OpaquePointer) {
@@ -61,7 +61,7 @@ final class JoystickInput {
         send()
     }
 
-    /// Richtung des Knüppels am Bildschirm (ohne Feuer)
+    /// Direction of the on-screen stick (without fire)
     func setTouchDirection(_ bits: Int32) {
         touchBits = (touchBits & JoystickInput.fire) | (bits & ~JoystickInput.fire)
         send()
@@ -77,7 +77,7 @@ final class JoystickInput {
         setAutofire(false)
     }
 
-    /// Dauerfeuer: Feuer etwa 8-mal pro Sekunde drücken und loslassen
+    /// Autofire: press and release fire about 8 times per second
     func setAutofire(_ on: Bool) {
         autoTimer?.cancel()
         autoTimer = nil

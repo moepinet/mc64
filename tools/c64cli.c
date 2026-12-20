@@ -1,25 +1,25 @@
 /*
- * c64cli.c – der C64 auf der Kommandozeile (ohne Grafik).
+ * c64cli.c – the C64 on the command line (no graphics).
  *
- *   c64cli [-r romdir] [-d disk.d64] [-p datei.prg] [-t text] [-s sekunden] [-o bild.png]
- *          [-w ton.wav] [-i]
+ *   c64cli [-r romdir] [-d disk.d64] [-p file.prg] [-t text] [-s seconds] [-o image.png]
+ *          [-w sound.wav] [-i]
  *
- *   -r  Verzeichnis mit basic, kernal, chargen (Vorgabe: roms)
- *   -d  Diskette in Laufwerk 8 (LOAD/SAVE; die Datei selbst bleibt unverändert)
- *   -S  SID-Musikdatei (.sid) abspielen, -n Liednummer (Vorgabe: Startlied);
- *       mit -s Sekunden und -w als WAV speichern
- *   -p  .prg nach dem Start direkt in den Speicher laden
- *   -t  Text tippen, sobald READY. da ist; \n = RETURN, \e = RUN/STOP,
- *       \w = 1 s warten
- *   -s  ohne -t/-p/-i: so lange laufen; mit -t: danach noch so lange
- *   -w  den Ton als WAV speichern (16 Bit, mono, 44,1 kHz)
- *   -o  am Ende das letzte fertige Bild als PNG speichern (384 × 272)
- *   -m  SID-Chip 6581 (Vorgabe) oder 8580
- *   -i  interaktiv in Echtzeit im Terminal (Esc = RUN/STOP,
- *       Strg-R = RESTORE, Pfeiltasten = Cursor, F1-F4 = F1/F3/F5/F7,
- *       Strg-C = Ende)
+ *   -r  directory with basic, kernal, chargen (default: roms)
+ *   -d  disk in drive 8 (LOAD/SAVE; the file itself stays unchanged)
+ *   -S  play a SID music file (.sid), -n song number (default: start song);
+ *       with -s seconds and -w save as WAV
+ *   -p  load a .prg directly into memory after start
+ *   -t  type text as soon as READY. appears; \n = RETURN, \e = RUN/STOP,
+ *       \w = wait 1 s
+ *   -s  without -t/-p/-i: run this long; with -t: keep running this long afterwards
+ *   -w  save the sound as WAV (16 bit, mono, 44.1 kHz)
+ *   -o  at the end save the last completed frame as PNG (384 × 272)
+ *   -m  SID chip 6581 (default) or 8580
+ *   -i  interactive in real time in the terminal (Esc = RUN/STOP,
+ *       Ctrl-R = RESTORE, arrow keys = cursor, F1-F4 = F1/F3/F5/F7,
+ *       Ctrl-C = quit)
  *
- * Am Ende wird der Bildschirmspeicher als Text ausgegeben.
+ * At the end the screen memory is printed as text.
  */
 #include "c64.h"
 #include "c64keys.h"
@@ -40,9 +40,9 @@
 static c64 machine;
 static c64_typer typer;
 
-/* ---------- Bildschirm ---------- */
+/* ---------- Screen ---------- */
 
-/* Bildschirmcode -> UTF-8 */
+/* screen code -> UTF-8 */
 static const char *screen_char(uint8_t code, int lowercase, char buf[2])
 {
     code &= 0x7F;
@@ -70,7 +70,7 @@ static const char *screen_char(uint8_t code, int lowercase, char buf[2])
     case 0x5D: return "│";
     case 0x60: return " ";
     case 0x66: return "▒";
-    default:   return "·";   /* übrige Grafikzeichen */
+    default:   return "·";   /* remaining graphics characters */
     }
 }
 
@@ -109,7 +109,7 @@ static void print_screen(const c64 *m, int ansi)
     printf("+----------------------------------------+\n");
 }
 
-/* ---------- Ton als WAV ---------- */
+/* ---------- Sound as WAV ---------- */
 
 static FILE *wav;
 static uint32_t wav_samples;
@@ -170,7 +170,7 @@ static int save_png(const char *path)
     return 0;
 }
 
-/* ---------- interaktiv ---------- */
+/* ---------- interactive ---------- */
 
 static struct termios saved_tio;
 static int raw_active;
@@ -215,28 +215,28 @@ static double now_s(void)
     return (double)ts.tv_sec + ts.tv_nsec / 1e9;
 }
 
-/* Eingabe lesen; gibt 0 zurück, wenn beendet werden soll. */
+/* Read input; returns 0 if the program should quit. */
 static int handle_input(int *restore_frames)
 {
     unsigned char buf[64];
     ssize_t n = read(STDIN_FILENO, buf, sizeof buf);
     for (ssize_t i = 0; i < n; i++) {
         unsigned char ch = buf[i];
-        if (ch == 0x03) return 0;                       /* Strg-C */
-        if (ch == 0x12) {                               /* Strg-R */
+        if (ch == 0x03) return 0;                       /* Ctrl-C */
+        if (ch == 0x12) {                               /* Ctrl-R */
             c64_restore(&machine, 1);
             *restore_frames = 2;
             continue;
         }
         if (ch == 0x1B && i + 1 < n && (buf[i + 1] == '[' || buf[i + 1] == 'O')) {
-            /* Steuerfolge: ESC [ Zahl ; Zahl Endzeichen */
+            /* control sequence: ESC [ number ; number final-char */
             ssize_t j = i + 2;
             int num = 0, key = -1;
             while (j < n && ((buf[j] >= '0' && buf[j] <= '9') || buf[j] == ';')) {
                 if (buf[j] == ';') num = 0; else num = num * 10 + (buf[j] - '0');
                 j++;
             }
-            if (j >= n) break;                          /* unvollständig */
+            if (j >= n) break;                          /* incomplete */
             i = j;
             switch (buf[j]) {
             case 'A': key = C64K_CRSR_DOWN | C64_SHIFTED; break;
@@ -244,7 +244,7 @@ static int handle_input(int *restore_frames)
             case 'C': key = C64K_CRSR_RIGHT; break;
             case 'D': key = C64K_CRSR_RIGHT | C64_SHIFTED; break;
             case 'H': key = C64K_HOME; break;
-            case 'F': key = C64K_HOME | C64_SHIFTED; break;   /* Ende = CLR */
+            case 'F': key = C64K_HOME | C64_SHIFTED; break;   /* End = CLR */
             case 'P': key = C64K_F1; break;
             case 'Q': key = C64K_F3; break;
             case 'R': key = C64K_F5; break;
@@ -253,7 +253,7 @@ static int handle_input(int *restore_frames)
                 switch (num) {
                 case 1: case 7: key = C64K_HOME; break;
                 case 4: case 8: key = C64K_HOME | C64_SHIFTED; break;
-                case 2: key = C64K_DEL | C64_SHIFTED; break;      /* Einfg = INST */
+                case 2: key = C64K_DEL | C64_SHIFTED; break;      /* Ins = INST */
                 case 3: key = C64K_DEL; break;
                 case 11: key = C64K_F1; break;
                 case 12: key = C64K_F3; break;
@@ -267,7 +267,7 @@ static int handle_input(int *restore_frames)
             if (key >= 0) typer_push_key(&typer, key);
             continue;
         }
-        if (ch == 0x1B) {                               /* Esc allein */
+        if (ch == 0x1B) {                               /* Esc alone */
             typer_push_key(&typer, C64K_RUNSTOP);
             continue;
         }
@@ -307,15 +307,15 @@ static void interactive(void)
             struct timespec ts = { (time_t)wait, (long)((wait - (time_t)wait) * 1e9) };
             nanosleep(&ts, NULL);
         } else if (wait < -0.2) {
-            next = now_s();                              /* zu weit hinterher */
+            next = now_s();                              /* too far behind */
         }
     }
     raw_off();
 }
 
-/* ---------- Hauptprogramm ---------- */
+/* ---------- Main program ---------- */
 
-/* "\n", "\r" und "\\" im Text von -t auflösen */
+/* resolve "\n", "\r" and "\\" in the -t text */
 static void unescape(const char *in, char *out, size_t outlen)
 {
     size_t o = 0;

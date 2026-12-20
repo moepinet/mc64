@@ -1,10 +1,10 @@
-// KeyMap.swift – Zeichen -> C64-Taste, für Mac-Tastatur, iPhone-Tastatur
-// und Bluetooth-Tastatur.
+// KeyMap.swift – character -> C64 key, for the Mac keyboard, iPhone keyboard
+// and Bluetooth keyboard.
 //
-// Was die eigene Tastatur erzeugt, erscheint auch am C64: "/" kommt auf der
-// deutschen Tastatur mit SHIFT+7, am C64 ohne SHIFT. Darum gilt bei Zeichen
-// das C64-SHIFT des Zeichens (erzwungen oder unterdrückt), nur bei
-// Buchstaben und Leertaste das SHIFT des Rechners.
+// Whatever the host keyboard produces also appears on the C64: "/" comes with SHIFT+7 on the
+// German keyboard, without SHIFT on the C64. So for characters the
+// C64 SHIFT of the character applies (forced or suppressed), only for
+// letters and space the host's SHIFT.
 
 enum C64KeyMap {
     static let forceShift = Int32(C64_SHIFTED)
@@ -12,7 +12,7 @@ enum C64KeyMap {
 
     static func key(_ code: Int) -> Int32 { Int32(code) }
 
-    /// C64-Taste (mit Zusätzen) für ein Zeichen, -1 = keine
+    /// C64 key (with modifiers) for a character, -1 = none
     static func key(for scalar: Unicode.Scalar) -> Int32 {
         switch scalar.value {
         case 0xA3: return key(C64K_POUND) | noShift            // £
@@ -27,7 +27,7 @@ enum C64KeyMap {
         let k = c64_ascii_key(Int32(v))
         if k < 0 { return -1 }
         let letterOrSpace = (v >= 65 && v <= 90) || (v >= 97 && v <= 122) || v == 32
-        if letterOrSpace { return k }                          // SHIFT des Rechners gilt
+        if letterOrSpace { return k }                          // host's SHIFT applies
         return (k & forceShift) != 0 ? k : k | noShift
     }
 }

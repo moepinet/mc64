@@ -37,7 +37,7 @@ $(B)/test_host: tests/test_host.c $(CORE) $(HDRS) | $(B)
 $(B)/test_d64: tests/test_d64.c core/d64.c core/d64.h | $(B)
 	$(CC) $(CFLAGS) -Icore -o $@ tests/test_d64.c core/d64.c
 
-# macOS-Fenster: nur Command Line Tools (clang, swiftc), kein Xcode
+# macOS window: Command Line Tools only (clang, swiftc), no Xcode
 MACMIN   = 14.0
 ARCH    := $(shell uname -m)
 MACOBJ   = $(B)/mac-obj
@@ -59,8 +59,8 @@ $(MACAPP): $(SWIFTSRC) mac/bridge.h mac/Info.plist $(MACOBJS)
 	cp mac/Info.plist $@/Contents/Info.plist
 	codesign --force --sign - $@
 
-# öffnet kurz ein Fenster, tippt über Tastenereignisse und prüft die Ausgabe;
-# dann von einer Testdiskette laden, starten, speichern und das Zurückschreiben prüfen
+# briefly opens a window, types via key events and checks the output;
+# then loads from a test disk, runs, saves and checks the write-back
 mactest: mac $(B)/test_d64 $(B)/c64cli
 	$(MACAPP)/Contents/MacOS/C64 --selftest $(B)/fenster.png
 	$(B)/test_d64 $(B)/test.d64
@@ -69,7 +69,7 @@ mactest: mac $(B)/test_d64 $(B)/c64cli
 	$(B)/c64cli -d $(B)/test.d64 -t 'LOAD"$$",8\nLIST\n' 2>/dev/null | grep -q '"NEU"'
 	@echo "mactest: alles in Ordnung"
 
-# iOS-App (Xcode auf diesem Mac, auch wenn xcode-select auf die Command Line Tools zeigt)
+# iOS app (Xcode on this Mac, even if xcode-select points to the Command Line Tools)
 XCODE    = DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer xcodebuild
 IOSFLAGS = -project ios/C64.xcodeproj -scheme C64 -derivedDataPath $(B)/ios
 

@@ -1,13 +1,13 @@
 /*
- * c64.c – Speicher und Banking des C64 (PAL), ROM-Laden.
+ * c64.c – C64 (PAL) memory and banking, ROM loading.
  *
- * Banking ohne Modul (EXROM = GAME = 1), Leitungen vom Prozessorport $01:
- *   $A000-$BFFF  BASIC, wenn LORAM und HIRAM
- *   $D000-$DFFF  I/O (CHAREN = 1) oder Zeichensatz (CHAREN = 0),
- *                wenn LORAM oder HIRAM; sonst RAM
- *   $E000-$FFFF  KERNAL, wenn HIRAM
- * Schreibzugriffe gehen immer ins RAM, außer auf sichtbares I/O.
- * Eingänge des Ports ziehen Widerstände auf 1.
+ * Banking without a cartridge (EXROM = GAME = 1), lines from processor port $01:
+ *   $A000-$BFFF  BASIC, if LORAM and HIRAM
+ *   $D000-$DFFF  I/O (CHAREN = 1) or character set (CHAREN = 0),
+ *                if LORAM or HIRAM; otherwise RAM
+ *   $E000-$FFFF  KERNAL, if HIRAM
+ * Writes always go to RAM, except to visible I/O.
+ * Port inputs are pulled up to 1 by resistors.
  */
 #include "c64.h"
 
@@ -17,7 +17,7 @@
 
 #include "d64.h"
 
-/* ---------- Prozessorport ---------- */
+/* ---------- Processor port ---------- */
 
 static void port_update(c64 *m)
 {
@@ -26,14 +26,14 @@ static void port_update(c64 *m)
 
 static uint8_t port_read(const c64 *m)
 {
-    /* Eingänge: Bits 0-2 hochgezogen, Bit 4 (Kassettentaste) = 1 = keine Taste */
+    /* Inputs: bits 0-2 pulled up, bit 4 (cassette switch) = 1 = no key pressed */
     return (uint8_t)((m->port_data & m->port_ddr) | ((uint8_t)~m->port_ddr & 0x17));
 }
 
-/* ---------- Speicher aus Sicht des VIC-II ---------- */
+/* ---------- Memory as seen by the VIC-II ---------- */
 
-/* Bank von CIA2 PA0/PA1 (invertiert); in den Banks 0 und 2 liegt bei
- * $1000-$1FFF das Zeichen-ROM. Der VIC sieht sonst immer RAM. */
+/* Bank from CIA2 PA0/PA1 (inverted); in banks 0 and 2 the character ROM
+ * sits at $1000-$1FFF. Otherwise the VIC always sees RAM. */
 static uint8_t vic_mem(void *ctx, uint16_t a14)
 {
     const c64 *m = ctx;
@@ -42,7 +42,7 @@ static uint8_t vic_mem(void *ctx, uint16_t a14)
     return m->ram[bank | (a14 & 0x3FFF)];
 }
 
-/* ---------- I/O-Bereich $D000-$DFFF ---------- */
+/* ---------- I/O area $D000-$DFFF ---------- */
 
 static uint8_t io_read(const c64 *m, uint16_t a)
 {
@@ -58,7 +58,7 @@ static uint8_t io_read(const c64 *m, uint16_t a)
     case 0xD:
         return cia_peek(&m->cia2, a & 0x0F);
     default:
-        return 0xFF;                                /* I/O 1/2: offen */
+        return 0xFF;                                /* I/O 1/2: open */
     }
 }
 
@@ -120,7 +120,7 @@ static void bus_write(void *ctx, uint16_t a, uint8_t v)
     if (a <= 0x0001) {
         if (a == 0) m->port_ddr = v; else m->port_data = v;
         port_update(m);
-        m->ram[a] = v;     /* das RAM darunter bekommt den Wert ebenfalls */
+        m->ram[a] = v;     /* the RAM underneath receives the value as well */
         return;
     }
     if ((a >> 12) == 0xD && (m->bank & 0x03) && (m->bank & 0x04)) {
@@ -143,11 +143,11 @@ uint8_t c64_peek(const c64 *m, uint16_t a)
     return bus_read((void *)m, a);
 }
 
-/* ---------- Ports der CIAs ---------- */
+/* ---------- CIA ports ---------- */
 
-/* CIA1: Tastaturmatrix zwischen PA (Spalten) und PB (Zeilen),
- * Joystick 2 an PA, Joystick 1 an PB. Eine gedrückte Taste verbindet ihre
- * Spalten- und Zeilenleitung: ist eine davon 0, sind beide 0. */
+/* CIA1: keyboard matrix between PA (columns) and PB (rows),
+ * joystick 2 on PA, joystick 1 on PB. A pressed key connects its
+ * column and row line: if one of them is 0, both are 0. */
 static uint8_t cia1_port(void *ctx, int port, uint8_t pa, uint8_t pb)
 {
     const c64 *m = ctx;
@@ -166,9 +166,9 @@ static uint8_t cia1_port(void *ctx, int port, uint8_t pa, uint8_t pb)
     return (uint8_t)(ext & ~m->joy[port == 0 ? 1 : 0]);
 }
 
-/* CIA2: serieller Bus. Ausgänge PA3-5 gehen invertiert auf den Bus,
- * PA6 (CLK IN) und PA7 (DATA IN) lesen die Leitungen. Ohne Geräte zieht
- * nur der C64 selbst die Leitungen auf 0. */
+/* CIA2: serial bus. Outputs PA3-5 go to the bus inverted,
+ * PA6 (CLK IN) and PA7 (DATA IN) read the lines. Without devices only
+ * the C64 itself pulls the lines to 0. */
 static uint8_t cia2_port(void *ctx, int port, uint8_t pa, uint8_t pb)
 {
     (void)ctx; (void)pb;
@@ -176,7 +176,7 @@ static uint8_t cia2_port(void *ctx, int port, uint8_t pa, uint8_t pb)
     return (uint8_t)(0x3F | ((pa & 0x10) ? 0 : 0x40) | ((pa & 0x20) ? 0 : 0x80));
 }
 
-/* ---------- Maschine ---------- */
+/* ---------- Machine ---------- */
 
 void c64_init(c64 *m)
 {
@@ -186,13 +186,13 @@ void c64_init(c64 *m)
 
 void c64_reset(c64 *m)
 {
-    /* Einschaltmuster des RAMs: abwechselnd 64 Byte $00 und $FF */
+    /* RAM power-on pattern: alternating 64 bytes of $00 and $FF */
     for (unsigned i = 0; i < sizeof m->ram; i++) m->ram[i] = (i & 0x40) ? 0xFF : 0x00;
     memset(m->color, 0, sizeof m->color);
     vic_init(&m->vic, vic_mem, m, m->color);
     cia_init(&m->cia1, cia1_port, m);
     cia_init(&m->cia2, cia2_port, m);
-    uint8_t sid_model = m->sid.model;                      /* Chipwahl übersteht den Reset */
+    uint8_t sid_model = m->sid.model;                      /* chip selection survives the reset */
     sid_init(&m->sid, C64_PAL_HZ, C64_SAMPLE_RATE);
     sid_set_model(&m->sid, sid_model);
     memset(m->keys, 0, sizeof m->keys);
@@ -204,9 +204,9 @@ void c64_reset(c64 *m)
     cpu_init(&m->cpu, bus_read, bus_write, m);
 }
 
-/* ---------- Laufwerk 8: LOAD und SAVE über das KERNAL ---------- */
+/* ---------- Drive 8: LOAD and SAVE via the KERNAL ---------- */
 
-/* Ruft eine KERNAL-Routine auf, die mit RTS nach return_to zurückkehrt */
+/* Calls a KERNAL routine that returns to return_to with RTS */
 static void kernal_call(c64 *m, uint16_t routine, uint16_t return_to)
 {
     uint16_t r = (uint16_t)(return_to - 1);
@@ -223,7 +223,7 @@ static int file_name(const c64 *m, uint8_t *name)
     return len;
 }
 
-/* bei $F4C4: "SEARCHING FOR" steht schon da, $B9 = Sekundäradresse */
+/* at $F4C4: "SEARCHING FOR" is already shown, $B9 = secondary address */
 static void trap_load(c64 *m)
 {
     uint8_t name[256];
@@ -244,7 +244,7 @@ static void trap_load(c64 *m)
     uint16_t addr = m->ram[0xB9] == 0 ? (uint16_t)(m->ram[0xC3] | m->ram[0xC4] << 8)
                                       : (uint16_t)(data[0] | data[1] << 8);
     int verify = m->ram[0x93] != 0;
-    uint8_t status = 0x40;                      /* Dateiende */
+    uint8_t status = 0x40;                      /* end of file */
     for (size_t i = 2; i < n; i++, addr++) {
         if (!verify) c64_poke(m, addr, data[i]);
         else if (c64_peek(m, addr) != data[i]) status |= 0x10;
@@ -253,10 +253,10 @@ static void trap_load(c64 *m)
     m->ram[0xAE] = (uint8_t)(addr & 0xFF);
     m->ram[0xAF] = (uint8_t)(addr >> 8);
     m->ram[0x90] = status;
-    kernal_call(m, 0xF5D2, 0xF5A9);             /* "LOADING", dann CLC, LDX $AE, LDY $AF, RTS */
+    kernal_call(m, 0xF5D2, 0xF5A9);             /* "LOADING", then CLC, LDX $AE, LDY $AF, RTS */
 }
 
-/* bei $F605: Start in $C1/$C2, Ende (exklusiv) in $AE/$AF */
+/* at $F605: start in $C1/$C2, end (exclusive) in $AE/$AF */
 static void trap_save(c64 *m)
 {
     uint8_t name[256];
@@ -274,7 +274,7 @@ static void trap_save(c64 *m)
         free(buf);
     }
     m->ram[0x90] = 0;
-    kernal_call(m, 0xF68F, 0xF657);             /* "SAVING name", dann CLC, RTS */
+    kernal_call(m, 0xF68F, 0xF657);             /* "SAVING name", then CLC, RTS */
 }
 
 static void disk_trap(c64 *m)
@@ -291,7 +291,7 @@ void c64_attach_disk(c64 *m, struct d64 *d)
     m->disk = d;
 }
 
-/* ---------- Spielstände ---------- */
+/* ---------- Snapshots ---------- */
 
 #define SNAP_MAGIC   "C64SNAP\0"
 #define SNAP_VERSION 1u
@@ -321,7 +321,7 @@ int c64_snapshot_save(const c64 *m, uint8_t *out, size_t len)
     c64 *copy = (c64 *)malloc(sizeof *copy);
     if (!copy) return -1;
     memcpy(copy, m, sizeof *copy);
-    /* keine ROMs (Urheberrecht) und keine Zeiger in die Datei */
+    /* no ROMs (copyright) and no pointers into the file */
     memset(copy->basic, 0, sizeof copy->basic);
     memset(copy->kernal, 0, sizeof copy->kernal);
     memset(copy->chargen, 0, sizeof copy->chargen);
@@ -358,15 +358,15 @@ int c64_snapshot_load(c64 *m, const uint8_t *in, size_t len)
 
 void c64_tick(c64 *m)
 {
-    vic_tick(&m->vic);                 /* Phase 1: VIC-Zugriffe, BA */
+    vic_tick(&m->vic);                 /* phase 1: VIC accesses, BA */
     m->cpu.rdy = !m->vic.ba;
     if (m->disk && (m->cpu.pc == 0xF4C4 || m->cpu.pc == 0xF605)) disk_trap(m);
-    cpu_step(&m->cpu);                 /* Phase 2: CPU */
+    cpu_step(&m->cpu);                 /* phase 2: CPU */
     cia_tick(&m->cia1);
     cia_tick(&m->cia2);
     sid_tick(&m->sid);
     m->tod_acc += 50;
-    if (m->tod_acc >= C64_PAL_HZ) {          /* 50-Hz-Netzfrequenz */
+    if (m->tod_acc >= C64_PAL_HZ) {          /* 50 Hz mains frequency */
         m->tod_acc -= C64_PAL_HZ;
         cia_tod_pulse(&m->cia1);
         cia_tod_pulse(&m->cia2);
@@ -403,13 +403,13 @@ int c64_load_prg(c64 *m, const uint8_t *data, size_t len, uint16_t *start, uint1
     if (e > 0x10000) return -1;
     memcpy(&m->ram[s], data + 2, len - 2);
     if (s == (uint32_t)(m->ram[0x2B] | m->ram[0x2C] << 8)) {
-        /* Ende des Programms = Beginn der Variablen (VARTAB, ARYTAB, STREND) */
+        /* End of program = start of variables (VARTAB, ARYTAB, STREND) */
         for (int p = 0x2D; p <= 0x31; p += 2) {
             m->ram[p] = (uint8_t)(e & 0xFF);
             m->ram[p + 1] = (uint8_t)(e >> 8);
         }
     }
-    m->ram[0xAE] = (uint8_t)(e & 0xFF);       /* Ende des Ladens, wie KERNAL */
+    m->ram[0xAE] = (uint8_t)(e & 0xFF);       /* end of load, like the KERNAL */
     m->ram[0xAF] = (uint8_t)(e >> 8);
     if (start) *start = (uint16_t)s;
     if (end) *end = (uint16_t)e;

@@ -1,5 +1,5 @@
 /*
- * c64host.c – der C64 für eine Oberfläche, siehe c64host.h.
+ * c64host.c – the C64 for a host layer, see c64host.h.
  */
 #include "c64host.h"
 
@@ -15,8 +15,8 @@
 #define HOST_QUEUE   512
 #define HOST_HELD    16
 #define HOST_PIXELS  (C64HOST_W * C64HOST_H)
-#define HOLD_FRAMES  2      /* Taste mindestens so lange gedrückt */
-#define GAP_FRAMES   1      /* danach so lange frei */
+#define HOLD_FRAMES  2      /* key stays pressed at least this long */
+#define GAP_FRAMES   1      /* then released for this long */
 
 enum { EV_KEY, EV_SHIFT, EV_RESTORE };
 
@@ -28,39 +28,39 @@ struct c64host {
     c64_typer typer;
     pthread_mutex_t lock;
 
-    host_event q[HOST_QUEUE];       /* Ereignisse der Oberfläche */
+    host_event q[HOST_QUEUE];       /* events from the host layer */
     int qhead, qtail;
 
-    held_key held[HOST_HELD];       /* gedrückte Tasten des Rechners */
+    held_key held[HOST_HELD];       /* keys held on the computer */
     int nheld;
     int host_shift;
-    uint8_t matrix[8];              /* davon gesetzte Matrixbits */
-    uint64_t key_free[64];          /* Taste ab diesem Bild wieder frei */
+    uint8_t matrix[8];              /* matrix bits set by them */
+    uint64_t key_free[64];          /* key is free again from this frame */
     int restore_down;
     uint64_t restore_frame;
 
-    uint8_t *prg;                   /* wartendes Programm */
+    uint8_t *prg;                   /* waiting program */
     size_t prg_len;
     int prg_run;
-    const char *autostart;          /* nach READY. tippen */
-    uint8_t *sid;                   /* SID-Musikdatei */
+    const char *autostart;          /* type after READY. */
+    uint8_t *sid;                   /* SID music file */
     size_t sid_len;
     int sid_song, sid_pending, sid_playing;
 
-    d64 disk;                       /* Diskette in Laufwerk 8 */
+    d64 disk;                       /* disk in drive 8 */
     int joy[2];
 
     uint64_t frame, vic_frames;
     int ready_seen;
 
-    /* Dreifachpuffer: work schreibt die Emulation, front liest die Oberfläche */
+    /* Triple buffer: the emulation writes work, the host layer reads front */
     uint8_t *work, *ready, *front;
     uint64_t seq, ready_seq, front_seq;
     uint8_t pal[16][4];
     uint8_t pixels[3][HOST_PIXELS * 4];
 };
 
-/* ---------- Tasten ---------- */
+/* ---------- Keys ---------- */
 
 static void update_matrix(c64host *h)
 {
@@ -90,8 +90,8 @@ static int find_held(const c64host *h, int id)
     return -1;
 }
 
-/* Arbeitet die Warteschlange ab, solange die Zeitregeln es erlauben.
- * Ein Ereignis, das warten muss, hält alle späteren auf. */
+/* Works through the queue as long as the timing rules allow it.
+ * An event that has to wait holds back all later ones. */
 static void process_events(c64host *h)
 {
     while (h->qhead != h->qtail) {
@@ -174,7 +174,7 @@ void c64host_release_all(c64host *h)
     pthread_mutex_unlock(&h->lock);
 }
 
-/* ---------- Bildschirm ---------- */
+/* ---------- Screen ---------- */
 
 static int screen_has_ready(const c64 *m)
 {
@@ -190,11 +190,11 @@ static char screen_ascii(uint8_t code, int lowercase)
     code &= 0x7F;
     if (code == 0x00) return '@';
     if (code < 0x1B) return (char)((lowercase ? 'a' : 'A') + code - 1);
-    if (code < 0x20) return "[#]^_"[code - 0x1B];      /* # = Pfund */
+    if (code < 0x20) return "[#]^_"[code - 0x1B];      /* # = pound */
     if (code < 0x40) return (char)code;
     if (lowercase && code >= 0x41 && code <= 0x5A) return (char)('A' + code - 0x41);
     if (code == 0x60) return ' ';
-    return '~';                                         /* Grafikzeichen */
+    return '~';                                         /* graphics character */
 }
 
 void c64host_screen_text(c64host *h, char *out, size_t len)
@@ -279,7 +279,7 @@ int c64host_render(c64host *h, float *out, int n)
     return got;
 }
 
-/* ---------- Verwaltung ---------- */
+/* ---------- Management ---------- */
 
 c64host *c64host_create(void)
 {
@@ -355,7 +355,7 @@ int c64host_paste(c64host *h, const char *utf8)
         } else if (s[0] == 0xC2 && s[1] == 0xA3) {   /* £ */
             key = C64K_POUND;
             s += 2;
-        } else if (*s >= 0x80) {                      /* übriges Nicht-ASCII überspringen */
+        } else if (*s >= 0x80) {                      /* skip remaining non-ASCII */
             s++;
             while ((*s & 0xC0) == 0x80) s++;
         } else {
@@ -385,7 +385,7 @@ int c64host_load_prg(c64host *h, const uint8_t *data, size_t len, int run)
     return 0;
 }
 
-/* ---------- SID-Musik ---------- */
+/* ---------- SID music ---------- */
 
 int c64host_play_sid(c64host *h, const uint8_t *data, size_t len, int song)
 {
@@ -396,7 +396,7 @@ int c64host_play_sid(c64host *h, const uint8_t *data, size_t len, int song)
     memcpy(copy, data, len);
     pthread_mutex_lock(&h->lock);
     int playing = h->sid_playing;
-    if (!playing) reset_locked(h);              /* sauberer Start bis READY. */
+    if (!playing) reset_locked(h);              /* clean start up to READY. */
     free(h->sid);
     h->sid = copy;
     h->sid_len = len;
@@ -407,7 +407,7 @@ int c64host_play_sid(c64host *h, const uint8_t *data, size_t len, int song)
     return 0;
 }
 
-/* ---------- Diskette ---------- */
+/* ---------- Disk ---------- */
 
 int c64host_insert_disk(c64host *h, const uint8_t *data, size_t len, int autostart)
 {
@@ -427,7 +427,7 @@ int c64host_new_disk(c64host *h, const char *name)
 {
     d64 nd = { 0 };
     if (d64_format(&nd, name, "01") != 0) return -1;
-    nd.dirty = 1;                               /* gleich als Datei anlegen */
+    nd.dirty = 1;                               /* create as a file right away */
     pthread_mutex_lock(&h->lock);
     d64_free(&h->disk);
     h->disk = nd;
@@ -480,7 +480,7 @@ int c64host_disk_event(c64host *h)
     return r;
 }
 
-/* ---------- Joystick und Spielstände ---------- */
+/* ---------- Joystick and snapshots ---------- */
 
 void c64host_joystick(c64host *h, int port, int bits)
 {
@@ -517,11 +517,11 @@ void c64host_sid_model(c64host *h, int model)
 int c64host_snapshot_load(c64host *h, const uint8_t *data, size_t len)
 {
     pthread_mutex_lock(&h->lock);
-    uint8_t sid_model = h->m.sid.model;                    /* Einstellung, nicht Spielstand */
+    uint8_t sid_model = h->m.sid.model;                    /* setting, not part of the snapshot */
     int rc = c64_snapshot_load(&h->m, data, len);
     sid_set_model(&h->m.sid, sid_model);
     if (rc == 0) {
-        /* Tasten und RESTORE gehören zum Rechner, nicht zum Spielstand */
+        /* keys and RESTORE belong to the computer, not to the snapshot */
         h->qhead = h->qtail = 0;
         h->nheld = 0;
         h->host_shift = 0;

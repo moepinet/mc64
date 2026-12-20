@@ -1,14 +1,14 @@
 /*
  * cia6526.c – MOS 6526 CIA.
  *
- * Reihenfolge im C64: im Takt n schreibt/liest erst die CPU, dann läuft
- * cia_tick(). Daraus ergeben sich diese Verzögerungen:
- *   - START im Takt n  -> erstes Herunterzählen im Takt n+2
- *   - LOAD  im Takt n  -> Zähler = Latch im Takt n+1 (dort kein Zählen)
- *   - Unterlauf im Takt n -> IRQ-Ausgang ab Takt n+1
- * Ein Timer mit Latch N läuft alle N+1 Takte über (Zähler N..0, beim
- * Zählen von 0 aus: Unterlauf und Neuladen).
- * Die feinen Grenzfälle sind noch nicht gegen Lorenz' Testsuite geprüft.
+ * Order in the C64: in cycle n the CPU writes/reads first, then
+ * cia_tick() runs. This gives the following delays:
+ *   - START in cycle n  -> first count-down in cycle n+2
+ *   - LOAD  in cycle n  -> counter = latch in cycle n+1 (no counting there)
+ *   - underflow in cycle n -> IRQ output from cycle n+1
+ * A timer with latch N underflows every N+1 cycles (counter N..0; counting
+ * from 0: underflow and reload).
+ * The fine edge cases have not yet been checked against Lorenz's test suite.
  */
 #include "cia6526.h"
 
@@ -80,7 +80,7 @@ static void tod_advance(cia6526 *c)
     c->tod[3] = (uint8_t)(h | pm);
 }
 
-/* ---------- öffentliche Funktionen ---------- */
+/* ---------- public functions ---------- */
 
 void cia_init(cia6526 *c, cia_port_fn port_in, void *ctx)
 {
@@ -222,13 +222,13 @@ void cia_tick(cia6526 *c)
     if (c->irq_pipe & 1) c->irq = 1;
     c->irq_pipe >>= 1;
 
-    timer_tick(&c->ta, !(c->ta.cr & 0x20));      /* CNT-Zählung: kein Signal */
+    timer_tick(&c->ta, !(c->ta.cr & 0x20));      /* CNT counting: no signal */
     if (c->ta.underflow) {
         event(c, CIA_ICR_TA);
         if (c->sdr_shift && --c->sdr_shift == 0) event(c, CIA_ICR_SDR);
     }
 
-    int tb_mode = (c->tb.cr >> 5) & 0x03;        /* 0 = Takt, 2/3 = TA-Unterläufe */
+    int tb_mode = (c->tb.cr >> 5) & 0x03;        /* 0 = cycles, 2/3 = TA underflows */
     if (tb_mode >= 2 && (c->tb.cr & CR_START) && c->ta.underflow) c->tb.pipe_count |= 0x01;
     timer_tick(&c->tb, tb_mode == 0);
     if (c->tb.underflow) event(c, CIA_ICR_TB);

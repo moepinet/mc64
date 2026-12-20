@@ -1,10 +1,10 @@
 /*
- * c64keys.c – Text in Tastendrücke übersetzen und tippen.
+ * c64keys.c – translate text into key presses and type them.
  *
- * Das KERNAL fragt die Tastatur 60-mal pro Sekunde ab (alle 16,7 ms).
- * Eine Taste wird 2 Bilder (40 ms) gehalten und 1 Bild (20 ms) losgelassen,
- * so sieht jede Abfrage sicher Drücken und Loslassen, auch bei doppelten
- * Buchstaben.
+ * The KERNAL scans the keyboard 60 times per second (every 16.7 ms).
+ * A key is held for 2 frames (40 ms) and released for 1 frame (20 ms),
+ * so every scan reliably sees both press and release, even for doubled
+ * letters.
  */
 #include "c64keys.h"
 
@@ -101,7 +101,7 @@ static void set_key(c64 *m, int key, int down)
 void typer_frame(c64_typer *t, c64 *m)
 {
     if (t->frames > 0 && --t->frames > 0) return;
-    if (t->pressed >= 0) {                  /* Halten vorbei: loslassen */
+    if (t->pressed >= 0) {                  /* hold over: release */
         set_key(m, t->pressed, 0);
         t->pressed = -1;
         t->frames = 1;

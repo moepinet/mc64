@@ -1,22 +1,23 @@
 # Build
 build/
 
-# ROMs sind urheberrechtlich geschützt: nie ins Repo
+# ROMs are copyrighted: never in the repo
 roms/*
-!roms/LIESMICH.md
+!roms/README.md
 *.rom
 *.bin
 
-# Fremde Testdateien (z. B. Dormann, GPL-3.0) nur lokal
+# Third-party test files (e.g. Dormann, GPL-3.0) stay local
 tests/ext/
 
-# Fremde Programme und Disketten
+# Third-party programs and disks
 *.prg
 *.d64
 *.t64
 *.crt
 *.tap
 *.sid
+examples/krakout/
 
 .DS_Store
 xcuserdata/

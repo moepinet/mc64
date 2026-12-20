@@ -1,11 +1,11 @@
-// main.swift – C64 im macOS-Fenster.
+// main.swift – the C64 in a macOS window.
 //
 //   open build/C64.app
-//   build/C64.app/Contents/MacOS/C64 [-r romdir] [-d disk.d64] [-p datei.prg] [--selftest bild.png]
+//   build/C64.app/Contents/MacOS/C64 [-r romdir] [-d disk.d64] [-p file.prg] [--selftest image.png]
 //
-// ROMs: -r, sonst der zuletzt gewählte Ordner, sonst roms/ im Projekt
-// (neben build/), sonst roms/ im aktuellen Ordner. Fehlen sie, fragt die
-// App nach dem Ordner. Die ROMs werden nie in die App kopiert.
+// ROMs: -r, else the last chosen folder, else roms/ in the project
+// (next to build/), else roms/ in the current folder. If they are missing, the
+// app asks for the folder. The ROMs are never copied into the app.
 
 import AppKit
 
@@ -31,7 +31,7 @@ struct Options {
             case "-t": if let t = next() { selftestText = t.replacingOccurrences(of: "\\n", with: "\r") }
             case "--expect": if let e = next() { selftestExpect = e.components(separatedBy: "|") }
             case "--selftest": selftestPNG = next()
-            default: break          // z. B. -NSDocumentRevisionsDebugMode von Xcode
+            default: break          // e.g. -NSDocumentRevisionsDebugMode from Xcode
             }
             i += 1
         }
@@ -82,7 +82,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             self?.writeBackDisk()
         }
         if let png = options.selftestPNG {
-            window.orderFrontRegardless()       // Fokus nicht wegnehmen
+            window.orderFrontRegardless()       // don't steal focus
             Selftest(app: self, png: png, text: options.selftestText,
                      expect: options.selftestExpect).start()
         } else {
@@ -148,7 +148,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         }
     }
 
-    // ---------- Dateien: Programme, Disketten, Spielstände ----------
+    // ---------- Files: programs, disks, snapshots ----------
 
     private var diskURL: URL?
     private var diskTimer: Timer?
@@ -191,7 +191,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         }
     }
 
-    /// .prg laden und starten, .d64 einlegen (mit Autostart) oder Spielstand laden
+    /// load and start a .prg, insert a .d64 (with autostart) or load a snapshot
     func openFile(_ url: URL, autostart: Bool = true) {
         switch url.pathExtension.lowercased() {
         case "prg": openProgram(url)
@@ -239,7 +239,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         window?.title = disk.isEmpty ? "C64 – \(file)" : "C64 – \(file) („\(disk)“)"
     }
 
-    /// Nach SAVE: Abbild in seine Datei zurückschreiben, Fehler melden
+    /// After SAVE: write the image back to its file, report errors
     func writeBackDisk() {
         switch c64host_disk_event(host) {
         case -1: showMessage("Diskette voll", "Das Programm wurde nicht gespeichert.")
@@ -270,7 +270,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         alert.runModal()
     }
 
-    /// kurze Meldung unter dem Fenstertitel
+    /// short message below the window title
     private func note(_ text: String) {
         window?.subtitle = text
         DispatchQueue.main.asyncAfter(deadline: .now() + 2) { [weak self] in
@@ -300,7 +300,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             .filter { $0.isASCII && ($0.isLetter || $0.isNumber || " -.".contains($0)) }
         c64host_new_disk(host, String(name.prefix(16)))
         diskURL = url
-        writeBackDisk()                 // die leere Diskette gleich als Datei anlegen
+        writeBackDisk()                 // create the empty disk as a file right away
         updateTitle(url.lastPathComponent)
     }
 
@@ -378,7 +378,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         note(joystick.keyboardEnabled ? "Pfeiltasten und ⌥ steuern den Joystick" : "Pfeiltasten wieder Cursor")
     }
 
-    // ---------- SID-Chip ----------
+    // ---------- SID chip ----------
 
     @objc func sidModel(_ sender: NSMenuItem) {
         c64host_sid_model(host, Int32(sender.tag))
@@ -386,15 +386,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         sidItems.forEach { $0.state = $0.tag == sender.tag ? .on : .off }
     }
 
-    // ---------- C64-Menü ----------
+    // ---------- C64 menu ----------
 
     @objc func restore(_ sender: Any?) {
         c64host_restore(host, 1)
         c64host_restore(host, 0)
     }
 
-    // RUN/STOP muss mindestens eine Tastaturabfrage lang gedrückt sein,
-    // bevor RESTORE kommt.
+    // RUN/STOP must be held for at least one keyboard scan
+    // before RESTORE arrives.
     @objc func stopRestore(_ sender: Any?) {
         let id: Int32 = 2000
         c64host_key(host, id, Int32(C64K_RUNSTOP), 1)
@@ -412,7 +412,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         if let url = diskURL { updateTitle(url.lastPathComponent) } else { window?.title = "C64" }
     }
 
-    // ---------- Menüleiste ----------
+    // ---------- Menu bar ----------
 
     private func buildMenu() {
         let bar = NSMenu()
@@ -481,8 +481,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     }
 }
 
-// Selbsttest: wartet auf READY., tippt über echte Tastenereignisse,
-// speichert ein Bildschirmfoto der Ansicht und prüft den Bildschirmtext.
+// Self-test: waits for READY., types via real key events,
+// saves a screenshot of the view and checks the screen text.
 final class Selftest {
     let app: AppDelegate
     let png: String
@@ -497,7 +497,7 @@ final class Selftest {
         self.expect = expect
     }
 
-    // US-Tastencodes, damit Drücken und Loslassen zusammenpassen
+    // US key codes so that press and release match
     private static let codes: [Character: UInt16] = [
         "a": 0, "s": 1, "d": 2, "f": 3, "h": 4, "g": 5, "z": 6, "x": 7, "c": 8, "v": 9,
         "b": 11, "q": 12, "w": 13, "e": 14, "r": 15, "y": 16, "t": 17, "1": 18, "2": 19,
@@ -519,8 +519,8 @@ final class Selftest {
         }
     }
 
-    // Schnell tippen: 10 ms gedrückt, alle 40 ms eine Taste. Die Mindest-
-    // dauer in c64host sorgt dafür, dass der C64 jede Taste sieht.
+    // Type fast: 10 ms down, one key every 40 ms. The minimum
+    // duration in c64host makes sure the C64 sees every key.
     private func type() {
         var t = 0.0
         for ch in text + "\r" {

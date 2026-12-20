@@ -1,32 +1,32 @@
 /*
- * sid6581.h – einfacher eigener SID (MOS 6581/8580), kein reSID.
+ * sid6581.h – simple custom SID (MOS 6581/8580), not reSID.
  *
- * Drei Stimmen mit 24-Bit-Oszillator (pro Takt), Dreieck, Sägezahn,
- * Rechteck, Rauschen (kombinierte Wellenformen als UND), Sync und
- * Ringmodulation, ADSR mit den Zeiten des Datenblatts (Abklingen
- * exponentiell, ADSR-Fehler durch 15-Bit-Zähler), Zustandsvariablen-Filter
- * (Tief-, Band-, Hochpass, Resonanz), Lautstärke mit Gleichspannungsanteil
- * (damit Digis über $D418 klingen). Ausgabe: 16-Bit-Mono-Samples.
+ * Three voices with a 24-bit oscillator (per cycle), triangle, sawtooth,
+ * pulse, noise (combined waveforms as AND), sync and ring modulation,
+ * ADSR with the datasheet timings (exponential decay, ADSR bug through the
+ * 15-bit counter), state-variable filter (low-, band-, high-pass,
+ * resonance), volume with DC offset (so that digis via $D418 are audible).
+ * Output: 16-bit mono samples.
  *
- * Zwei Modelle: 6581 (alter C64) mit krummer Filterkurve, schwächerer
- * Resonanz und großem Gleichspannungsanteil (Digis laut), 8580 (C64C) mit
- * gerader Filterkurve, starker Resonanz und fast ohne Gleichspannung.
+ * Two models: 6581 (old C64) with a crooked filter curve, weaker
+ * resonance and a large DC offset (digis loud), 8580 (C64C) with a
+ * straight filter curve, strong resonance and almost no DC offset.
  */
 #ifndef SID6581_H
 #define SID6581_H
 
 #include <stdint.h>
 
-#define SID_BUF 16384      /* Samples im Ringpuffer */
+#define SID_BUF 16384      /* samples in the ring buffer */
 
 enum { SID_6581 = 0, SID_8580 = 1 };
 
 typedef struct sid_voice {
-    uint32_t acc;          /* Phasenakkumulator, 24 Bit */
-    uint32_t lfsr;         /* Rauschgenerator, 23 Bit */
-    uint8_t msb_rise;      /* Bit 23 ist in diesem Takt gestiegen (für Sync) */
+    uint32_t acc;          /* phase accumulator, 24 bit */
+    uint32_t lfsr;         /* noise generator, 23 bit */
+    uint8_t msb_rise;      /* bit 23 rose in this cycle (for sync) */
 
-    uint8_t env;           /* Hüllkurve 0..255 */
+    uint8_t env;           /* envelope 0..255 */
     uint8_t state;         /* 0 Attack, 1 Decay/Sustain, 2 Release */
     uint16_t rate_counter;
     uint16_t rate_period;
@@ -38,33 +38,33 @@ typedef struct sid6581 {
     uint8_t reg[32];
     sid_voice v[3];
 
-    /* Filter (Zustandsvariablen, 2-fach überabgetastet) */
+    /* filter (state variable, 2× oversampled) */
     float lp, bp;
-    float dc_x, dc_y;      /* Hochpass gegen Gleichspannung am Ausgang */
-    uint8_t model;         /* SID_6581 (Vorgabe) oder SID_8580; Reset behält ihn */
+    float dc_x, dc_y;      /* high-pass against DC at the output */
+    uint8_t model;         /* SID_6581 (default) or SID_8580; reset keeps it */
 
-    /* Abtastung */
+    /* sampling */
     uint32_t clock_hz, sample_rate;
-    uint32_t phase;        /* Bresenham-Zähler Takt -> Sample */
+    uint32_t phase;        /* Bresenham counter cycle -> sample */
     int64_t acc_filt, acc_direct;
     uint32_t acc_n;
 
     int16_t buf[SID_BUF];
-    uint32_t head, tail;   /* Ringpuffer: schreiben bei head, lesen bei tail */
+    uint32_t head, tail;   /* ring buffer: write at head, read at tail */
 } sid6581;
 
 void sid_init(sid6581 *s, uint32_t clock_hz, uint32_t sample_rate);
 void sid_reset(sid6581 *s);
 void sid_set_model(sid6581 *s, int model);
 
-void sid_tick(sid6581 *s);                    /* ein Systemtakt */
+void sid_tick(sid6581 *s);                    /* one system cycle */
 uint8_t sid_read(const sid6581 *s, uint8_t reg);
 void sid_write(sid6581 *s, uint8_t reg, uint8_t val);
 
-/* Fertige Samples abholen; gibt die Anzahl zurück. */
+/* Fetch finished samples; returns the count. */
 int sid_read_samples(sid6581 *s, int16_t *out, int max);
 
-/* aktuelle 12-Bit-Wellenform einer Stimme (für Tests und OSC3) */
+/* current 12-bit waveform of a voice (for tests and OSC3) */
 uint16_t sid_wave(const sid6581 *s, int voice);
 
 #endif

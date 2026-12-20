@@ -1,4 +1,4 @@
-// SidTune.swift – SID-Musikdatei mit Liedwahl (macOS und iOS).
+// SidTune.swift – SID music file with song selection (macOS and iOS).
 
 import Foundation
 
@@ -31,7 +31,7 @@ struct SidTune {
         "\(SidTune.string(info.name)) – \(SidTune.string(info.author)), Lied \(song)/\(songs)"
     }
 
-    /// Lied im C64 starten
+    /// Start the song on the C64
     @discardableResult
     func play(on host: OpaquePointer) -> Bool {
         data.withUnsafeBytes { raw in

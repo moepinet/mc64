@@ -1,7 +1,7 @@
 /*
- * test_d64.c – Diskettenabbild ohne C64: Formatieren, Speichern, Lesen,
- * Muster, Ersetzen, volles Verzeichnis, volle Diskette, Verzeichnis als
- * BASIC-Programm, kaputte Ketten.
+ * test_d64.c – disk image without a C64: formatting, saving, reading,
+ * patterns, replacing, full directory, full disk, directory as a
+ * BASIC program, broken chains.
  */
 #include <stdio.h>
 #include <stdlib.h>
@@ -55,7 +55,7 @@ static int contains(const uint8_t *hay, size_t n, const char *needle)
     return 0;
 }
 
-/* Summe der Blöcke aller Dateien + freie Blöcke = 664 */
+/* Sum of the blocks of all files + free blocks = 664 */
 static int consistent(const d64 *d)
 {
     d64_entry list[144];
@@ -64,7 +64,7 @@ static int consistent(const d64 *d)
     return sum + d64_blocks_free(d) == 664;
 }
 
-/* Testdiskette für den Fenster-Selbsttest: 10 PRINT "HALLO VON DISKETTE" */
+/* Test disk for the window self-test: 10 PRINT "HALLO VON DISKETTE" */
 static int write_test_disk(const char *path)
 {
     static const uint8_t prog[] = {
@@ -151,7 +151,7 @@ int main(int argc, char **argv)
     }
     check(consistent(&d) && d64_blocks_free(&d) < 8, "Diskette bis zum Rand gefüllt, BAM stimmt");
 
-    /* Verzeichnis als BASIC-Programm */
+    /* Directory as a BASIC program */
     size_t plen = 0;
     uint8_t *p = d64_dir_program(&d, &plen);
     ok = p && p[0] == 0x01 && p[1] == 0x04;
@@ -176,13 +176,13 @@ int main(int argc, char **argv)
           "Verzeichnis: eine Zeile je Datei, BLOCKS FREE am Ende");
     free(p);
 
-    /* kaputte Kette: Sektor zeigt auf sich selbst */
+    /* broken chain: sector points to itself */
     d64_free(&d);
     d64_format(&d, "KAPUTT", "00");
     save(&d, "KREIS", 600, 0);
     d64_find(&d, (const uint8_t *)"KREIS", 5, &list[0]);
     {
-        /* Offset des ersten Sektors berechnen */
+        /* compute the offset of the first sector */
         long off = 0;
         for (int t = 1; t < list[0].track; t++) off += t <= 17 ? 21 : t <= 24 ? 19 : t <= 30 ? 18 : 17;
         uint8_t *s = d.data + (off + list[0].sector) * 256;

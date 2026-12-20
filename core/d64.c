@@ -1,13 +1,13 @@
 /*
- * d64.c – Diskettenabbild der 1541, siehe d64.h.
+ * d64.c – 1541 disk image, see d64.h.
  */
 #include "d64.h"
 
 #include <stdlib.h>
 #include <string.h>
 
-#define MAX_ENTRIES 144     /* 18 Verzeichnissektoren × 8 */
-#define MAX_CHAIN   800     /* Schutz gegen Ketten im Kreis */
+#define MAX_ENTRIES 144     /* 18 directory sectors × 8 */
+#define MAX_CHAIN   800     /* guard against circular chains */
 
 static int sectors_in(int t)
 {
@@ -48,7 +48,7 @@ void d64_free(d64 *d)
 
 static uint8_t *bam_entry(const d64 *d, int t)
 {
-    return sector(d, 18, 0) + 4 * t;            /* Spur 1 ab Byte 4 */
+    return sector(d, 18, 0) + 4 * t;            /* track 1 starts at byte 4 */
 }
 
 static int is_free(const d64 *d, int t, int s)
@@ -58,7 +58,7 @@ static int is_free(const d64 *d, int t, int s)
 
 static void set_used(d64 *d, int t, int s, int used)
 {
-    if (t < 1 || t > 35) return;                /* BAM deckt nur 35 Spuren */
+    if (t < 1 || t > 35) return;                /* BAM covers only 35 tracks */
     uint8_t *b = bam_entry(d, t);
     uint8_t bit = (uint8_t)(1 << (s & 7));
     int free_now = (b[1 + s / 8] & bit) != 0;
@@ -88,7 +88,7 @@ static uint8_t ascii_to_petscii(char c)
 
 static char petscii_to_ascii(uint8_t c)
 {
-    if (c >= 0x41 && c <= 0x5A) return (char)c;                  /* Großbuchstaben */
+    if (c >= 0x41 && c <= 0x5A) return (char)c;                  /* uppercase letters */
     if (c >= 0xC1 && c <= 0xDA) return (char)(c - 0xC1 + 'a');
     if (c >= 0x20 && c < 0x40) return (char)c;
     return '?';
@@ -114,8 +114,8 @@ int d64_format(d64 *d, const char *name, const char *id)
     d->dirty = 0;
 
     uint8_t *b = sector(d, 18, 0);
-    b[0] = 18; b[1] = 1;                        /* erster Verzeichnissektor */
-    b[2] = 0x41;                                /* DOS-Version 'A' */
+    b[0] = 18; b[1] = 1;                        /* first directory sector */
+    b[2] = 0x41;                                /* DOS version 'A' */
     for (int t = 1; t <= 35; t++) {
         uint8_t *e = bam_entry(d, t);
         int n = sectors_in(t);
@@ -124,7 +124,7 @@ int d64_format(d64 *d, const char *name, const char *id)
     }
     set_used(d, 18, 0, 1);
     set_used(d, 18, 1, 1);
-    memset(b + 0x90, 0xA0, 0x1B);               /* Name, ID, DOS-Typ, Füllung */
+    memset(b + 0x90, 0xA0, 0x1B);               /* name, ID, DOS type, padding */
     for (int i = 0; i < 16 && name && name[i]; i++) b[0x90 + i] = ascii_to_petscii(name[i]);
     b[0xA2] = ascii_to_petscii(id && id[0] ? id[0] : '0');
     b[0xA3] = ascii_to_petscii(id && id[0] && id[1] ? id[1] : '1');
@@ -136,7 +136,7 @@ int d64_format(d64 *d, const char *name, const char *id)
     return 0;
 }
 
-/* ---------- Verzeichnis ---------- */
+/* ---------- Directory ---------- */
 
 static void fill_entry(d64_entry *e, const uint8_t *raw, int t, int s, int i)
 {
@@ -165,7 +165,7 @@ int d64_dir(const d64 *d, d64_entry *out, int max)
     return n;
 }
 
-/* "0:NAME,P" -> "NAME"; gibt die Länge zurück */
+/* "0:NAME,P" -> "NAME"; returns the length */
 static int plain_name(const uint8_t *in, int len, uint8_t *out)
 {
     int start = 0;
@@ -198,7 +198,7 @@ int d64_find(const d64 *d, const uint8_t *pattern, int len, d64_entry *e)
     if (plen == 0) return -1;
     d64_entry list[MAX_ENTRIES];
     int n = d64_dir(d, list, MAX_ENTRIES);
-    for (int pass = 0; pass < 2; pass++)        /* zuerst PRG, dann jede Art */
+    for (int pass = 0; pass < 2; pass++)        /* PRG first, then any type */
         for (int i = 0; i < n; i++) {
             if (!usable(&list[i])) continue;
             if (pass == 0 && (list[i].type & 0x07) != D64_PRG) continue;
@@ -237,14 +237,14 @@ uint8_t *d64_read_file(const d64 *d, const d64_entry *e, size_t *len)
     return buf;
 }
 
-/* ---------- Verzeichnis als BASIC-Programm ---------- */
+/* ---------- Directory as a BASIC program ---------- */
 
 typedef struct { uint8_t *p; size_t pos, line; } prog;
 
 static void line_begin(prog *g, unsigned number)
 {
     g->line = g->pos;
-    g->pos += 2;                                /* Zeiger auf die nächste Zeile */
+    g->pos += 2;                                /* pointer to the next line */
     g->p[g->pos++] = (uint8_t)(number & 0xFF);
     g->p[g->pos++] = (uint8_t)(number >> 8);
 }
@@ -271,10 +271,10 @@ uint8_t *d64_dir_program(const d64 *d, size_t *len)
     int n = d64_dir(d, list, MAX_ENTRIES);
     prog g = { malloc(2 + 40 * (size_t)(n + 2) + 2), 0, 0 };
     if (!g.p) return NULL;
-    g.p[g.pos++] = 0x01;                        /* Ladeadresse $0401 */
+    g.p[g.pos++] = 0x01;                        /* load address $0401 */
     g.p[g.pos++] = 0x04;
 
-    line_begin(&g, 0);                          /* Kopf: RVS "NAME" ID 2A */
+    line_begin(&g, 0);                          /* header: RVS "NAME" ID 2A */
     g.p[g.pos++] = 0x12;
     g.p[g.pos++] = '"';
     for (int i = 0; i < 16; i++) g.p[g.pos++] = b[0x90 + i] == 0xA0 ? ' ' : b[0x90 + i];
@@ -307,7 +307,7 @@ uint8_t *d64_dir_program(const d64 *d, size_t *len)
     return g.p;
 }
 
-/* ---------- Speichern ---------- */
+/* ---------- Saving ---------- */
 
 static int chain_length(const d64 *d, int t, int s)
 {
@@ -333,8 +333,8 @@ static void free_chain(d64 *d, int t, int s)
     }
 }
 
-/* nächster freier Sektor: Spuren von der Mitte (18) nach außen,
- * innerhalb einer Spur mit Abstand 10 wie die 1541 */
+/* next free sector: tracks from the middle (18) outwards,
+ * within a track with an interleave of 10 like the 1541 */
 static int alloc_sector(d64 *d, int *ti, int *last, int *t_out, int *s_out)
 {
     static const int order[34] = {
@@ -358,7 +358,7 @@ static int alloc_sector(d64 *d, int *ti, int *last, int *t_out, int *s_out)
     return -1;
 }
 
-/* freier Verzeichniseintrag; legt bei Bedarf einen neuen Sektor auf Spur 18 an */
+/* free directory entry; creates a new sector on track 18 if needed */
 static uint8_t *dir_slot(d64 *d, int create)
 {
     int t = 18, s = 1;
@@ -373,10 +373,10 @@ static uint8_t *dir_slot(d64 *d, int create)
         s = sec[1];
     }
     if (!sec) return NULL;
-    for (int k = 1; k <= 19; k++) {                /* Abstand 3 wie die 1541 */
+    for (int k = 1; k <= 19; k++) {                /* interleave 3 like the 1541 */
         int ns = (s + 3 * k) % 19;
         if (ns == 0 || !is_free(d, 18, ns)) continue;
-        if (!create) return sec;                   /* nur prüfen: es gäbe Platz */
+        if (!create) return sec;                   /* check only: there would be room */
         set_used(d, 18, ns, 1);
         uint8_t *nsec = sector(d, 18, ns);
         memset(nsec, 0, 256);
@@ -427,20 +427,20 @@ int d64_save(d64 *d, const uint8_t *name_in, int len_in, const uint8_t *data, si
     uint8_t *prev = NULL;
     for (int b = 0; b < need; b++) {
         int t, s;
-        if (alloc_sector(d, &ti, &last, &t, &s) != 0) return -1;   /* kann nach der Prüfung nicht passieren */
+        if (alloc_sector(d, &ti, &last, &t, &s) != 0) return -1;   /* cannot happen after the check */
         uint8_t *sec = sector(d, t, s);
         size_t off = (size_t)b * 254, chunk = len - off < 254 ? len - off : 254;
         memset(sec, 0, 256);
         memcpy(sec + 2, data + off, chunk);
         sec[0] = 0;
-        sec[1] = (uint8_t)(chunk + 1);          /* letzter Sektor: Index des letzten Bytes */
+        sec[1] = (uint8_t)(chunk + 1);          /* last sector: index of the last byte */
         if (prev) { prev[0] = (uint8_t)t; prev[1] = (uint8_t)s; }
         else { t0 = t; s0 = s; }
         prev = sec;
     }
 
     memset(entry + 2, 0, 30);
-    entry[2] = 0x82;                            /* PRG, geschlossen */
+    entry[2] = 0x82;                            /* PRG, closed */
     entry[3] = (uint8_t)t0;
     entry[4] = (uint8_t)s0;
     memset(entry + 5, 0xA0, 16);

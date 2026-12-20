@@ -1,7 +1,7 @@
 /*
- * test_sid.c – prüft den SID: Tonhöhe, Hüllkurvenzeiten, Pulsbreite,
- * Test-Bit, Sync, OSC3/ENV3, Rauschen, Filter, Digi über die Lautstärke,
- * Unterschiede 6581/8580.
+ * test_sid.c – tests the SID: pitch, envelope times, pulse width,
+ * test bit, sync, OSC3/ENV3, noise, filter, digi via the volume,
+ * differences 6581/8580.
  */
 #include "sid6581.h"
 
@@ -29,7 +29,7 @@ static void setup(void)
     nsmp = 0;
 }
 
-/* Takte laufen lassen und die Samples sammeln */
+/* Run cycles and collect the samples */
 static void run(long cycles)
 {
     for (long i = 0; i < cycles; i++) {
@@ -65,7 +65,7 @@ static void note(int voice, unsigned freq, uint8_t ctrl, uint8_t ad, uint8_t sr)
     sid_write(&s, (uint8_t)(b + 4), ctrl);
 }
 
-/* 2-kHz-Rechteck (Stimme 1) durch den Tiefpass mit Grenzregister fc */
+/* 2 kHz pulse (voice 1) through the low-pass with cutoff register fc */
 static double lowpass_rms(int model, unsigned fc)
 {
     setup();
@@ -80,7 +80,7 @@ static double lowpass_rms(int model, unsigned fc)
     return rms(RATE / 4, nsmp);
 }
 
-/* nur die Lautstärke umschalten, keine Stimme */
+/* only toggle the volume, no voice */
 static double digi_rms(int model)
 {
     setup();
@@ -92,7 +92,7 @@ static double digi_rms(int model)
     return rms(RATE / 10, nsmp);
 }
 
-/* Rauschen durch Bandpass, höchste Grenze und Resonanz: bleibt es begrenzt? */
+/* Noise through band-pass, highest cutoff and resonance: does it stay bounded? */
 static int filter_stable(int model)
 {
     setup();
@@ -109,13 +109,13 @@ static int filter_stable(int model)
 
 int main(void)
 {
-    /* Tonhöhe: $1D45 = 440 Hz bei PAL-Takt */
+    /* Pitch: $1D45 = 440 Hz at PAL clock */
     setup();
     sid_write(&s, 0x18, 0x0F);
     note(0, 0x1D45, 0x21, 0x00, 0xF0);
     run(CLOCK);
     int z = crossings(RATE / 10, RATE);
-    check("Sägezahn $1D45 klingt mit 440 Hz", z >= 394 && z <= 398);   /* 0,9 s */
+    check("Sägezahn $1D45 klingt mit 440 Hz", z >= 394 && z <= 398);   /* 0.9 s */
     check("Ausgabe 44100 Samples pro Sekunde", nsmp >= RATE - 2 && nsmp <= RATE + 2);
 
     /* Attack 8 = 100 ms */
@@ -127,31 +127,31 @@ int main(void)
     check("Attack 100 ms: nach 50 ms halb, nach 110 ms voll",
           half >= 120 && half <= 132 && s.v[0].env == 255);
 
-    /* Decay auf Sustain, dann Release */
+    /* decay to sustain, then release */
     setup();
-    note(0, 0x1000, 0x21, 0x04, 0x80);                 /* Decay 114 ms, Sustain 8 */
+    note(0, 0x1000, 0x21, 0x04, 0x80);                 /* decay 114 ms, sustain 8 */
     run(CLOCK);
     check("Decay endet auf dem Sustain-Pegel $88", s.v[0].env == 0x88);
-    sid_write(&s, 0x06, 0x80);                          /* Release 6 ms */
-    sid_write(&s, 0x04, 0x20);                          /* Gate aus */
+    sid_write(&s, 0x06, 0x80);                          /* release 6 ms */
+    sid_write(&s, 0x04, 0x20);                          /* gate off */
     run(CLOCK / 5);
     check("Release nach Gate aus bis 0", s.v[0].env == 0);
 
-    /* Pulsbreite: Anteil der Takte mit hohem Ausgang */
+    /* Pulse width: fraction of cycles with a high output */
     setup();
     note(0, 0x1000, 0x41, 0x00, 0xF0);
     sid_write(&s, 0x02, 0x00);
     sid_write(&s, 0x03, 0x04);                          /* PW $400 = 25 % */
-    long high = 0, total = 4096;                        /* genau eine Periode */
+    long high = 0, total = 4096;                        /* exactly one period */
     for (long i = 0; i < total; i++) { sid_tick(&s); high += sid_wave(&s, 0) == 0x0FFF; }
     check("Pulsbreite $400 ergibt 75 % hoch", high > total * 74 / 100 && high < total * 76 / 100);
 
-    /* Test-Bit hält den Oszillator auf 0 */
+    /* Test bit holds the oscillator at 0 */
     sid_write(&s, 0x04, 0x49);
     run(1000);
     check("Test-Bit: Oszillator steht auf 0", s.v[0].acc == 0);
 
-    /* Sync: Stimme 2 startet mit Stimme 1 neu */
+    /* Sync: voice 2 restarts with voice 1 */
     setup();
     note(0, 0x0800, 0x20, 0, 0);
     note(1, 0x1300, 0x22, 0, 0);
@@ -162,7 +162,7 @@ int main(void)
     }
     check("Hard-Sync setzt Stimme 2 zurück", synced);
 
-    /* OSC3 und ENV3 */
+    /* OSC3 and ENV3 */
     setup();
     note(2, 0x4000, 0x21, 0x00, 0xF0);
     run(5000);
@@ -172,7 +172,7 @@ int main(void)
     check("OSC3 folgt Stimme 3, ENV3 = Hüllkurve",
           o1 != o2 && sid_read(&s, 0x1C) == s.v[2].env && s.v[2].env > 0);
 
-    /* Rauschen: viele verschiedene Werte */
+    /* Noise: many different values */
     setup();
     note(2, 0x2000, 0x81, 0x00, 0xF0);
     int seen[256] = {0}, distinct = 0;
@@ -183,7 +183,7 @@ int main(void)
     }
     check("Rauschen liefert viele verschiedene Werte", distinct > 200);
 
-    /* Filter: 3,6 kHz Rechteck durch Tiefpass mit niedriger Grenze */
+    /* Filter: 3.6 kHz pulse through low-pass with a low cutoff */
     setup();
     sid_write(&s, 0x18, 0x0F);
     note(0, 0xF000, 0x41, 0x00, 0xF0);
@@ -191,8 +191,8 @@ int main(void)
     run(CLOCK / 2);
     double r_direct = rms(RATE / 4, nsmp);
     setup();
-    sid_write(&s, 0x18, 0x1F);                          /* LP, Lautstärke 15 */
-    sid_write(&s, 0x17, 0x01);                          /* Stimme 1 ins Filter */
+    sid_write(&s, 0x18, 0x1F);                          /* LP, volume 15 */
+    sid_write(&s, 0x17, 0x01);                          /* voice 1 into the filter */
     sid_write(&s, 0x15, 0x00);
     sid_write(&s, 0x16, 0x10);                          /* 6581 ~230 Hz, 8580 ~770 Hz */
     note(0, 0xF000, 0x41, 0x00, 0xF0);
@@ -202,7 +202,7 @@ int main(void)
     printf("  (RMS direkt %.0f, mit Tiefpass %.0f)\n", r_direct, r_lp);
     check("Tiefpass dämpft 3,6 kHz deutlich", r_direct > 1000 && r_lp < r_direct * 0.2);
 
-    /* Digi: nur Lautstärke wechseln, keine Stimme */
+    /* Digi: only change the volume, no voice */
     setup();
     for (int i = 0; i < 2000; i++) {
         sid_write(&s, 0x18, (i & 1) ? 0x0F : 0x00);
@@ -210,7 +210,7 @@ int main(void)
     }
     check("Lautstärkewechsel allein ergeben Ton (Digi)", rms(RATE / 10, nsmp) > 500);
 
-    /* 6581 und 8580 */
+    /* 6581 and 8580 */
     setup();
     check("Vorgabe ist der 6581, Reset behält das Modell",
           s.model == SID_6581 && (sid_set_model(&s, SID_8580), sid_reset(&s), s.model == SID_8580));

@@ -1,15 +1,15 @@
-// ScreenView.swift – Bild des C64 und Tastatur.
+// ScreenView.swift – the C64 picture and keyboard.
 //
-// Bild: Bei jedem Bildschirmtakt (CADisplayLink) das neueste fertige Bild
-// als Inhalt einer Ebene, ohne Glättung.
+// Picture: on every display refresh (CADisplayLink) the newest finished frame
+// as the contents of a layer, without smoothing.
 //
-// Bluetooth-Tastatur (und die Mac-Tastatur im Simulator): pressesBegan/
-// pressesEnded mit echten Drück- und Loslass-Ereignissen; Belegung wie
-// am Mac (Esc = RUN/STOP, Tab = CTRL, ctrl = Commodore-Taste, Bild auf =
-// RESTORE, F1–F8, Pfeile = Cursor oder Joystick).
+// Bluetooth keyboard (and the Mac keyboard in the simulator): pressesBegan/
+// pressesEnded with real press and release events; mapping as
+// on the Mac (Esc = RUN/STOP, Tab = CTRL, ctrl = Commodore key, Page Up =
+// RESTORE, F1–F8, arrows = cursor or joystick).
 //
-// Bildschirmtastatur: eine unsichtbare UIKeyInput-Ansicht; Zeichen kommen
-// über insertText und werden als kurzer Tastendruck weitergegeben.
+// On-screen keyboard: an invisible UIKeyInput view; characters arrive
+// via insertText and are passed on as a short key press.
 
 import SwiftUI
 import UIKit
@@ -66,7 +66,7 @@ final class ScreenView: UIView {
             link = l
             DispatchQueue.main.async { [weak self] in
                 guard let self else { return }
-                self.showKeyboard(self.emu.keyboardShown)   // Laptop-Haltung kann sie schon verlangt haben
+                self.showKeyboard(self.emu.keyboardShown)   // laptop posture may have requested it already
             }
         } else if window == nil {
             link?.invalidate()
@@ -96,7 +96,7 @@ final class ScreenView: UIView {
         c64host_release_all(emu.host)
     }
 
-    // ---------- Bluetooth-Tastatur ----------
+    // ---------- Bluetooth keyboard ----------
 
     override func pressesBegan(_ presses: Set<UIPress>, with event: UIPressesEvent?) {
         if !handle(presses, down: true) { super.pressesBegan(presses, with: event) }
@@ -110,7 +110,7 @@ final class ScreenView: UIView {
         if !handle(presses, down: false) { super.pressesCancelled(presses, with: event) }
     }
 
-    /// true, wenn alle Tasten verarbeitet wurden
+    /// true if all keys were handled
     func handle(_ presses: Set<UIPress>, down: Bool) -> Bool {
         var all = true
         for p in presses {
@@ -176,7 +176,7 @@ final class ScreenView: UIView {
         default:
             break
         }
-        if key.modifierFlags.contains(.command) { return false }       // Systemkürzel
+        if key.modifierFlags.contains(.command) { return false }       // system shortcut
         if let bit = joystickBit(code) {
             emu.joystick.setKey(bit, down)
             return true
@@ -197,7 +197,7 @@ final class ScreenView: UIView {
     }
 }
 
-/// Unsichtbare Eingabe für die Bildschirmtastatur
+/// Invisible input for the on-screen keyboard
 final class KeyInputView: UIView, UIKeyInput {
     var onText: ((String) -> Void)?
     var onDelete: (() -> Void)?
@@ -217,7 +217,7 @@ final class KeyInputView: UIView, UIKeyInput {
     var keyboardType: UIKeyboardType = .asciiCapable
     var inlinePredictionType: UITextInlinePredictionType = .no
 
-    // Bluetooth-Tastatur bei offener Bildschirmtastatur: wie ScreenView
+    // Bluetooth keyboard with the on-screen keyboard open: like ScreenView
     override func pressesBegan(_ presses: Set<UIPress>, with event: UIPressesEvent?) {
         if !(onPresses?(presses, true) ?? false) { super.pressesBegan(presses, with: event) }
     }
@@ -231,7 +231,7 @@ final class KeyInputView: UIView, UIKeyInput {
     }
 }
 
-/// SwiftUI-Hülle
+/// SwiftUI wrapper
 struct ScreenRepresentable: UIViewRepresentable {
     let emulator: Emulator
 

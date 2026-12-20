@@ -1,44 +1,44 @@
 /*
- * cpu6510.c – MOS 6510, taktgenau (ein Takt pro cpu_tick()).
+ * cpu6510.c – MOS 6510, cycle-exact (one cycle per cpu_tick()).
  *
- * Jeder Mikroschritt macht zuerst seinen Buszugriff und ändert erst danach
- * Zustand. So kann ein Lesetakt bei RDY = 0 einfach wiederholt werden.
- * Zyklenfolgen nach "64doc" (John West, Marko Mäkelä).
+ * Each micro-step performs its bus access first and changes state only
+ * afterwards. This way a read cycle can simply be repeated when RDY = 0.
+ * Cycle sequences follow "64doc" (John West, Marko Mäkelä).
  *
- * Interrupts: Am Ende jedes Takts wird die Bedingung abgetastet (irq_cond).
- * Im letzten Takt eines Befehls wird der Wert des vorletzten Takts
- * übernommen (int_pending). Daher wirken CLI/SEI/PLP erst nach dem
- * folgenden Befehl, RTI sofort. Ein genommener Sprung ohne Seitenwechsel
- * fragt im dritten Takt nicht erneut ab. Eine NMI-Flanke bis zum Vektor-
- * holen lenkt BRK/IRQ auf den NMI-Vektor um.
+ * Interrupts: the condition is sampled at the end of every cycle (irq_cond).
+ * In the last cycle of an instruction the value from the second-to-last
+ * cycle is taken over (int_pending). Hence CLI/SEI/PLP only take effect
+ * after the following instruction, RTI immediately. A taken branch without
+ * page crossing does not poll again in the third cycle. An NMI edge up to
+ * the vector fetch redirects BRK/IRQ to the NMI vector.
  */
 #include "cpu6510.h"
 
 #include <stddef.h>
 
-/* Adressierungsarten und Sonderabläufe */
+/* Addressing modes and special sequences */
 enum {
-    M_JAM = 0,  /* unbekannt/illegal: vorerst Stillstand */
+    M_JAM = 0,  /* unknown/illegal: halt for now */
     M_IMP, M_IMM, M_ZP, M_ZPX, M_ZPY, M_ABS, M_ABX, M_ABY, M_IZX, M_IZY,
     M_REL, M_BRK, M_JSR, M_RTS, M_RTI, M_JMP, M_JMPI, M_PUSH, M_PULL
 };
 
-/* Operationen */
+/* Operations */
 enum {
     O_NONE = 0,
-    /* lesend */
+    /* read */
     O_LDA, O_LDX, O_LDY, O_ADC, O_SBC, O_AND, O_ORA, O_EOR,
     O_CMP, O_CPX, O_CPY, O_BIT,
-    /* schreibend */
+    /* write */
     O_STA, O_STX, O_STY,
-    /* lesen-ändern-schreiben (oder Akku bei M_IMP) */
+    /* read-modify-write (or accumulator for M_IMP) */
     O_ASL, O_LSR, O_ROL, O_ROR, O_INC, O_DEC,
-    /* implizit */
+    /* implied */
     O_TAX, O_TXA, O_TAY, O_TYA, O_TSX, O_TXS, O_INX, O_INY, O_DEX, O_DEY,
     O_CLC, O_SEC, O_CLI, O_SEI, O_CLD, O_SED, O_CLV, O_NOP,
-    /* Sprünge */
+    /* Jumps */
     O_BPL, O_BMI, O_BVC, O_BVS, O_BCC, O_BCS, O_BNE, O_BEQ,
-    /* Stapel */
+    /* Stack */
     O_PHA, O_PHP, O_PLA, O_PLP,
     O_COUNT
 };
@@ -114,7 +114,7 @@ static uint8_t kind_of(uint8_t op)
     return K_READ;
 }
 
-/* Mikroschritte */
+/* Micro-steps */
 enum {
     S_FETCH = 0,
     S_IMP, S_IMM,
@@ -122,7 +122,7 @@ enum {
     S_ABS1, S_ABS2, S_ABI2,
     S_IZX1, S_IZX2, S_IZX3, S_IZX4,
     S_IZY1, S_IZY2, S_IZY3,
-    S_FIX,                     /* indiziert: Lesen mit ungeprüftem High-Byte */
+    S_FIX,                     /* indexed: read with unchecked high byte */
     S_R, S_W, S_RMW1, S_RMW2, S_RMW3,
     S_BR1, S_BR2, S_BR3,
     S_JMP1, S_JMP2,
@@ -136,14 +136,14 @@ enum {
     S_JAM
 };
 
-/* Lesezugriff; bei RDY = 0 wird der Takt ohne Zustandsänderung wiederholt. */
+/* Read access; with RDY = 0 the cycle is repeated without a state change. */
 #define READ(dst, addr) do {                                  \
         if (!c->rdy) return;                                  \
         (dst) = c->read(c->ctx, (uint16_t)(addr));            \
     } while (0)
 #define WRITE(addr, val) c->write(c->ctx, (uint16_t)(addr), (uint8_t)(val))
 
-/* Letzter Takt eines Befehls: Interrupt abfragen, dann Opcode holen. */
+/* Last cycle of an instruction: poll interrupts, then fetch the opcode. */
 #define DONE() do { c->int_pending = c->irq_cond; c->state = S_FETCH; } while (0)
 
 static inline void set_nz(cpu6510 *c, uint8_t v)
@@ -160,8 +160,8 @@ static void op_adc(cpu6510 *c, uint8_t v)
 {
     unsigned a = c->a, carry = c->p & CPU_FLAG_C;
     if (c->p & CPU_FLAG_D) {
-        /* NMOS-Dezimalmodus; Z kommt aus der binären Summe, N/V aus dem
-         * Zwischenergebnis nach der Korrektur der unteren Ziffer. */
+        /* NMOS decimal mode; Z comes from the binary sum, N/V from the
+         * intermediate result after correcting the low digit. */
         unsigned t = (a & 0x0F) + (v & 0x0F) + carry;
         if (t > 0x09) t += 0x06;
         if (t <= 0x0F) t = (t & 0x0F) + (a & 0xF0) + (v & 0xF0);
@@ -184,7 +184,7 @@ static void op_adc(cpu6510 *c, uint8_t v)
 static void op_sbc(cpu6510 *c, uint8_t v)
 {
     unsigned a = c->a, borrow = (c->p & CPU_FLAG_C) ? 0 : 1;
-    unsigned t = a - v - borrow;    /* Flags immer aus der binären Rechnung */
+    unsigned t = a - v - borrow;    /* flags always from the binary calculation */
     set_flag(c, CPU_FLAG_C, t < 0x100);
     set_flag(c, CPU_FLAG_V, ((a ^ t) & 0x80) && ((a ^ v) & 0x80));
     set_nz(c, (uint8_t)t);
@@ -294,7 +294,7 @@ static int branch_taken(const cpu6510 *c, uint8_t op)
     }
 }
 
-/* Nach der Adressrechnung: Datentakte je nach Art der Operation. */
+/* After address calculation: data cycles depending on the operation. */
 static inline void to_data(cpu6510 *c)
 {
     switch (kind_of(optab[c->ir].op)) {
@@ -320,7 +320,7 @@ static void step(cpu6510 *c)
     switch (c->state) {
     case S_FETCH:
         if (c->int_pending) {
-            /* Opcode wird gelesen, aber durch BRK ersetzt; PC bleibt. */
+            /* Opcode is read but replaced by BRK; PC stays. */
             READ(v, c->pc);
             (void)v;
             c->ir = 0x00;
@@ -339,7 +339,7 @@ static void step(cpu6510 *c)
         c->state = first_state[oi->mode];
         return;
 
-    /* ---- implizit, unmittelbar ---- */
+    /* ---- implied, immediate ---- */
     case S_IMP:
         READ(v, c->pc); (void)v;
         exec_implied(c, oi->op);
@@ -352,7 +352,7 @@ static void step(cpu6510 *c)
         DONE();
         return;
 
-    /* ---- Zeropage ---- */
+    /* ---- zero page ---- */
     case S_ZP:
         READ(v, c->pc);
         c->pc++;
@@ -365,12 +365,12 @@ static void step(cpu6510 *c)
         c->state = S_ZPI2;
         return;
     case S_ZPI2:
-        READ(v, c->zp); (void)v;  /* Blindlesen der unindizierten Adresse */
+        READ(v, c->zp); (void)v;  /* dummy read of the unindexed address */
         c->ea = (uint8_t)(c->zp + c->idx);
         to_data(c);
         return;
 
-    /* ---- absolut ---- */
+    /* ---- absolute ---- */
     case S_ABS1:
         READ(c->lat, c->pc);
         c->pc++;
@@ -428,7 +428,7 @@ static void step(cpu6510 *c)
         c->state = S_FIX;
         return;
 
-    /* ---- indiziert: Lesen bei ungeprüftem High-Byte ---- */
+    /* ---- indexed: read with unchecked high byte ---- */
     case S_FIX:
         READ(v, c->ea);
         if (kind_of(oi->op) == K_READ && !c->crossed) {
@@ -440,7 +440,7 @@ static void step(cpu6510 *c)
         to_data(c);
         return;
 
-    /* ---- Datentakte ---- */
+    /* ---- data cycles ---- */
     case S_R:
         READ(v, c->ea);
         exec_read(c, oi->op, v);
@@ -455,7 +455,7 @@ static void step(cpu6510 *c)
         c->state = S_RMW2;
         return;
     case S_RMW2:
-        WRITE(c->ea, c->lat);     /* alter Wert wird zurückgeschrieben */
+        WRITE(c->ea, c->lat);     /* old value is written back */
         c->lat = exec_rmw(c, oi->op, c->lat);
         c->state = S_RMW3;
         return;
@@ -464,11 +464,11 @@ static void step(cpu6510 *c)
         DONE();
         return;
 
-    /* ---- bedingte Sprünge ---- */
+    /* ---- conditional branches ---- */
     case S_BR1:
         READ(c->lat, c->pc);
         c->pc++;
-        c->int_pending = c->irq_cond;          /* Abfrage im 2. Takt */
+        c->int_pending = c->irq_cond;          /* poll in cycle 2 */
         if (!branch_taken(c, oi->op)) {
             c->state = S_FETCH;
             return;
@@ -480,13 +480,13 @@ static void step(cpu6510 *c)
         c->ea = (uint16_t)(c->pc + (int8_t)c->lat);
         c->pc = (uint16_t)((c->pc & 0xFF00) | (c->ea & 0x00FF));
         if (c->ea == c->pc) {
-            c->state = S_FETCH;                /* keine neue Abfrage */
+            c->state = S_FETCH;                /* no new poll */
             return;
         }
         c->state = S_BR3;
         return;
     case S_BR3:
-        READ(v, c->pc); (void)v;               /* falsches High-Byte */
+        READ(v, c->pc); (void)v;               /* wrong high byte */
         c->pc = c->ea;
         DONE();
         return;
@@ -518,7 +518,7 @@ static void step(cpu6510 *c)
         c->state = S_JMPI4;
         return;
     case S_JMPI4:
-        /* Fehler des Originals: kein Übertrag ins High-Byte des Zeigers */
+        /* Bug of the original: no carry into the pointer's high byte */
         READ(v, (c->ea & 0xFF00) | (uint8_t)(c->ea + 1));
         c->pc = (uint16_t)(v << 8 | c->lat);
         DONE();
@@ -599,7 +599,7 @@ static void step(cpu6510 *c)
         DONE();
         return;
 
-    /* ---- Stapel ---- */
+    /* ---- stack ---- */
     case S_PUSH1:
         READ(v, c->pc); (void)v;
         c->state = S_PUSH2;
@@ -632,7 +632,7 @@ static void step(cpu6510 *c)
     /* ---- BRK, IRQ, NMI, RESET ---- */
     case S_BRK1:
         READ(v, c->pc); (void)v;
-        if (c->intr == 0) c->pc++;             /* BRK überspringt ein Byte */
+        if (c->intr == 0) c->pc++;             /* BRK skips one byte */
         c->state = S_BRK2;
         return;
     case S_BRK2:
@@ -651,7 +651,7 @@ static void step(cpu6510 *c)
         if (c->intr == 2) { READ(v, 0x100 | c->s); (void)v; }
         else WRITE(0x100 | c->s, c->p | CPU_FLAG_U | (c->intr == 0 ? CPU_FLAG_B : 0));
         c->s--;
-        /* Vektorwahl: eine bis hierher erkannte NMI-Flanke gewinnt. */
+        /* Vector selection: an NMI edge detected up to here wins. */
         if (c->intr == 2) {
             c->ea = 0xFFFC;
         } else if (c->nmi_latch) {
@@ -670,7 +670,7 @@ static void step(cpu6510 *c)
     case S_BRK6:
         READ(v, c->ea + 1);
         c->pc = (uint16_t)(v << 8 | c->lat);
-        c->int_pending = 0;    /* erst ein Befehl der Routine läuft */
+        c->int_pending = 0;    /* only after one instruction of the routine has run */
         c->state = S_FETCH;
         return;
 
@@ -689,7 +689,7 @@ void cpu_step(cpu6510 *c)
 
 void cpu_end_cycle(cpu6510 *c)
 {
-    /* Interruptleitungen am Ende des Takts abtasten */
+    /* Sample the interrupt lines at the end of the cycle */
     if (c->nmi_lines && !c->nmi_prev) c->nmi_latch = 1;
     c->nmi_prev = c->nmi_lines != 0;
     c->irq_cond = c->nmi_latch || (c->irq_lines && !(c->p & CPU_FLAG_I));

@@ -1,7 +1,7 @@
 /*
- * c64.h – C64 (PAL): Speicher, Banking über den Prozessorport, ROMs.
- * CPU, CIA 1/2, VIC-II, SID, Tastatur, Joysticks, Diskette in Laufwerk 8
- * (LOAD/SAVE über das KERNAL, ohne 1541-Emulation) und Spielstände.
+ * c64.h – C64 (PAL): memory, banking via the processor port, ROMs.
+ * CPU, CIA 1/2, VIC-II, SID, keyboard, joysticks, disk in drive 8
+ * (LOAD/SAVE via the KERNAL, without 1541 emulation) and snapshots.
  */
 #ifndef C64_H
 #define C64_H
@@ -22,7 +22,7 @@
 enum { C64_IRQ_CIA1 = 1, C64_IRQ_VIC = 2 };
 enum { C64_NMI_CIA2 = 1, C64_NMI_RESTORE = 2 };
 
-/* Tastaturmatrix: Spalte = PA-Bit von CIA1 ($DC00), Zeile = PB-Bit ($DC01) */
+/* Keyboard matrix: column = PA bit of CIA1 ($DC00), row = PB bit ($DC01) */
 #define C64_KEY(col, row) ((col) * 8 + (row))
 enum {
     C64K_DEL = C64_KEY(0, 0), C64K_RETURN = C64_KEY(0, 1), C64K_CRSR_RIGHT = C64_KEY(0, 2),
@@ -47,7 +47,7 @@ enum {
     C64K_Q = C64_KEY(7, 6), C64K_RUNSTOP = C64_KEY(7, 7)
 };
 
-/* Joystick-Bits (1 = gedrückt) */
+/* Joystick bits (1 = pressed) */
 enum { C64_JOY_UP = 1, C64_JOY_DOWN = 2, C64_JOY_LEFT = 4, C64_JOY_RIGHT = 8, C64_JOY_FIRE = 16 };
 
 typedef struct c64 {
@@ -57,74 +57,74 @@ typedef struct c64 {
     uint8_t basic[8192];
     uint8_t kernal[8192];
     uint8_t chargen[4096];
-    uint8_t color[1024];   /* Farb-RAM, 4 Bit */
+    uint8_t color[1024];   /* color RAM, 4 bits */
 
     uint8_t port_ddr;      /* $00 */
     uint8_t port_data;     /* $01 */
-    uint8_t bank;          /* Bits 0-2: LORAM, HIRAM, CHAREN an den Leitungen */
+    uint8_t bank;          /* bits 0-2: LORAM, HIRAM, CHAREN as seen on the lines */
 
-    vic6569 vic;           /* $D000: Videochip */
+    vic6569 vic;           /* $D000: video chip */
 
-    cia6526 cia1;          /* $DC00: Tastatur, Joysticks, IRQ */
-    cia6526 cia2;          /* $DD00: VIC-Bank, serieller Bus, NMI */
-    sid6581 sid;           /* $D400: Klangchip */
+    cia6526 cia1;          /* $DC00: keyboard, joysticks, IRQ */
+    cia6526 cia2;          /* $DD00: VIC bank, serial bus, NMI */
+    sid6581 sid;           /* $D400: sound chip */
 
-    uint8_t keys[8];       /* gedrückte Tasten: keys[Spalte] Bit Zeile */
-    uint8_t joy[2];        /* Joystick 1 und 2 */
-    uint32_t tod_acc;      /* Teiler für die 50-Hz-Impulse der TOD-Uhren */
+    uint8_t keys[8];       /* pressed keys: keys[column] bit row */
+    uint8_t joy[2];        /* joystick 1 and 2 */
+    uint32_t tod_acc;      /* divider for the 50 Hz pulses of the TOD clocks */
 
     uint64_t cycle;
 
-    struct d64 *disk;      /* Diskette in Laufwerk 8 (gehört dem Aufrufer) oder NULL */
-    int disk_result;       /* letztes SAVE: 1 = gespeichert, -1 = voll, -2 = Name ungültig */
+    struct d64 *disk;      /* disk in drive 8 (owned by the caller) or NULL */
+    int disk_result;       /* last SAVE: 1 = saved, -1 = full, -2 = invalid name */
 } c64;
 
 void c64_init(c64 *m);
 void c64_reset(c64 *m);
 
-/* Lädt basic, kernal, chargen aus dir. Gibt 0 bei Erfolg zurück, sonst
- * steht in err, was fehlt. info erhält eine Zeile pro ROM (Name, CRC32). */
+/* Loads basic, kernal, chargen from dir. Returns 0 on success; otherwise
+ * err says what is missing. info receives one line per ROM (name, CRC32). */
 int c64_load_roms(c64 *m, const char *dir, char *err, size_t errlen,
                   char *info, size_t infolen);
 
-/* Art einer ROM-Datei nach Inhalt (für beliebige Dateinamen, z. B. auf dem
- * iPhone): 4 KB = Zeichensatz, 8 KB mit "CBMBASIC" = BASIC, 8 KB mit
- * RESET-Vektor ab $E000 = KERNAL, 16 KB = BASIC und KERNAL hintereinander. */
+/* Kind of a ROM file by content (for arbitrary file names, e.g. on the
+ * iPhone): 4 KB = character set, 8 KB with "CBMBASIC" = BASIC, 8 KB with
+ * RESET vector from $E000 = KERNAL, 16 KB = BASIC and KERNAL back to back. */
 enum { C64_ROM_UNKNOWN, C64_ROM_BASIC, C64_ROM_KERNAL, C64_ROM_CHARGEN, C64_ROM_BASIC_KERNAL };
 int c64_rom_kind(const uint8_t *data, size_t len);
 
 void c64_tick(c64 *m);
 void c64_run(c64 *m, uint64_t cycles);
 
-/* Tasten (C64K_...), RESTORE (löst NMI aus), Joystick port 1 oder 2 */
+/* Keys (C64K_...), RESTORE (triggers NMI), joystick port 1 or 2 */
 void c64_key(c64 *m, int key, int down);
 void c64_restore(c64 *m, int down);
 void c64_joystick(c64 *m, int port, uint8_t bits);
 
-/* Lädt ein .prg (2 Byte Ladeadresse + Daten) direkt ins RAM. Bei der
- * BASIC-Startadresse werden die BASIC-Zeiger gesetzt (wie nach LOAD).
- * Gibt 0 zurück, sonst -1. start/end: belegter Bereich (end exklusiv). */
+/* Loads a .prg (2-byte load address + data) directly into RAM. For the
+ * BASIC start address the BASIC pointers are set (as after LOAD).
+ * Returns 0, otherwise -1. start/end: occupied range (end exclusive). */
 int c64_load_prg(c64 *m, const uint8_t *data, size_t len, uint16_t *start, uint16_t *end);
 
-/* Diskette einlegen (NULL = auswerfen). LOAD und SAVE auf Gerät 8 laufen
- * dann sofort über das Abbild: Das KERNAL zeigt noch "SEARCHING FOR" und
- * "LOADING"/"SAVING", die Daten kommen ohne seriellen Bus. Andere Zugriffe
- * (OPEN, eigene Schnelllader der Spiele) sehen weiter kein Laufwerk. */
+/* Insert a disk (NULL = eject). LOAD and SAVE on device 8 then go
+ * straight through the image: the KERNAL still shows "SEARCHING FOR" and
+ * "LOADING"/"SAVING", the data arrives without the serial bus. Other accesses
+ * (OPEN, games' own fast loaders) still see no drive. */
 void c64_attach_disk(c64 *m, struct d64 *d);
 
-/* Spielstand: der ganze Zustand außer ROMs und Diskette. Nur mit derselben
- * Programmversion lesbar (Größe und Version stehen im Kopf). */
+/* Snapshot: the entire state except ROMs and disk. Readable only with the
+ * same program version (size and version are in the header). */
 size_t c64_snapshot_size(void);
-int c64_snapshot_save(const c64 *m, uint8_t *out, size_t len);   /* 0 = gut */
-int c64_snapshot_load(c64 *m, const uint8_t *in, size_t len);    /* 0 = gut, -1 = passt nicht */
+int c64_snapshot_save(const c64 *m, uint8_t *out, size_t len);   /* 0 = ok */
+int c64_snapshot_load(c64 *m, const uint8_t *in, size_t len);    /* 0 = ok, -1 = does not fit */
 
-/* Adresse des Bildschirmspeichers, den der VIC-II gerade zeigt */
+/* Address of the screen memory the VIC-II is currently showing */
 uint16_t c64_screen_addr(const c64 *m);
 
-/* Schreiben wie die CPU (mit Banking und I/O) */
+/* Write like the CPU (with banking and I/O) */
 void c64_poke(c64 *m, uint16_t addr, uint8_t val);
 
-/* Speicher aus Sicht der CPU, ohne Nebenwirkungen (I/O liefert Registerkopie). */
+/* Memory as seen by the CPU, without side effects (I/O returns a register copy). */
 uint8_t c64_peek(const c64 *m, uint16_t addr);
 
 #endif

@@ -1,4 +1,4 @@
-// Frame.swift – holt das neueste fertige Bild als CGImage (macOS und iOS).
+// Frame.swift – fetches the newest finished frame as a CGImage (macOS and iOS).
 
 import CoreGraphics
 
@@ -14,7 +14,7 @@ final class FrameSource {
         self.host = host
     }
 
-    /// Neues Bild seit dem letzten Aufruf, sonst nil
+    /// New frame since the last call, otherwise nil
     func nextImage() -> CGImage? {
         var seq: UInt64 = 0
         guard let pixels = c64host_frame(host, &seq), seq != lastSeq else { return nil }

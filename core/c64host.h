@@ -1,19 +1,17 @@
 /*
- * c64host.h – der C64 für eine Oberfläche (macOS-Fenster, später die
- * iOS-App).
+ * c64host.h – the C64 for a host layer (macOS window, later the iOS app).
  *
- * Ein Emulations-Thread, in der Regel der Audio-Rückruf, ruft
- * c64host_render() auf. Die Emulation läuft genau so lange, bis die
- * angeforderten Samples fertig sind: Der Ton gibt den Takt vor, Bild und
- * Ton bleiben synchron. Alle anderen Funktionen ruft die Oberfläche auf
- * (Haupt-Thread). Eine Sperre schützt den gemeinsamen Zustand; die
- * Oberfläche hält sie nur kurz.
+ * One emulation thread, usually the audio callback, calls
+ * c64host_render(). The emulation runs exactly until the requested
+ * samples are done: audio sets the pace, picture and sound stay in sync.
+ * The host layer calls all other functions (main thread). A lock protects
+ * the shared state; the host layer holds it only briefly.
  *
- * Tasten: Die Oberfläche meldet jede Taste mit einer eigenen Kennung
- * (z. B. dem Tastencode des Systems) und der C64-Taste. Eine Taste bleibt
- * mindestens 2 Bilder gedrückt, und vor dem nächsten Drücken derselben
- * Taste ist sie 1 Bild frei. So sieht das KERNAL (Abfrage alle 16,7 ms)
- * auch sehr schnelles Tippen. Die Ereignisse bleiben in ihrer Reihenfolge.
+ * Keys: the host layer reports each key with its own id (e.g. the
+ * system's key code) and the C64 key. A key stays pressed for at least
+ * 2 frames, and before the same key is pressed again it is released for
+ * 1 frame. This way the KERNAL (scans every 16.7 ms) sees even very fast
+ * typing. Events keep their order.
  */
 #ifndef C64HOST_H_INCLUDED
 #define C64HOST_H_INCLUDED
@@ -23,14 +21,14 @@
 
 #include "vic6569.h"
 
-/* Zusätze zur C64-Taste (C64K_...):
- * C64_SHIFTED (aus c64keys.h) = SHIFT erzwingen,
- * C64HOST_NOSHIFT = SHIFT des Rechners für diese Taste unterdrücken
- * (z. B. "/" kommt auf deutschen Tastaturen mit SHIFT, am C64 ohne).
- * Ohne Zusatz gilt die SHIFT-Taste des Rechners (Buchstaben, Cursor). */
+/* Modifiers for the C64 key (C64K_...):
+ * C64_SHIFTED (from c64keys.h) = force SHIFT,
+ * C64HOST_NOSHIFT = suppress the computer's SHIFT for this key
+ * (e.g. "/" needs SHIFT on German keyboards, but not on the C64).
+ * Without a modifier the computer's SHIFT key applies (letters, cursor). */
 #define C64HOST_NOSHIFT 0x400
 
-/* Bild: VIC_VIEW_W × VIC_VIEW_H Pixel, je 4 Byte R, G, B, 255 */
+/* Frame: VIC_VIEW_W × VIC_VIEW_H pixels, 4 bytes each: R, G, B, 255 */
 #define C64HOST_W VIC_VIEW_W
 #define C64HOST_H VIC_VIEW_H
 
@@ -39,71 +37,71 @@ typedef struct c64host c64host;
 c64host *c64host_create(void);
 void c64host_destroy(c64host *h);
 
-/* ROMs laden und neu starten. 0 = gut, sonst steht in err, was fehlt. */
+/* Load ROMs and restart. 0 = ok, otherwise err says what is missing. */
 int c64host_load_roms(c64host *h, const char *dir, char *err, size_t errlen);
 
-/* Emulations-Thread: läuft, bis n Samples (44,1 kHz, mono, -1..1) fertig
- * sind. out darf NULL sein (ohne Tonausgabe). Gibt n zurück. */
+/* Emulation thread: runs until n samples (44.1 kHz, mono, -1..1) are
+ * done. out may be NULL (no audio output). Returns n. */
 int c64host_render(c64host *h, float *out, int n);
 
-/* Oberfläche: Tasten, SHIFT des Rechners, RESTORE */
+/* Host layer: keys, the computer's SHIFT, RESTORE */
 void c64host_key(c64host *h, int id, int key, int down);
 void c64host_shift(c64host *h, int down);
 void c64host_restore(c64host *h, int down);
-void c64host_release_all(c64host *h);   /* z. B. wenn das Fenster den Fokus verliert */
+void c64host_release_all(c64host *h);   /* e.g. when the window loses focus */
 
-void c64host_reset(c64host *h);         /* Aus- und wieder Einschalten */
+void c64host_reset(c64host *h);         /* power off and on again */
 
-/* Text tippen (UTF-8; Zeilenende = RETURN, £ = Pfund). Gibt die Zahl der
- * übernommenen Tasten zurück. */
+/* Type text (UTF-8; line end = RETURN, £ = pound). Returns the number of
+ * keys accepted. */
 int c64host_paste(c64host *h, const char *utf8);
 
-/* .prg laden, sobald READY. auf dem Schirm steht; mit run = 1 und
- * BASIC-Startadresse wird danach RUN getippt. 0 = angenommen, -1 = zu kurz. */
+/* Load a .prg as soon as READY. is on screen; with run = 1 and a BASIC
+ * start address, RUN is typed afterwards. 0 = accepted, -1 = too short. */
 int c64host_load_prg(c64host *h, const uint8_t *data, size_t len, int run);
 
-/* Neuestes fertiges Bild; bleibt gültig bis zum nächsten Aufruf. seq zählt
- * die Bilder (0 = noch keins). */
+/* Newest completed frame; stays valid until the next call. seq counts the
+ * frames (0 = none yet). */
 const uint8_t *c64host_frame(c64host *h, uint64_t *seq);
 
-/* Diskette in Laufwerk 8 (.d64, wird kopiert). Mit autostart = 1 wird nach
- * READY. LOAD"*",8,1 und RUN getippt. 0 = gut, -1 = kein gültiges Abbild. */
+/* Disk in drive 8 (.d64, is copied). With autostart = 1, LOAD"*",8,1 and
+ * RUN are typed after READY. 0 = ok, -1 = not a valid image. */
 int c64host_insert_disk(c64host *h, const uint8_t *data, size_t len, int autostart);
-int c64host_new_disk(c64host *h, const char *name);   /* leere Diskette */
+int c64host_new_disk(c64host *h, const char *name);   /* empty disk */
 void c64host_eject_disk(c64host *h);
-int c64host_disk_name(c64host *h, char *out, size_t len);   /* 0 = keine Diskette */
+int c64host_disk_name(c64host *h, char *out, size_t len);   /* 0 = no disk */
 
-/* Nach SAVE geändertes Abbild (malloc, zum Zurückschreiben in die Datei)
- * oder NULL, wenn sich nichts geändert hat. */
+/* Image modified by SAVE (malloc, to write back to the file) or NULL if
+ * nothing changed. */
 uint8_t *c64host_take_dirty_disk(c64host *h, size_t *len);
 
-/* Ergebnis des letzten SAVE (einmal abholen): 0 = keins, 1 = gespeichert,
- * -1 = Diskette voll, -2 = Name ungültig */
+/* Result of the last SAVE (fetch once): 0 = none, 1 = saved,
+ * -1 = disk full, -2 = invalid name */
 int c64host_disk_event(c64host *h);
 
-/* Joystick in Port 1 oder 2: C64_JOY_UP | ... | C64_JOY_FIRE */
+/* Joystick in port 1 or 2: C64_JOY_UP | ... | C64_JOY_FIRE */
 void c64host_joystick(c64host *h, int port, int bits);
 
-/* SID-Chip: 6581 (SID_6581, Vorgabe) oder 8580 (SID_8580); bleibt über
- * Reset und Spielstände hinweg */
+/* SID chip: 6581 (SID_6581, default) or 8580 (SID_8580); persists across
+ * reset and snapshots */
 void c64host_sid_model(c64host *h, int model);
 
-/* Spielstand (ohne ROMs und Diskette): malloc-Puffer bzw. laden.
- * Laden: 0 = gut, -1 = passt nicht zu dieser Programmversion. */
+/* Snapshot (without ROMs and disk): malloc buffer / load.
+ * Load: 0 = ok, -1 = does not match this program version. */
 uint8_t *c64host_snapshot_save(c64host *h, size_t *len);
 int c64host_snapshot_load(c64host *h, const uint8_t *data, size_t len);
 
-/* SID-Musikdatei (.sid) abspielen, Lied 1..n (0 = Startlied). Beim ersten
- * Mal startet der C64 neu und spielt nach READY.; läuft schon eine
- * SID-Datei, wechselt das Lied sofort. 0 = gut, -1 = keine SID-Datei. */
+/* Play a SID music file (.sid), song 1..n (0 = default song). The first
+ * time the C64 restarts and plays after READY.; if a SID file is already
+ * running, the song changes immediately. 0 = ok, -1 = not a SID file. */
 int c64host_play_sid(c64host *h, const uint8_t *data, size_t len, int song);
 
-int c64host_ready(c64host *h);          /* READY. steht auf dem Schirm */
-uint8_t c64host_ram(c64host *h, uint16_t addr);   /* RAM ohne ROM/I/O (Tests, Fehlersuche) */
-uint64_t c64host_frames(c64host *h);    /* emulierte Bilder seit dem Start */
+int c64host_ready(c64host *h);          /* READY. is on screen */
+uint8_t c64host_ram(c64host *h, uint16_t addr);   /* RAM without ROM/I/O (tests, debugging) */
+uint64_t c64host_frames(c64host *h);    /* emulated frames since start */
 
-/* Bildschirm als Text: 25 Zeilen à 40 Zeichen mit '\n', ASCII.
- * out braucht 25 * 41 + 1 Byte. */
+/* Screen as text: 25 lines of 40 characters with '\n', ASCII.
+ * out needs 25 * 41 + 1 bytes. */
 void c64host_screen_text(c64host *h, char *out, size_t len);
 
 #endif

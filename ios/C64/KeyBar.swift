@@ -1,16 +1,16 @@
-// KeyBar.swift – Sondertasten des C64, die die iPhone-Tastatur nicht hat.
+// KeyBar.swift – special C64 keys that the iPhone keyboard does not have.
 //
-// Einzeilig, wenn der Platz reicht (12 Tasten): RUN/STOP, F1–F8 (Menü),
-// SHIFT, C=, CTRL (rasten ein und lösen sich nach der nächsten Taste),
-// CLR/HOME, vier Cursortasten, Umschalten auf den Joystick und am Ende
-// das App-Menü. Tasten lassen sich
-// gedrückt halten (Cursor wiederholt). RESTORE und „Tastatur zeigen“ stehen
-// im App-Menü; Antippen des Bildes öffnet die Tastatur ebenfalls.
+// Single row if there is room (12 keys): RUN/STOP, F1–F8 (menu),
+// SHIFT, C=, CTRL (latch and release after the next key),
+// CLR/HOME, four cursor keys, switch to the joystick and at the end
+// the app menu. Keys can be
+// held down (cursor repeats). RESTORE and "Tastatur zeigen" (show keyboard) are
+// in the app menu; tapping the picture also opens the keyboard.
 
 import SwiftUI
 import UIKit
 
-/// Höhe der Tasten (je nach Anordnung)
+/// Height of the keys (depending on layout)
 private struct KeyHeightKey: EnvironmentKey {
     static let defaultValue: CGFloat = 38
 }
@@ -31,7 +31,7 @@ struct KeyBar<Trailing: View>: View {
     static var minKeyWidth: CGFloat { 28 }
     static var spacing: CGFloat { 3 }
 
-    /// Breite, ab der alle 12 Tasten in eine Reihe passen
+    /// Width from which all 12 keys fit in one row
     static var oneRowWidth: CGFloat { 12 * (minKeyWidth + spacing) + spacing }
 
     private var columnCount: Int {
@@ -79,7 +79,7 @@ func keyFace(_ label: String, pressed: Bool = false, highlighted: Bool = false,
         .foregroundStyle(highlighted ? .black : .white)
 }
 
-/// Taste mit Drücken und Loslassen
+/// Key with press and release
 struct KeyCap: View {
     let label: String
     let key: Int32
@@ -108,7 +108,7 @@ struct KeyCap: View {
                         down = false
                         emu.press(id, key, false)
                     } else {
-                        emu.tap(key)        // sehr kurzer Tipp ohne onChanged
+                        emu.tap(key)        // very short tap without onChanged
                     }
                 })
             .accessibilityLabel(label.replacingOccurrences(of: "\n", with: " "))
@@ -116,7 +116,7 @@ struct KeyCap: View {
     }
 }
 
-/// F1–F8 als Menü (eine Taste statt acht)
+/// F1–F8 as a menu (one key instead of eight)
 struct FunctionKeysCap: View {
     @EnvironmentObject var emu: Emulator
     @Environment(\.keyHeight) private var height
@@ -135,7 +135,7 @@ struct FunctionKeysCap: View {
     }
 }
 
-/// Einrastende Umschalttaste
+/// Latching shift key
 struct LatchCap: View {
     let label: String
     @Binding var isOn: Bool
@@ -152,7 +152,7 @@ struct LatchCap: View {
     }
 }
 
-/// Umschalten zwischen Tastenleiste und Joystick am Bildschirm
+/// Switch between key bar and on-screen joystick
 struct ModeToggleCap: View {
     @EnvironmentObject var emu: Emulator
     @Environment(\.keyHeight) private var height
@@ -173,7 +173,7 @@ struct ModeToggleCap: View {
     }
 }
 
-/// Aussehen der Menü-Taste am Ende der Leiste
+/// Appearance of the menu key at the end of the bar
 struct MenuCapLabel: View {
     @Environment(\.keyHeight) private var height
 

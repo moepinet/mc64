@@ -1,12 +1,12 @@
-// C64View.swift – zeigt das Bild und nimmt Tastatur und Dateien an.
+// C64View.swift – shows the picture and accepts keyboard and files.
 //
-// Bild: Bei jedem Bildschirmtakt (CADisplayLink) holt die Ansicht das
-// neueste fertige Bild und setzt es als Inhalt einer Ebene, ohne Glättung.
+// Picture: on every display refresh (CADisplayLink) the view fetches the
+// newest finished frame and sets it as the contents of a layer, without smoothing.
 //
-// Tastatur nach Zeichen: Was die Taste auf der eigenen Tastatur erzeugt,
-// erscheint auch am C64 ("/" auf der deutschen Tastatur liegt auf SHIFT+7).
-// Sondertasten: Esc = RUN/STOP, Tab = CTRL, ctrl = Commodore-Taste,
-// Pos1 = CLR/HOME, Bild auf = RESTORE, F1–F8, Pfeile = Cursor.
+// Keyboard by character: whatever a key produces on the host keyboard
+// also appears on the C64 ("/" on the German keyboard is SHIFT+7).
+// Special keys: Esc = RUN/STOP, Tab = CTRL, ctrl = Commodore key,
+// Home = CLR/HOME, Page Up = RESTORE, F1–F8, arrows = cursor.
 
 import AppKit
 
@@ -24,8 +24,8 @@ final class C64View: NSView {
     static let height = FrameSource.height
 
     private static let forceShift = C64KeyMap.forceShift
-    private static let restoreKeyCode: UInt16 = 116     // Bild auf (fn + ↑)
-    private static let controlID: Int32 = 1000          // ctrl = Commodore-Taste
+    private static let restoreKeyCode: UInt16 = 116     // Page Up (fn + ↑)
+    private static let controlID: Int32 = 1000          // ctrl = Commodore key
 
     init(frame: NSRect, host: OpaquePointer) {
         self.host = host
@@ -54,7 +54,7 @@ final class C64View: NSView {
         CATransaction.commit()
     }
 
-    // ---------- Bild ----------
+    // ---------- Picture ----------
 
     override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
@@ -80,16 +80,16 @@ final class C64View: NSView {
         CATransaction.commit()
     }
 
-    // ---------- Tastatur ----------
+    // ---------- Keyboard ----------
 
     private func specialKey(_ code: UInt16) -> Int32? {
         let s = C64View.forceShift
         switch code {
         case 36, 76: return Int32(C64K_RETURN)                 // Return, Enter
-        case 51: return Int32(C64K_DEL)                        // ⌫ (mit SHIFT: INST)
+        case 51: return Int32(C64K_DEL)                        // ⌫ (with SHIFT: INST)
         case 53: return Int32(C64K_RUNSTOP)                    // Esc
         case 48: return Int32(C64K_CTRL)                       // Tab
-        case 115: return Int32(C64K_HOME)                      // Pos1 (mit SHIFT: CLR)
+        case 115: return Int32(C64K_HOME)                      // Home (with SHIFT: CLR)
         case 123: return Int32(C64K_CRSR_RIGHT) | s            // ←
         case 124: return Int32(C64K_CRSR_RIGHT)                // →
         case 125: return Int32(C64K_CRSR_DOWN)                 // ↓
@@ -106,10 +106,10 @@ final class C64View: NSView {
         }
     }
 
-    /// C64-Taste für ein Tastenereignis, -1 = keine
+    /// C64 key for a key event, -1 = none
     func c64Key(for event: NSEvent) -> Int32 {
         if let k = specialKey(event.keyCode) { return k }
-        // Mit ctrl (Commodore-Taste) zählt die Taste selbst, nicht das Steuerzeichen
+        // With ctrl (Commodore key) the key itself counts, not the control character
         let chars = event.modifierFlags.contains(.control) ? event.charactersIgnoringModifiers
                                                            : event.characters
         guard let u = chars?.unicodeScalars.first else { return -1 }
@@ -156,7 +156,7 @@ final class C64View: NSView {
     override func flagsChanged(with event: NSEvent) {
         let flags = event.modifierFlags
         if let j = joystick, j.keyboardEnabled {
-            j.setKey(JoystickInput.fire, flags.contains(.option))      // ⌥ = Feuer
+            j.setKey(JoystickInput.fire, flags.contains(.option))      // ⌥ = fire
         }
         c64host_shift(host, flags.contains(.shift) ? 1 : 0)
         let control = flags.contains(.control)
@@ -178,7 +178,7 @@ final class C64View: NSView {
         }
     }
 
-    // ---------- Dateien ziehen ----------
+    // ---------- Drag and drop files ----------
 
     private func fileURL(_ info: NSDraggingInfo) -> URL? {
         let urls = info.draggingPasteboard.readObjects(
@@ -196,7 +196,7 @@ final class C64View: NSView {
         return true
     }
 
-    // ---------- Bildschirmfoto (Selbsttest) ----------
+    // ---------- Screenshot (self-test) ----------
 
     func snapshotPNG() -> Data? {
         guard let window = window, let layer = layer else { return nil }

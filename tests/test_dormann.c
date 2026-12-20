@@ -1,8 +1,8 @@
 /*
- * test_dormann.c – lässt Klaus Dormanns "6502 functional test" laufen.
- * Die Testdatei (GPL-3.0) liegt nur lokal in tests/ext/.
- * Start $0400; Erfolg = Endlosschleife bei $3469 (laut Listing).
- * Jede andere Schleife auf sich selbst ist eine Fehlerfalle.
+ * test_dormann.c – runs Klaus Dormann's "6502 functional test".
+ * The test file (GPL-3.0) exists only locally in tests/ext/.
+ * Start $0400; success = endless loop at $3469 (per the listing).
+ * Any other loop on itself is an error trap.
  */
 #include "cpu6510.h"
 
@@ -43,7 +43,7 @@ int main(int argc, char **argv)
             return 1;
         }
         if (cpu_at_fetch(&c)) {
-            if (c.pc == prev) break;   /* Sprung auf sich selbst */
+            if (c.pc == prev) break;   /* jump to itself */
             prev = c.pc;
         }
         if (c.cycles > 200000000ULL) {

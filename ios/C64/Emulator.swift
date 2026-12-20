@@ -1,10 +1,10 @@
-// Emulator.swift – der C64 für die iOS-Oberfläche: ROMs, Dateien,
-// Disketten, Spielstände, Tasten. Läuft auf dem Haupt-Thread; die
-// Emulation selbst treibt der Audio-Rückruf (EmulatorAudio).
+// Emulator.swift – the C64 for the iOS UI: ROMs, files,
+// disks, snapshots, keys. Runs on the main thread; the
+// emulation itself is driven by the audio callback (EmulatorAudio).
 //
-// Ablage im Dokumente-Ordner der App (in der Dateien-App unter
-// „Auf meinem iPhone › C64“): roms/ (eigene ROM-Dateien, nie in der App),
-// Disketten/ (Kopien geöffneter .d64, SAVE schreibt dort hinein),
+// Storage in the app's Documents folder (in the Files app under
+// "On My iPhone › C64"): roms/ (own ROM files, never in the app),
+// Disketten/ (copies of opened .d64 files, SAVE writes into them),
 // Schnellspeicher.c64snap.
 
 import SwiftUI
@@ -29,21 +29,21 @@ final class Emulator: ObservableObject {
     @Published var ctrlLatched = false { didSet { latch(Emulator.ctrlID, C64K_CTRL, ctrlLatched) } }
     @Published var joystickPort: Int32 = 2 { didSet { joystick.port = joystickPort } }
     @Published private(set) var tune: SidTune?
-    @Published private(set) var keyboardHeight: CGFloat = 0     // iPhone-Tastatur, in Punkten
-    /// Joystick am Bildschirm statt Tastenleiste (gespeichert)
+    @Published private(set) var keyboardHeight: CGFloat = 0     // iPhone keyboard, in points
+    /// On-screen joystick instead of the key bar (stored)
     @Published var joystickMode = UserDefaults.standard.bool(forKey: "joystickMode") {
         didSet {
             UserDefaults.standard.set(joystickMode, forKey: "joystickMode")
             if joystickMode { showKeyboard(false) } else { joystick.releaseTouch() }
         }
     }
-    /// Linkshänder: Feuer rechts, Knüppel links. Vorgabe (Rechtshänder):
-    /// Feuer links, Knüppel rechts (gespeichert)
+    /// Left-handed: fire on the right, stick on the left. Default (right-handed):
+    /// fire on the left, stick on the right (stored)
     @Published var leftHanded = UserDefaults.standard.bool(forKey: "leftHanded") {
         didSet { UserDefaults.standard.set(leftHanded, forKey: "leftHanded") }
     }
     var fireOnLeft: Bool { !leftHanded }
-    /// SID-Chip: 6581 (alter C64, Vorgabe) oder 8580 (C64C), gespeichert
+    /// SID chip: 6581 (old C64, default) or 8580 (C64C), stored
     @Published var sidModel = Int32(UserDefaults.standard.integer(forKey: "sidModel")) {
         didSet {
             UserDefaults.standard.set(Int(sidModel), forKey: "sidModel")
@@ -88,7 +88,7 @@ final class Emulator: ObservableObject {
         })
     }
 
-    // ---------- Meldungen ----------
+    // ---------- Messages ----------
 
     func alert(_ title: String, _ text: String = "") {
         alertTitle = title
@@ -105,8 +105,8 @@ final class Emulator: ObservableObject {
 
     // ---------- ROMs ----------
 
-    /// ROM-Dateien mit beliebigen Namen nach Inhalt einordnen und als
-    /// basic.rom, kernal.rom, chargen.rom ablegen
+    /// Sort ROM files with arbitrary names by content and store them as
+    /// basic.rom, kernal.rom, chargen.rom
     @discardableResult
     private func storeROM(_ url: URL, overwrite: Bool) -> Bool {
         let size = (try? url.resourceValues(forKeys: [.fileSizeKey]))?.fileSize ?? 0
@@ -159,9 +159,9 @@ final class Emulator: ObservableObject {
         if !romsLoaded { alert("ROMs noch unvollständig", romError) }
     }
 
-    // ---------- Dateien ----------
+    // ---------- Files ----------
 
-    /// .prg laden und starten, .d64 einlegen (mit Autostart) oder Spielstand laden
+    /// load and start a .prg, insert a .d64 (with autostart) or load a snapshot
     func open(_ url: URL, autostart: Bool = true) {
         let access = url.startAccessingSecurityScopedResource()
         defer { if access { url.stopAccessingSecurityScopedResource() } }
@@ -203,7 +203,7 @@ final class Emulator: ObservableObject {
         }
     }
 
-    /// Disketten von außen werden nach Disketten/ kopiert, damit SAVE dort landet
+    /// Disks from outside are copied to Disketten/ so that SAVE ends up there
     private func localCopy(of url: URL, data: Data) -> URL {
         let docs = Emulator.documents.resolvingSymlinksInPath().path
         if url.resolvingSymlinksInPath().path.hasPrefix(docs) { return url }
@@ -211,7 +211,7 @@ final class Emulator: ObservableObject {
         var dst = Emulator.diskDir.appendingPathComponent(url.lastPathComponent)
         var n = 2
         while FileManager.default.fileExists(atPath: dst.path) {
-            if (try? Data(contentsOf: dst)) == data { return dst }    // dieselbe Diskette
+            if (try? Data(contentsOf: dst)) == data { return dst }    // same disk
             dst = Emulator.diskDir.appendingPathComponent("\(base) \(n).d64")
             n += 1
         }
@@ -225,7 +225,7 @@ final class Emulator: ObservableObject {
         title = disk.isEmpty ? file : "\(file) („\(disk)“)"
     }
 
-    /// Nach SAVE das Abbild in seine Datei zurückschreiben, Fehler melden
+    /// After SAVE write the image back to its file, report errors
     func writeBackDisk() {
         switch c64host_disk_event(host) {
         case -1: alert("Diskette voll", "Das Programm wurde nicht gespeichert.")
@@ -268,7 +268,7 @@ final class Emulator: ObservableObject {
         title = ""
     }
 
-    // ---------- Spielstände ----------
+    // ---------- Snapshots ----------
 
     func quickSave() {
         var len = 0
@@ -302,9 +302,9 @@ final class Emulator: ObservableObject {
         }
     }
 
-    // ---------- Tasten ----------
+    // ---------- Keys ----------
 
-    /// Taste drücken und loslassen (Bildschirmtastatur); c64host hält sie lange genug
+    /// Press and release a key (on-screen keyboard); c64host holds it long enough
     func tap(_ key: Int32) {
         guard key >= 0 else { return }
         c64host_key(host, Emulator.tapID, key, 1)
@@ -312,7 +312,7 @@ final class Emulator: ObservableObject {
         releaseLatches()
     }
 
-    /// Taste der Tastenleiste: gedrückt halten möglich
+    /// Key bar key: can be held down
     func press(_ id: Int32, _ key: Int32, _ down: Bool) {
         c64host_key(host, id, key, down ? 1 : 0)
         if !down { releaseLatches() }
@@ -362,7 +362,7 @@ final class Emulator: ObservableObject {
         c64host_reset(host)
     }
 
-    /// Lied der SID-Datei wechseln (delta = +1 oder -1)
+    /// Switch the song of the SID file (delta = +1 or -1)
     func switchSong(_ delta: Int) {
         guard var t = tune else { return }
         t.song = (t.song - 1 + delta + t.songs) % t.songs + 1
@@ -371,7 +371,7 @@ final class Emulator: ObservableObject {
         title = t.title
     }
 
-    // ---------- Vorder- und Hintergrund ----------
+    // ---------- Foreground and background ----------
 
     func setActive(_ active: Bool) {
         guard romsLoaded else { return }

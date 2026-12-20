@@ -1,17 +1,17 @@
-// Fold.swift – Lage des Knicks beim iPhone Duo.
+// Fold.swift – position of the fold on the iPhone Duo.
 //
-// UIKit meldet den Knick als "reserved region" der Art .division, und zwar
-// während eines Layout-Durchgangs (Apple: für das Layout diese Regionen
-// verwenden, nicht die Scharnierwinkel). Eine unsichtbare Ansicht hinter
-// dem Inhalt fragt sie ab und meldet sie an SwiftUI. Bei Geräten ohne
-// Knick (oder ganz zu-/aufgeklappt) gibt es keine aktive Region.
+// UIKit reports the fold as a "reserved region" of kind .division, during
+// a layout pass (Apple: use these regions for layout,
+// not the hinge angles). An invisible view behind
+// the content queries it and reports it to SwiftUI. On devices without a
+// fold (or fully closed/open) there is no active region.
 
 import SwiftUI
 import UIKit
 
 struct FoldInfo: Equatable {
-    var frame: CGRect       // im Koordinatensystem des Inhalts
-    var horizontal: Bool    // Knick läuft waagrecht (oben/unten)
+    var frame: CGRect       // in the content's coordinate system
+    var horizontal: Bool    // fold runs horizontally (top/bottom)
 }
 
 struct FoldProbe: UIViewRepresentable {
@@ -37,7 +37,7 @@ final class FoldProbeView: UIView {
     override init(frame: CGRect) {
         super.init(frame: frame)
         if #available(iOS 27.1, *) {
-            // Scharnierbewegung nur als Anstoß für einen neuen Layout-Durchgang
+            // hinge movement only as a trigger for a new layout pass
             addInteraction(UIHingeInteraction { [weak self] _, _ in self?.setNeedsLayout() })
         }
     }

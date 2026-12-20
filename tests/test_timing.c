@@ -1,6 +1,6 @@
 /*
- * test_timing.c – prüft die Taktzahl jedes offiziellen Opcodes gegen die
- * übliche NMOS-Tabelle, ohne und mit Seitenwechsel, und die Sprünge.
+ * test_timing.c – checks the cycle count of every official opcode against the
+ * standard NMOS table, without and with page crossing, and the branches.
  */
 #include "cpu6510.h"
 
@@ -11,7 +11,7 @@ static uint8_t mem[65536];
 static uint8_t rd(void *ctx, uint16_t a) { (void)ctx; return mem[a]; }
 static void wr(void *ctx, uint16_t a, uint8_t v) { (void)ctx; mem[a] = v; }
 
-/* Standardtabelle (Basistakte), 0 = nicht offiziell */
+/* Standard table (base cycles), 0 = not official */
 static const uint8_t base[256] = {
 /*       0 1 2 3 4 5 6 7 8 9 A B C D E F */
 /* 0 */  7,6,0,0,0,3,5,0,3,2,2,0,0,4,6,0,
@@ -32,7 +32,7 @@ static const uint8_t base[256] = {
 /* F */  2,5,0,0,0,4,6,0,2,4,0,0,0,4,7,0,
 };
 
-/* Lesende Befehle mit abs,X / abs,Y / (zp),Y: +1 bei Seitenwechsel */
+/* Read instructions with abs,X / abs,Y / (zp),Y: +1 on page crossing */
 static int page_penalty(uint8_t op)
 {
     switch (op) {
@@ -47,7 +47,7 @@ static int page_penalty(uint8_t op)
 
 static int is_branch(uint8_t op) { return (op & 0x1F) == 0x10; }
 
-/* Flags so setzen, dass der Sprung (nicht) genommen wird */
+/* Set the flags so that the branch is (not) taken */
 static uint8_t branch_flags(uint8_t op, int taken)
 {
     static const uint8_t flag[4] = { CPU_FLAG_N, CPU_FLAG_V, CPU_FLAG_C, CPU_FLAG_Z };
@@ -63,7 +63,7 @@ static int run_one(uint16_t at, uint8_t op, uint8_t b1, uint8_t b2,
     cpu6510 c;
     memset(mem, 0, sizeof mem);
     mem[at] = op; mem[(uint16_t)(at + 1)] = b1; mem[(uint16_t)(at + 2)] = b2;
-    mem[0x0010] = 0xF0; mem[0x0011] = 0x30;   /* Zeiger für (zp),Y / (zp,X) */
+    mem[0x0010] = 0xF0; mem[0x0011] = 0x30;   /* pointer for (zp),Y / (zp,X) */
     mem[0x00F0] = 0xF0; mem[0x00F1] = 0x30;
     cpu_init(&c, rd, wr, NULL);
     cpu_set_pc(&c, at);
@@ -77,13 +77,13 @@ static int run_one(uint16_t at, uint8_t op, uint8_t b1, uint8_t b2,
 }
 
 
-/* ---------- Interrupts und RDY ---------- */
+/* ---------- Interrupts and RDY ---------- */
 
 static cpu6510 ic;
 
 static void irq_setup(const uint8_t *prog, size_t n, uint8_t p)
 {
-    memset(mem, 0xEA, sizeof mem);          /* überall NOP */
+    memset(mem, 0xEA, sizeof mem);          /* NOP everywhere */
     memcpy(&mem[0x0200], prog, n);
     mem[0xFFFE] = 0x00; mem[0xFFFF] = 0x03; /* IRQ/BRK -> $0300 */
     mem[0xFFFA] = 0x00; mem[0xFFFB] = 0x04; /* NMI     -> $0400 */
@@ -93,7 +93,7 @@ static void irq_setup(const uint8_t *prog, size_t n, uint8_t p)
     ic.s = 0xFF;
 }
 
-/* läuft bis zum Opcode-Holen bei target; liefert die Takte oder -1 */
+/* runs until the opcode fetch at target; returns the cycles or -1 */
 static int run_until(uint16_t target, int max)
 {
     for (int n = 1; n <= max; n++) {
@@ -119,13 +119,13 @@ static int interrupt_tests(void)
     static const uint8_t brk[] = { 0x00, 0xEA };
     static const uint8_t sta[] = { 0x8D, 0x34, 0x12 };
 
-    /* CLI wirkt erst nach dem folgenden Befehl */
+    /* CLI takes effect only after the following instruction */
     irq_setup(cli_nop, sizeof cli_nop, CPU_FLAG_U | CPU_FLAG_I);
     cpu_set_irq(&ic, 1, 1);
     n = run_until(0x0300, 50);
     f += check("IRQ nach CLI erst nach einem weiteren Befehl", n > 0 && stacked_pc() == 0x0202);
 
-    /* IRQ direkt nach SEI: 2 + 7 Takte, gestapeltes P hat I=1, B=0 */
+    /* IRQ right after SEI: 2 + 7 cycles, stacked P has I=1, B=0 */
     irq_setup(sei_nop, sizeof sei_nop, CPU_FLAG_U);
     cpu_set_irq(&ic, 1, 1);
     n = run_until(0x0300, 50);
@@ -133,14 +133,14 @@ static int interrupt_tests(void)
                n == 9 && stacked_pc() == 0x0201 && (mem[0x01FD] & 0x34) == 0x24
                && (ic.p & CPU_FLAG_I) && ic.s == 0xFC);
 
-    /* NMI im letzten Takt von NOP 2 -> erst nach NOP 3 */
+    /* NMI in the last cycle of NOP 2 -> only after NOP 3 */
     irq_setup(cli_nop, 0, CPU_FLAG_U | CPU_FLAG_I);
     for (int i = 0; i < 3; i++) cpu_tick(&ic);
     cpu_set_nmi(&ic, 1, 1);
     n = run_until(0x0400, 50);
     f += check("NMI-Flanke im letzten Takt: nach nächstem Befehl", n > 0 && stacked_pc() == 0x0203);
 
-    /* NMI während BRK lenkt auf den NMI-Vektor um, B bleibt gesetzt */
+    /* NMI during BRK redirects to the NMI vector, B stays set */
     irq_setup(brk, sizeof brk, CPU_FLAG_U);
     for (int i = 0; i < 3; i++) cpu_tick(&ic);
     cpu_set_nmi(&ic, 1, 1);
@@ -148,7 +148,7 @@ static int interrupt_tests(void)
     f += check("NMI kapert BRK (Vektor $FFFA, B=1)",
                n > 0 && stacked_pc() == 0x0202 && (mem[0x01FD] & 0x10));
 
-    /* RDY = 0: Lesetakte stehen, Schreibtakte laufen */
+    /* RDY = 0: read cycles stall, write cycles run */
     irq_setup(sta, sizeof sta, CPU_FLAG_U | CPU_FLAG_I);
     ic.a = 0x5A;
     ic.rdy = 0;
@@ -171,9 +171,9 @@ int main(void)
         uint8_t p = CPU_FLAG_U | CPU_FLAG_I;
         if (is_branch((uint8_t)op)) {
             struct { uint16_t at; uint8_t off; int taken, want; } t[] = {
-                { 0x0200, 0x10, 0, 2 },   /* nicht genommen */
-                { 0x0200, 0x10, 1, 3 },   /* genommen, gleiche Seite */
-                { 0x02F0, 0x7F, 1, 4 },   /* genommen, Seitenwechsel */
+                { 0x0200, 0x10, 0, 2 },   /* not taken */
+                { 0x0200, 0x10, 1, 3 },   /* taken, same page */
+                { 0x02F0, 0x7F, 1, 4 },   /* taken, page crossing */
             };
             for (int i = 0; i < 3; i++) {
                 int n = run_one(t[i].at, (uint8_t)op, t[i].off, 0, 0,
@@ -186,14 +186,14 @@ int main(void)
             }
             continue;
         }
-        /* ohne Seitenwechsel: Index 0, Operand $10/$30F0 */
+        /* without page crossing: index 0, operand $10/$30F0 */
         int n = run_one(0x0200, (uint8_t)op, 0x10, 0x30, 0x00, p);
         checked++;
         if (n != base[op]) {
             printf("FEHLER $%02X: %d statt %d Takte\n", op, n, base[op]);
             fails++;
         }
-        /* mit Seitenwechsel: $30F0+$20 bzw. ($F0),Y mit Y=$20 -> $3110 */
+        /* with page crossing: $30F0+$20 resp. ($F0),Y with Y=$20 -> $3110 */
         n = run_one(0x0200, (uint8_t)op, 0xF0, 0x30, 0x20, p);
         int want = base[op] + page_penalty((uint8_t)op);
         checked++;

@@ -1,194 +1,195 @@
-# C64-Emulator fürs iPhone – Plan
+# C64 emulator for the iPhone – plan
 
-Ziel: ein eigener C64-Emulator (PAL) fürs iPhone, ohne Kosten und ohne Werbung.
-Der Kern ist portables C (C11) ohne Abhängigkeiten; die App kommt später in Swift/SwiftUI.
+Goal: a C64 emulator (PAL) of our own for the iPhone, free of charge and without ads.
+The core is portable C (C11) without dependencies; the app comes later in Swift/SwiftUI.
 
-## Grundregeln
+## Ground rules
 
-- ROMs (BASIC, KERNAL, CHARGEN) sind urheberrechtlich geschützt. Jeder legt seine
-  eigenen Dateien nach `roms/`. Sie kommen nie ins Repo und werden nie weitergegeben.
-- Fremde Testprogramme (z. B. Klaus Dormanns Funktionstest, GPL-3.0) liegen nur lokal
-  in `tests/ext/` und kommen nicht ins Repo.
-- Takt: PAL, 985 248 Hz. Alle Bausteine werden pro CPU-Takt weitergeschaltet.
+- The ROMs (BASIC, KERNAL, CHARGEN) are copyrighted. Everyone puts their own
+  files into `roms/`. They never go into the repo and are never passed on.
+- Third-party test programs (e.g. Klaus Dormann's functional test, GPL-3.0) live only locally
+  in `tests/ext/` and do not go into the repo.
+- Clock: PAL, 985 248 Hz. All components are advanced once per CPU cycle.
 
-## Etappen (jede für sich nutzbar)
+## Stages (each usable on its own)
 
-1. **CPU und Speicher.** 6510 mit allen offiziellen Befehlen, taktgenau: ein Aufruf =
-   ein Takt = ein Buszugriff, auch die Blindzugriffe; RDY und IRQ/NMI wie beim
-   Original. Illegale Opcodes später. Speicher mit Banking über `$00`/`$01`, ROMs laden.
-   Kommandozeilenprogramm auf dem Mac startet bis `READY.` und gibt den
-   Bildschirmspeicher (`$0400`) als Text aus.
-   Fertig, wenn Dormanns „6502 functional test“ durchläuft und `READY.` erscheint.
-2. **CIA 1/2 und Tastatur.** Timer, Interrupts, Tastaturmatrix; BASIC bedienbar
-   (Eingabe auf der Kommandozeile), `.prg` laden.
-3. **VIC-II** nach Christian Bauers Beschreibung „The MOS 6567/6569 video controller
-   (VIC-II)“: Textmodus, Bitmap, Sprites, Raster-Interrupts, Badlines,
-   PAL 63 Takte × 312 Zeilen. Ausgabe zuerst als Bilddatei.
-4. **SID.** Zuerst eine einfache eigene Fassung: drei Stimmen, Wellenformen, ADSR.
-   reSID nur mit Zustimmung (GPL).
-5. **Disketten und Spiele.** `.d64` laden (zuerst Schnelllader ohne 1541-Emulation),
-   Joystick, Spielstände (Snapshots).
-6. **iOS-App** in Swift/SwiftUI: Anzeige, Bildschirmtastatur,
-   Bluetooth-Tastatur und Gamepad, Dateien über die Dateien-App.
-   Xcode 27.3 mit iOS-SDK ist auch auf dem moepair installiert (`xcode-select` zeigt
-   dort auf die Command Line Tools; das Makefile ruft Xcode direkt auf).
+1. **CPU and memory.** 6510 with all official instructions, cycle-exact: one call =
+   one cycle = one bus access, including the dummy accesses; RDY and IRQ/NMI as on the
+   original. Illegal opcodes later. Memory with banking via `$00`/`$01`, loading ROMs.
+   A command-line program on the Mac boots up to `READY.` and prints the
+   screen memory (`$0400`) as text.
+   Done when Dormann's "6502 functional test" passes and `READY.` appears.
+2. **CIA 1/2 and keyboard.** Timers, interrupts, keyboard matrix; BASIC usable
+   (input on the command line), loading `.prg`.
+3. **VIC-II** after Christian Bauer's description "The MOS 6567/6569 video controller
+   (VIC-II)": text mode, bitmap, sprites, raster interrupts, badlines,
+   PAL 63 cycles × 312 lines. Output as an image file first.
+4. **SID.** First a simple version of our own: three voices, waveforms, ADSR.
+   reSID only with approval (GPL).
+5. **Disks and games.** Load `.d64` (fast loaders first, without 1541 emulation),
+   joystick, saved states (snapshots).
+6. **iOS app** in Swift/SwiftUI: display, on-screen keyboard,
+   Bluetooth keyboard and gamepad, files via the Files app.
+   Xcode 27.3 with the iOS SDK is also installed on moepair (`xcode-select` points
+   there to the Command Line Tools; the Makefile calls Xcode directly).
 
-## Stand (18.12.2026)
+## Status (2026-12-18)
 
-- Etappe 1 fertig (Commit 0ad63d6): CPU mit Takttabelle, Interrupt-/RDY-Tests und
-  Dormann-Test; mit den Original-ROMs erscheint `READY.`.
-- Etappe 2 fertig (Commit 1f5820c): CIA 1/2 (Timer, Interrupts, TOD-Uhr, Ports),
-  Tastaturmatrix, Joystick-Leitungen, RESTORE (NMI). BASIC ist über die
-  Kommandozeile bedienbar, `.prg` wird direkt in den Speicher geladen. Offen: feine
-  CIA-Grenzfälle gegen Wolfgang Lorenz' Testsuite prüfen (braucht Download und
-  Zustimmung, sinnvoll ab Etappe 5); das Schieberegister kann nur senden.
-- Etappe 3 fertig (Commit 6285a35): VIC-II (6569) nach Bauer, taktgenau: Badlines und Sprite-DMA
-  halten die CPU über BA an, Rand-Flipflops, alle Grafikmodi, Sprites mit
-  Vergrößerung, Priorität und Kollisionen, Raster-IRQ. Ausgabe als PNG.
-  Abweichung von Bauers Regel 7: die Sprite-Anzeige endet erst in Takt 58.
-  Offen: Lightpen, NTSC (6567), Feinheiten wie die ersten drei c-Zugriffe einer
-  mitten in der Zeile erzwungenen Badline ($FF), Pixelverzögerung bei
-  Farbregisterwechseln; Rahmentricks (Rand öffnen, FLI) noch ungetestet.
-- Etappe 4 fertig: eigener einfacher SID (kein reSID): drei Stimmen mit Dreieck,
-  Sägezahn, Rechteck, Rauschen, Sync, Ringmodulation, ADSR mit den Zeiten des
-  Datenblatts (inkl. ADSR-Fehler), Filter (Tief-/Band-/Hochpass, Resonanz),
-  Digis über die Lautstärke; Ausgabe 44,1 kHz, WAV über `c64cli -w`.
-  Vereinfacht: kombinierte Wellenformen als UND, Filterkurve linear (eher 8580),
-  keine Unterscheidung 6581/8580, Ton in `-i` noch nicht hörbar (dafür im Fenster).
-- Zwischenschritt macOS-Fenster (vor Etappe 6, ohne Xcode): `core/c64host.[ch]` ist
-  die Schicht für jede Oberfläche, auch die spätere iOS-App. Der Audio-Rückruf
-  (AVAudioEngine) treibt die Emulation, so bleiben Bild und Ton synchron (50 Bilder/s).
-  Tasten bleiben mindestens 2 Bilder gedrückt, damit das KERNAL auch schnelles Tippen
-  sieht. Die App `build/C64.app` (Swift, AppKit, gebaut mit swiftc aus den Command
-  Line Tools) zeigt das Bild ohne Glättung, nimmt die Tastatur nach Zeichen an,
-  spielt den Ton und lädt `.prg` (Menü, Ziehen aufs Fenster). Ohne Tonausgabe
-  übernimmt ein Zeitgeber den Takt. (Commit 9c3683f, zusammen mit Etappe 4.)
-- Etappe 5 fertig: `core/d64.[ch]` liest und schreibt `.d64` (35 und 40 Spuren),
-  Verzeichnis, Muster (`*`, `?`), Verzeichnis als BASIC-Programm für `LOAD"$",8`.
-  Laufwerk 8 ohne 1541-Emulation: Fallen in der KERNAL-Routine LOAD ($F4C4) und
-  SAVE ($F605) laden bzw. speichern sofort über das Abbild; „SEARCHING FOR“,
-  „LOADING“, „SAVING“, `?FILE NOT FOUND` und VERIFY verhalten sich wie gewohnt.
-  Nur beim Original-KERNAL (Bytes werden geprüft). Autostart: `LOAD"*",8,1` und
-  `RUN`. Joystick über Pfeiltasten + ⌥ oder Gamepad (GameController), Port 1/2.
-  Spielstände: ganzer Zustand ohne ROMs und Diskette, mit Kopf (Größe, Version).
-  Offen: echte 1541-Emulation für Spiele mit eigenem Schnelllader und für
-  OPEN/GET/PRINT# auf Gerät 8 (bisher `?DEVICE NOT PRESENT`); SAVE ersetzt eine
-  vorhandene Datei gleichen Namens (die echte 1541 nur mit `@0:`); Spielstände sind
-  nur mit derselben Programmversion lesbar; Gamepad ungetestet (keins vorhanden).
+- Stage 1 done (commit 0ad63d6): CPU with cycle table, interrupt/RDY tests and
+  Dormann test; with the original ROMs `READY.` appears.
+- Stage 2 done (commit 1f5820c): CIA 1/2 (timers, interrupts, TOD clock, ports),
+  keyboard matrix, joystick lines, RESTORE (NMI). BASIC is usable from the
+  command line, `.prg` is loaded directly into memory. Open: check fine
+  CIA corner cases against Wolfgang Lorenz' test suite (needs a download and
+  approval, makes sense from stage 5); the shift register can only send.
+- Stage 3 done (commit 6285a35): VIC-II (6569) after Bauer, cycle-exact: badlines and sprite DMA
+  halt the CPU via BA, border flip-flops, all graphics modes, sprites with
+  expansion, priority and collisions, raster IRQ. Output as PNG.
+  Deviation from Bauer's rule 7: sprite display ends only in cycle 58.
+  Open: light pen, NTSC (6567), subtleties such as the first three c-accesses of a
+  badline forced in the middle of the line ($FF), pixel delay on
+  color register changes; border tricks (opening the border, FLI) still untested.
+- Stage 4 done: simple SID of our own (no reSID): three voices with triangle,
+  sawtooth, pulse, noise, sync, ring modulation, ADSR with the datasheet
+  timings (incl. the ADSR bug), filter (low/band/high pass, resonance),
+  digis via the volume register; output 44.1 kHz, WAV via `c64cli -w`.
+  Simplified: combined waveforms as AND, filter curve linear (more like the 8580),
+  no distinction between 6581/8580, sound in `-i` not yet audible (but in the window).
+- Interim step macOS window (before stage 6, without Xcode): `core/c64host.[ch]` is
+  the layer for every host interface, including the later iOS app. The audio callback
+  (AVAudioEngine) drives the emulation, so picture and sound stay in sync (50 frames/s).
+  Keys stay pressed for at least 2 frames so the KERNAL also sees fast typing.
+  The app `build/C64.app` (Swift, AppKit, built with swiftc from the Command
+  Line Tools) shows the picture without smoothing, takes keyboard input by character,
+  plays the sound and loads `.prg` (menu, drag onto the window). Without audio output
+  a timer drives the clock. (Commit 9c3683f, together with stage 4.)
+- Stage 5 done: `core/d64.[ch]` reads and writes `.d64` (35 and 40 tracks),
+  directory, patterns (`*`, `?`), directory as a BASIC program for `LOAD"$",8`.
+  Drive 8 without 1541 emulation: traps in the KERNAL routines LOAD ($F4C4) and
+  SAVE ($F605) load or save immediately via the image; "SEARCHING FOR",
+  "LOADING", "SAVING", `?FILE NOT FOUND` and VERIFY behave as usual.
+  Only with the original KERNAL (bytes are checked). Autostart: `LOAD"*",8,1` and
+  `RUN`. Joystick via arrow keys + ⌥ or gamepad (GameController), port 1/2.
+  Snapshots: whole state without ROMs and disk, with a header (size, version).
+  Open: real 1541 emulation for games with their own fast loader and for
+  OPEN/GET/PRINT# on device 8 (so far `?DEVICE NOT PRESENT`); SAVE replaces an
+  existing file of the same name (the real 1541 only with `@0:`); snapshots are
+  readable only with the same program version; gamepad untested (none available).
   (Commit 2012b07.)
-- Etappe 6 begonnen: Xcode-Projekt `ios/C64.xcodeproj` (Ordner werden automatisch
-  übernommen: `ios/C64`, `core`, `shared`). Gemeinsamer Swift-Code für Mac und iPhone
-  in `shared/` (Ton und Takt, Joystick/Gamepad, Bild, Tastenzuordnung). App: Bild ohne
-  Glättung, Bildschirmtastatur (iPhone-Tastatur plus Leiste mit RUN/STOP, RESTORE,
-  CLR/HOME, F-Tasten, Cursor, einrastendem SHIFT, C= und CTRL), Bluetooth-Tastatur mit
-  echtem Drücken/Loslassen, Gamepad, Menü (Öffnen mit Autostart, Diskette einlegen,
-  anlegen, auswerfen, Spielstand, Einsetzen, Joystick-Port, Reset). ROMs: eigene
-  Dateien über „ROM-Dateien wählen“ oder die Dateien-App, erkannt am Inhalt
-  (`c64_rom_kind`). Disketten von außen werden nach „Disketten/“ kopiert, SAVE schreibt
-  dorthin zurück. Im Hintergrund hält die Emulation an.
-  Im Simulator geprüft (iPhone 18 Pro, iOS 27.3): ROMs mit beliebigen Namen (auch die
-  16-KB-Datei BASIC+KERNAL) erkannt, BASIC startet, Tippen über Bluetooth-/Mac-Tastatur
-  und Bildschirmtastatur, Tastenleiste (SHIFT + CLR/HOME), Hoch- und Querformat.
-  iPhone Duo (aufklappbar): Der Knick kommt als „reserved region“ (`.division`) aus
-  UIKit (`ios/C64/Fold.swift`). Halb aufgeklappt wie ein Buch: links Bild, rechts große
-  Tasten; wie ein Laptop (gedreht): oben das ganze Bild, unten direkt unter dem Knick
-  die Tastenleiste und darunter die iPhone-Tastatur, die sich von selbst öffnet (die
-  Tastenhöhe richtet sich nach dem Platz bis zur Tastatur). Zugeklappt und ganz offen:
-  die Anordnung mit dem größeren Bild. Tastenleiste einzeilig mit 12 Tasten (RUN/STOP,
-  F1–F8 als Menü, SHIFT, C=, CTRL, CLR/HOME, Cursor, Joystick-Umschalter, App-Menü);
-  RESTORE und „Tastatur zeigen“ im App-Menü, Antippen des Bildes öffnet die Tastatur.
-  Joystick am Bildschirm (`ios/C64/JoystickPad.swift`): Knüppel mit 8 Richtungen, zwei
-  graue Feuerknöpfe übereinander (unten FEUER, oben kleiner DAUER für Dauerfeuer, etwa
-  8-mal pro Sekunde), dazwischen SPACE, RETURN, F1–F8, RUN/STOP; Knüppel und Knöpfe
-  jeweils mittig in ihrer Seite; Tastenleiste und Joystick unten über die ganze Breite
-  (auch unter dem Streifen mit Uhrzeit und Kamera). Vorgabe Rechtshänder: Feuer links, Knüppel rechts;
-  „Linkshänder (Feuer rechts)“ im Menü, gespeichert. Im Querformat links und rechts
-  neben dem Bild, beim Duo als Laptop unter dem Knick. Geprüft mit PEEK(56320): Feuer
-  15, links 27, links oben 26; Dauerfeuer 20 Wechsel in 2 s. Alle Haltungen angesehen.
-  Noch nicht auf einem echten iPhone (braucht die Signatur mit der eigenen Apple-ID).
-  SID-Musikdateien (`.sid`, PSID/RSID, `core/psid.[ch]`): Daten ins RAM (auch unter
-  die ROMs), ein kleiner Treiber ruft Init mit der Liednummer und Play 50-mal pro
-  Sekunde (Raster-IRQ) oder über den CIA-Timer; `$01` passend zur Adresse.
-  Kommandozeile `-S datei.sid -n Lied`, in beiden Apps öffnen und Lied wechseln.
-  Geprüft mit Krakout (Ben Daglish, 22 Lieder, liegt unter dem KERNAL) und der
-  Diskette „Krakout Sound's“ (Packer, Menü, Jingle); beide Dateien nur lokal.
-  SID-Ausgang 30 % leiser (vorher übersteuerten laute Stellen). SID-Chip wählbar:
-  6581 (alter C64, Vorgabe) mit krummer Filterkurve (eigene S-Kurve, ~220 Hz bis
-  14 kHz), schwächerer Resonanz und lauten Digis über $D418; 8580 (C64C) mit gerader
-  Filterkurve (30 Hz bis 12 kHz), starker Resonanz und fast stummen Digis. Menü
-  „SID-Chip“ (iPhone), „Maschine“ (Mac), Kommandozeile `-m 6581|8580`; gespeichert,
-  bleibt über Reset und Spielstände. Krakout klingt auf beiden fast gleich (kein Filter).
-  Offen: Joystick zum Antippen auf dem Bildschirm, App-Symbol, Mac-Code auf die
-  gemeinsame Steuerung umstellen, RSID mit BASIC-Teil.
+- Stage 6 begun: Xcode project `ios/C64.xcodeproj` (folders are picked up
+  automatically: `ios/C64`, `core`, `shared`). Shared Swift code for Mac and iPhone
+  in `shared/` (sound and clock, joystick/gamepad, picture, key mapping). App: picture without
+  smoothing, on-screen keyboard (iPhone keyboard plus a bar with RUN/STOP, RESTORE,
+  CLR/HOME, F keys, cursor, latching SHIFT, C= and CTRL), Bluetooth keyboard with
+  real press/release, gamepad, menu (open with autostart, insert disk, create,
+  eject, snapshot, paste, joystick port, reset). ROMs: own
+  files via "ROM-Dateien wählen" (choose ROM files) or the Files app, recognized by content
+  (`c64_rom_kind`). Disks from outside are copied to "Disketten/", SAVE writes back
+  there. In the background the emulation pauses.
+  Checked in the simulator (iPhone 18 Pro, iOS 27.3): ROMs with arbitrary names (also the
+  16 KB file BASIC+KERNAL) recognized, BASIC starts, typing via Bluetooth/Mac keyboard
+  and on-screen keyboard, key bar (SHIFT + CLR/HOME), portrait and landscape.
+  iPhone Duo (foldable): the fold comes as a "reserved region" (`.division`) from
+  UIKit (`ios/C64/Fold.swift`). Half open like a book: picture on the left, large
+  keys on the right; like a laptop (rotated): the whole picture on top, below it directly under the fold
+  the key bar and below that the iPhone keyboard, which opens by itself (the
+  key height depends on the space down to the keyboard). Closed and fully open:
+  the layout with the larger picture. Key bar in one row with 12 keys (RUN/STOP,
+  F1–F8 as a menu, SHIFT, C=, CTRL, CLR/HOME, cursor, joystick toggle, app menu);
+  RESTORE and "Tastatur zeigen" (show keyboard) in the app menu, tapping the picture opens the keyboard.
+  On-screen joystick (`ios/C64/JoystickPad.swift`): stick with 8 directions, two
+  gray fire buttons on top of each other (bottom FEUER (fire), top smaller DAUER for autofire, about
+  8 times per second), in between SPACE, RETURN, F1–F8, RUN/STOP; stick and buttons
+  each centered in their side; key bar and joystick at the bottom across the full width
+  (also below the strip with the clock and camera). Default right-handed: fire on the left, stick on the right;
+  "Linkshänder (Feuer rechts)" (left-handed, fire on the right) in the menu, saved. In landscape left and right
+  of the picture, on the Duo as a laptop below the fold. Checked with PEEK(56320): fire
+  15, left 27, up-left 26; autofire 20 toggles in 2 s. All postures inspected.
+  Not yet on a real iPhone (needs signing with one's own Apple ID).
+  SID music files (`.sid`, PSID/RSID, `core/psid.[ch]`): data into RAM (also under
+  the ROMs), a small driver calls init with the song number and play 50 times per
+  second (raster IRQ) or via the CIA timer; `$01` matching the address.
+  Command line `-S file.sid -n song`, open and change song in both apps.
+  Checked with Krakout (Ben Daglish, 22 songs, lies under the KERNAL) and the
+  disk "Krakout Sound's" (packer, menu, jingle); both files only local, in
+  `examples/krakout/` (ignored by .gitignore, never committed).
+  SID output 30 % quieter (loud passages used to clip). SID chip selectable:
+  6581 (old C64, default) with a crooked filter curve (own S-curve, ~220 Hz to
+  14 kHz), weaker resonance and loud digis via $D418; 8580 (C64C) with a straight
+  filter curve (30 Hz to 12 kHz), strong resonance and almost silent digis. Menu
+  "SID-Chip" (iPhone), "Maschine" (Mac), command line `-m 6581|8580`; saved,
+  persists across reset and snapshots. Krakout sounds almost the same on both (no filter).
+  Open: tap-to-use on-screen joystick, app icon, switch the Mac code to the
+  shared controls, RSID with a BASIC part.
 
-## Aufbau
+## Layout
 
-- `core/cpu6510.[ch]` – CPU, ein Takt pro `cpu_tick()`.
-- `core/cia6526.[ch]` – CIA 6526, ein Takt pro `cia_tick()`.
-- `core/vic6569.[ch]` – VIC-II, ein Takt pro `vic_tick()`, Bildspeicher 504 × 312.
-- `core/sid6581.[ch]` – SID, ein Takt pro `sid_tick()`, Samples im Ringpuffer.
-- `core/c64.[ch]` – Speicher, Banking, ROMs, Tastatur, `.prg`.
-- `core/c64keys.[ch]` – Text in Tastendrücke übersetzen und im Bildtakt tippen.
-- `core/d64.[ch]` – Diskettenabbild der 1541: Verzeichnis, Lesen, Speichern, Formatieren.
-- `core/psid.[ch]` – SID-Musikdateien (PSID/RSID) laden und abspielen.
-- `core/c64host.[ch]` – Schicht für Oberflächen: Takt über den Ton, Tasten, Bild (RGBA),
-  Diskette, Joystick, Spielstände.
-- `shared/` – Swift für Mac und iPhone: `Audio.swift` (Ton, Takt), `Joystick.swift`,
-  `Frame.swift` (Bild), `KeyMap.swift` (Zeichen -> C64-Taste), `SidTune.swift`.
-- `mac/` – macOS-Fenster (`main.swift`, `C64View.swift`).
-- `ios/` – iOS-App: `C64.xcodeproj`, `C64/` (`C64App.swift`, `Emulator.swift`,
-  `ScreenView.swift`, `KeyBar.swift`, `Fold.swift` für das iPhone Duo).
-- `tools/c64cli.c` – Kommandozeilenprogramm; `tools/png.c` – PNG ohne Bibliotheken.
-- `tests/` – eigene Tests; `tests/ext/` – fremde Testdateien (nicht im Repo).
+- `core/cpu6510.[ch]` – CPU, one cycle per `cpu_tick()`.
+- `core/cia6526.[ch]` – CIA 6526, one cycle per `cia_tick()`.
+- `core/vic6569.[ch]` – VIC-II, one cycle per `vic_tick()`, frame buffer 504 × 312.
+- `core/sid6581.[ch]` – SID, one cycle per `sid_tick()`, samples in a ring buffer.
+- `core/c64.[ch]` – memory, banking, ROMs, keyboard, `.prg`.
+- `core/c64keys.[ch]` – translate text into key presses and type them at the frame rate.
+- `core/d64.[ch]` – 1541 disk image: directory, reading, saving, formatting.
+- `core/psid.[ch]` – load and play SID music files (PSID/RSID).
+- `core/c64host.[ch]` – layer for host interfaces: clock via audio, keys, picture (RGBA),
+  disk, joystick, snapshots.
+- `shared/` – Swift for Mac and iPhone: `Audio.swift` (sound, clock), `Joystick.swift`,
+  `Frame.swift` (picture), `KeyMap.swift` (character -> C64 key), `SidTune.swift`.
+- `mac/` – macOS window (`main.swift`, `C64View.swift`).
+- `ios/` – iOS app: `C64.xcodeproj`, `C64/` (`C64App.swift`, `Emulator.swift`,
+  `ScreenView.swift`, `KeyBar.swift`, `Fold.swift` for the iPhone Duo).
+- `tools/c64cli.c` – command-line program; `tools/png.c` – PNG without libraries.
+- `tests/` – our own tests; `tests/ext/` – third-party test files (not in the repo).
 
-## Benutzung
+## Usage
 
-    make                                # baut build/c64cli und die Tests
-    make test                           # CPU, Dormann (tests/ext/), CIA, VIC, SID, d64, Oberflächen-Schicht, BASIC
-    make mac                            # baut build/C64.app (macOS-Fenster)
-    open build/C64.app                  # startet den C64 im Fenster
-    make mactest                        # Fenster-Selbsttest: tippen, Diskette laden/speichern, build/fenster*.png
-    make ios                            # iOS-App für den Simulator bauen (build/ios)
-    make ios-device                     # iOS-App fürs iPhone bauen (ohne Signatur)
-    build/c64cli                        # startet bis READY., gibt den Bildschirm aus
-    build/c64cli -t 'PRINT 2+3\n'       # tippt Text (\n = RETURN, \e = RUN/STOP, \w = 1 s warten)
-    build/c64cli -p spiel.prg -t 'RUN\n' # lädt ein .prg und startet es
-    build/c64cli -d spiel.d64 -t 'LOAD"$",8\nLIST\n'   # Diskette: Verzeichnis zeigen
-    build/c64cli -S musik.sid -n 2 -s 60 -w lied2.wav     # SID-Musik: Lied 2 als WAV
-    build/c64cli -m 8580 -S musik.sid -w lied.wav         # mit dem SID 8580 statt 6581
-    build/c64cli -o bild.png            # speichert am Ende das Bild (384 × 272)
-    build/c64cli -w ton.wav             # speichert den Ton (anhören: afplay ton.wav)
-    build/c64cli -i                     # interaktiv in Echtzeit im Terminal
-                                        # (Esc = RUN/STOP, Strg-R = RESTORE, Strg-C = Ende)
+    make                                # builds build/c64cli and the tests
+    make test                           # CPU, Dormann (tests/ext/), CIA, VIC, SID, d64, host layer, BASIC
+    make mac                            # builds build/C64.app (macOS window)
+    open build/C64.app                  # starts the C64 in a window
+    make mactest                        # window self-test: type, load/save disk, build/fenster*.png
+    make ios                            # build the iOS app for the simulator (build/ios)
+    make ios-device                     # build the iOS app for the iPhone (unsigned)
+    build/c64cli                        # boots up to READY., prints the screen
+    build/c64cli -t 'PRINT 2+3\n'       # types text (\n = RETURN, \e = RUN/STOP, \w = wait 1 s)
+    build/c64cli -p spiel.prg -t 'RUN\n' # loads a .prg and starts it
+    build/c64cli -d spiel.d64 -t 'LOAD"$",8\nLIST\n'   # disk: show the directory
+    build/c64cli -S musik.sid -n 2 -s 60 -w lied2.wav     # SID music: song 2 as WAV
+    build/c64cli -m 8580 -S musik.sid -w lied.wav         # with the SID 8580 instead of 6581
+    build/c64cli -o bild.png            # saves the picture at the end (384 × 272)
+    build/c64cli -w ton.wav             # saves the sound (listen with: afplay ton.wav)
+    build/c64cli -i                     # interactive in real time in the terminal
+                                        # (Esc = RUN/STOP, Ctrl-R = RESTORE, Ctrl-C = quit)
 
-### Tasten im Fenster
+### Keys in the window
 
-Die Tasten gelten nach Zeichen: Was die eigene Tastatur erzeugt, erscheint am C64
-(`"` liegt auf der deutschen Tastatur auf SHIFT+2, `@` auf Option+L).
+Keys apply by character: whatever your own keyboard produces appears on the C64
+(`"` is on SHIFT+2 on the German keyboard, `@` on Option+L).
 
 | Mac                     | C64                                   |
 |-------------------------|---------------------------------------|
 | Esc                     | RUN/STOP                              |
 | Tab                     | CTRL                                  |
-| ctrl                    | Commodore-Taste (mit SHIFT: Zeichensatz umschalten) |
+| ctrl                    | Commodore key (with SHIFT: switch character set) |
 | ⌫ / SHIFT+⌫             | DEL / INST                            |
-| fn+← (Pos1)             | CLR/HOME (mit SHIFT: Bildschirm löschen) |
-| Pfeiltasten             | Cursor                                |
+| fn+← (Home)             | CLR/HOME (with SHIFT: clear screen)   |
+| Arrow keys              | Cursor                                |
 | F1–F8                   | F1–F8                                 |
-| fn+↑ (Bild auf) oder ⌘R | RESTORE                               |
+| fn+↑ (Page Up) or ⌘R    | RESTORE                               |
 | ⌘.                      | RUN/STOP + RESTORE                    |
-| ⇧⌘R                     | Reset (Aus und Ein)                   |
-| ⌘V                      | Text aus der Zwischenablage tippen    |
-| ⌘O oder Datei ziehen    | `.prg`/`.d64` starten, Spielstand laden |
-| ⌘D                      | Diskette einlegen, ohne zu starten    |
-| ⌘N                      | leere Diskette anlegen (für SAVE)     |
-| ⌘E                      | Diskette auswerfen                    |
-| ⌘S / ⌘L                 | Spielstand speichern / laden (Schnellspeicher) |
-| ⇧⌘S                     | Spielstand sichern unter …            |
-| ⌘] / ⌘[                 | nächstes / voriges Lied einer `.sid`  |
-| ⌘J                      | Pfeiltasten + ⌥ (Feuer) als Joystick  |
-| ⌘1 / ⌘2                 | Joystick an Port 1 / Port 2           |
-| ⌃⌘F                     | Vollbild                              |
+| ⇧⌘R                     | Reset (power off and on)              |
+| ⌘V                      | Type text from the clipboard          |
+| ⌘O or drag a file       | Start `.prg`/`.d64`, load snapshot    |
+| ⌘D                      | Insert disk without starting          |
+| ⌘N                      | Create an empty disk (for SAVE)       |
+| ⌘E                      | Eject disk                            |
+| ⌘S / ⌘L                 | Save / load snapshot (quick save)     |
+| ⇧⌘S                     | Save snapshot as …                    |
+| ⌘] / ⌘[                 | Next / previous song of a `.sid`      |
+| ⌘J                      | Arrow keys + ⌥ (fire) as joystick     |
+| ⌘1 / ⌘2                 | Joystick on port 1 / port 2           |
+| ⌃⌘F                     | Full screen                           |
 
-Nach SAVE schreibt die App das geänderte Abbild sofort in seine `.d64`-Datei zurück.
-Der Schnellspeicher liegt in `~/Library/Application Support/C64/`.
+After SAVE the app immediately writes the changed image back to its `.d64` file.
+The quick save lives in `~/Library/Application Support/C64/`.

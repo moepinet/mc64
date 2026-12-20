@@ -1,14 +1,14 @@
-// JoystickPad.swift – Joystick am Bildschirm: Knüppel mit 8 Richtungen,
-// zwei Feuerknöpfe übereinander (FEUER und DAUER für Dauerfeuer) und
-// dazwischen die Tasten, die Spiele oft brauchen (SPACE, RETURN, F1–F8,
-// RUN/STOP). Rechtshänder: Feuer links, Knüppel rechts; Linkshänder
-// gespiegelt. Knüppel und Feuer lassen sich gleichzeitig drücken.
+// JoystickPad.swift – on-screen joystick: stick with 8 directions,
+// two fire buttons stacked (FEUER and DAUER for autofire) and
+// between them the keys games often need (SPACE, RETURN, F1–F8,
+// RUN/STOP). Right-handed: fire on the left, stick on the right; left-handed
+// mirrored. Stick and fire can be pressed at the same time.
 
 import SwiftUI
 import UIKit
 
-/// Knüppel: Finger ziehen, Richtung nach Winkel (8 Sektoren), kleiner
-/// Totbereich in der Mitte
+/// Stick: drag a finger, direction by angle (8 sectors), small
+/// dead zone in the center
 struct StickView: View {
     @EnvironmentObject var emu: Emulator
     let size: CGFloat
@@ -55,7 +55,7 @@ struct StickView: View {
         knob = CGSize(width: dx, height: dy)
         var b: Int32 = 0
         if len > r * 0.18 {
-            let angle = atan2(-Double(p.y - r), Double(p.x - r))      // 0 = rechts, 90° = oben
+            let angle = atan2(-Double(p.y - r), Double(p.x - r))      // 0 = right, 90° = up
             let sector = (Int((angle / (.pi / 4)).rounded()) + 8) % 8
             let dirs: [Int32] = [
                 JoystickInput.right, JoystickInput.up | JoystickInput.right, JoystickInput.up,
@@ -73,10 +73,10 @@ struct StickView: View {
     }
 }
 
-/// Zwei graue Knöpfe übereinander: unten groß FEUER, oben etwas kleiner
-/// DAUER (Dauerfeuer, solange gedrückt)
+/// Two gray buttons stacked: large FEUER (fire) at the bottom, slightly smaller
+/// DAUER (autofire, while held) on top
 struct FireButtons: View {
-    let size: CGFloat           // Durchmesser des großen Knopfs
+    let size: CGFloat           // diameter of the large button
 
     var body: some View {
         VStack(spacing: size * 0.12) {
@@ -100,7 +100,7 @@ struct RoundFireButton: View {
         if autofire { emu.joystick.setAutofire(true) } else { emu.joystick.setTouchFire(true) }
     }
 
-    /// Spiele fragen den Joystick oft nur einmal pro Bild ab: mindestens 60 ms halten
+    /// Games often poll the joystick only once per frame: hold for at least 60 ms
     private func release() {
         let wait = max(0, 0.06 - Date().timeIntervalSince(pressedAt))
         let auto = autofire
@@ -125,7 +125,7 @@ struct RoundFireButton: View {
                     press()
                 }
                 .onEnded { _ in
-                    if !down { press() }        // sehr kurzer Tipp
+                    if !down { press() }        // very short tap
                     down = false
                     release()
                 })
@@ -134,7 +134,7 @@ struct RoundFireButton: View {
     }
 }
 
-/// Die Tasten zwischen Knüppel und Feuer (6 Stück)
+/// The keys between stick and fire (6 of them)
 struct JoystickKeys<Menu: View>: View {
     let columns: Int
     @ViewBuilder var menu: () -> Menu
@@ -152,8 +152,8 @@ struct JoystickKeys<Menu: View>: View {
     }
 }
 
-/// Zeile für unter dem Bild: Feuer | Tasten | Knüppel (Rechtshänder) oder
-/// gespiegelt; Knüppel und Feuerknöpfe jeweils mittig in ihrer Seite
+/// Row below the picture: fire | keys | stick (right-handed) or
+/// mirrored; stick and fire buttons each centered in their side
 struct JoystickRow<Menu: View>: View {
     @EnvironmentObject var emu: Emulator
     let height: CGFloat
@@ -165,7 +165,7 @@ struct JoystickRow<Menu: View>: View {
             let keysW = min(innerW * 0.34, 156)
             let side = max(60, (innerW - keysW - 16) / 2)
             let stick = min(side, innerH)
-            let big = min(side * 0.8, innerH / 1.9)          // zwei Knöpfe übereinander
+            let big = min(side * 0.8, innerH / 1.9)          // two buttons stacked
             let keyHeight = min(50, max(30, (innerH - 8) / 3))
             HStack(spacing: 8) {
                 Group {

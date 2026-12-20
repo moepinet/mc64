@@ -1,5 +1,5 @@
-"""wavfreq.py – Grundfrequenz einer WAV-Datei über Nulldurchgänge (letzte Sekunde).
-Aufruf: python3 -I tests/wavfreq.py datei.wav [soll_hz]"""
+"""wavfreq.py – fundamental frequency of a WAV file via zero crossings (last second).
+Usage: python3 -I tests/wavfreq.py file.wav [expected_hz]"""
 import struct
 import sys
 import wave
