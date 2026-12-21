@@ -32,7 +32,7 @@ The core is portable C (C11) without dependencies; the app comes later in Swift/
    joystick, saved states (snapshots).
 6. **iOS app** in Swift/SwiftUI: display, on-screen keyboard,
    Bluetooth keyboard and gamepad, files via the Files app.
-   Xcode 27.3 with the iOS SDK is also installed on moepair (`xcode-select` points
+   Xcode 27.3 with the iOS SDK is also installed on the development Mac (`xcode-select` points
    there to the Command Line Tools; the Makefile calls Xcode directly).
 
 ## Status (2026-12-18)

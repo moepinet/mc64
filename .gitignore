@@ -1,5 +1,9 @@
-# Build
+# Build output (make, xcodebuild)
 build/
+ios/build/
+DerivedData/
+*.o
+*.dSYM/
 
 # ROMs are copyrighted: never in the repo
 roms/*
@@ -10,17 +14,26 @@ roms/*
 # Third-party test files (e.g. Dormann, GPL-3.0) stay local
 tests/ext/
 
-# Third-party programs and disks
+# Third-party programs, disks, tapes, music and archives
+examples/
 *.prg
 *.d64
+*.g64
 *.t64
-*.crt
 *.tap
+*.crt
 *.sid
-examples/krakout/
+*.zip
+*.nfo
 
+# Save games and recordings
+*.c64snap
+*.wav
+
+# System and editor files
 .DS_Store
 xcuserdata/
 *.xcworkspace/xcuserdata/
-ios/build/
-*.c64snap
+*.swp
+.vscode/
+*.log
