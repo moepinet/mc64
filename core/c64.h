@@ -112,6 +112,14 @@ int c64_load_prg(c64 *m, const uint8_t *data, size_t len, uint16_t *start, uint1
  * (OPEN, games' own fast loaders) still see no drive. */
 void c64_attach_disk(c64 *m, struct d64 *d);
 
+/* Tape in the datasette (T64 image, owned by the caller). It is not part of
+ * the machine state (snapshots stay the same): run with c64_run_tape, which
+ * checks before each cycle whether the KERNAL's tape LOAD starts; then the
+ * program comes straight from the image ("SEARCHING", "LOADING", no
+ * PRESS PLAY ON TAPE). c64_tape_trap is that check for a single cycle. */
+void c64_tape_trap(c64 *m, const uint8_t *img, size_t len);
+void c64_run_tape(c64 *m, uint64_t cycles, const uint8_t *img, size_t len);
+
 /* Snapshot: the entire state except ROMs and disk, after a header of
  * C64_SNAPSHOT_HEADER bytes with details for checks before loading (format
  * version, layout of the state, CRC32 of the ROMs, SID chip, disk name and
@@ -129,6 +137,10 @@ typedef struct c64_snapinfo {
     char disk_name[17];     /* its name and ID (ASCII) */
     char disk_id[3];
     int64_t time;           /* seconds since 1970, 0 = unknown */
+    int has_tape;           /* a tape was in the datasette when saving */
+    uint32_t tape_crc;      /* CRC32 of its image */
+    char tape_name[25];     /* its name and the name of its first program (ASCII) */
+    char tape_program[17];
 } c64_snapinfo;
 
 size_t c64_snapshot_size(void);
@@ -138,6 +150,12 @@ int c64_snapshot_load(c64 *m, const uint8_t *in, size_t len);    /* 0 = ok, -1 =
 /* Reads the header: 0 = a snapshot (info->compatible says whether it loads),
  * -1 = not a snapshot */
 int c64_snapshot_info(const uint8_t *in, size_t len, c64_snapinfo *info);
+
+/* Notes the tape in the datasette (T64 image) in a saved snapshot's header:
+ * CRC32, tape name and first program, so that it can be inserted again */
+void c64_snapshot_set_tape(uint8_t *snap, size_t len, const uint8_t *img, size_t imglen);
+
+uint32_t c64_crc32(const uint8_t *p, size_t n);
 
 /* Fingerprint of the state layout (sizes and offsets of struct c64 and its
  * chips). Changes whenever a change to the structs makes old snapshots

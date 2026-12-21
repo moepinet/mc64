@@ -122,6 +122,21 @@ The core is portable C (C11) without dependencies; the app comes later in Swift/
   Duo turned sideways. On the Duo as a laptop below the fold. Checked with PEEK(56320): fire
   15, left 27, up-left 26; autofire 20 toggles in 2 s. All postures inspected.
   Not yet on a real iPhone (needs signing with one's own Apple ID).
+  Tapes (`.t64`, `core/t64.[ch]`): the image sits in the datasette (host layer, not part of
+  the machine state, so snapshots stay compatible). `c64_run_tape` checks before each
+  cycle for the KERNAL's tape LOAD ($F533, device 1) and loads the program straight from
+  the image ("SEARCHING [FOR name]", "LOADING", no PRESS PLAY ON TAPE); names match like
+  tape (start of the name, * and ? as on disk), secondary address 0 relocates only BASIC
+  programs ($0801). Wrong end addresses in T64 files are corrected from the offsets.
+  Autostart types LOAD and RUN. CLI `-T tape.t64`, Mac and iPhone open .t64, the game list
+  shows tapes. Checked with Wizard of Wor (CLI, iPhone Duo simulator).
+  Save games with a tape: the host layer notes it in the snapshot header (byte 64 on:
+  inserted, CRC32 of the image, tape name, first program; older files have zeros there).
+  The check before loading warns with C64SNAP_TAPE_MISSING if it is not in the datasette;
+  the apps look for it by CRC32 (iPhone: "Bänder/", where tapes from outside are copied,
+  "Spiele/", Documents, the chosen folder; Mac: recent files, folder of the snapshot and of
+  the last tape) and insert it. The save game list shows "Band „NAME“". Checked in the
+  simulator: Wizard of Wor saved, app restarted, save game loaded, tape back in.
   SID music files (`.sid`, PSID/RSID, `core/psid.[ch]`): data into RAM (also under
   the ROMs), a small driver calls init with the song number and play 50 times per
   second (raster IRQ) or via the CIA timer; `$01` matching the address.
@@ -164,6 +179,7 @@ The core is portable C (C11) without dependencies; the app comes later in Swift/
 - `core/c64keys.[ch]` – translate text into key presses and type them at the frame rate.
 - `core/d64.[ch]` – 1541 disk image: directory, reading, saving, formatting.
 - `core/psid.[ch]` – load and play SID music files (PSID/RSID).
+- `core/t64.[ch]` – T64 tape images: directory, name search (LOAD on device 1 in `c64.c`).
 - `core/c64host.[ch]` – layer for host interfaces: clock via audio, keys, picture (RGBA),
   disk, joystick, snapshots.
 - `shared/` – Swift for Mac and iPhone: `Audio.swift` (sound, clock), `Joystick.swift`,

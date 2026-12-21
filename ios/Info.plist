@@ -18,6 +18,7 @@
 			<key>LSItemContentTypes</key>
 			<array>
 				<string>local.mc64.d64</string>
+				<string>local.mc64.t64</string>
 				<string>local.mc64.prg</string>
 				<string>local.mc64.snapshot</string>
 				<string>local.mc64.sid</string>
@@ -26,6 +27,23 @@
 	</array>
 	<key>UTImportedTypeDeclarations</key>
 	<array>
+		<dict>
+			<key>UTTypeIdentifier</key>
+			<string>local.mc64.t64</string>
+			<key>UTTypeDescription</key>
+			<string>C64-Band</string>
+			<key>UTTypeConformsTo</key>
+			<array>
+				<string>public.data</string>
+			</array>
+			<key>UTTypeTagSpecification</key>
+			<dict>
+				<key>public.filename-extension</key>
+				<array>
+					<string>t64</string>
+				</array>
+			</dict>
+		</dict>
 		<dict>
 			<key>UTTypeIdentifier</key>
 			<string>local.mc64.d64</string>

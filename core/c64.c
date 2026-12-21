@@ -18,6 +18,7 @@
 #include <time.h>
 
 #include "d64.h"
+#include "t64.h"
 
 /* ---------- Processor port ---------- */
 
@@ -293,17 +294,76 @@ void c64_attach_disk(c64 *m, struct d64 *d)
     m->disk = d;
 }
 
+/* ---------- Tape (device 1): T64 images ---------- */
+
+/* at $F533 (tape branch of LOAD, A = device): take the program straight from
+ * the image instead of PRESS PLAY ON TAPE. Relocated to $C3/$C4 only with
+ * secondary address 0 and a BASIC program ($0801), as a tape header of type 1
+ * would; anything else goes to its own address. */
+static void trap_tape_load(c64 *m, const uint8_t *img, size_t len)
+{
+    t64_entry dir[T64_MAX_ENTRIES];
+    int n = t64_dir(img, len, dir, T64_MAX_ENTRIES);
+    uint8_t name[256];
+    int nlen = file_name(m, name);
+    int i = t64_find(dir, n, name, nlen);
+    if (i < 0) {
+        m->cpu.pc = 0xF704;                     /* ?FILE NOT FOUND */
+        return;
+    }
+    const t64_entry *e = &dir[i];
+    uint16_t addr = m->ram[0xB9] == 0 && e->start == 0x0801
+                        ? (uint16_t)(m->ram[0xC3] | m->ram[0xC4] << 8) : e->start;
+    int verify = m->ram[0x93] != 0;
+    uint8_t status = 0;
+    for (uint32_t k = 0; k < e->size; k++, addr++) {
+        uint8_t b = img[e->offset + k];
+        if (!verify) c64_poke(m, addr, b);
+        else if (c64_peek(m, addr) != b) status |= 0x10;
+    }
+    m->ram[0xAE] = (uint8_t)(addr & 0xFF);
+    m->ram[0xAF] = (uint8_t)(addr >> 8);
+    m->ram[0x90] = status;
+    /* "SEARCHING [FOR name]", then "LOADING", then CLC, LDX $AE, LDY $AF, RTS */
+    uint16_t r = 0xF5A9 - 1;
+    m->ram[0x100 + m->cpu.s--] = (uint8_t)(r >> 8);
+    m->ram[0x100 + m->cpu.s--] = (uint8_t)(r & 0xFF);
+    kernal_call(m, 0xF5AF, 0xF5D2);
+}
+
+void c64_tape_trap(c64 *m, const uint8_t *img, size_t len)
+{
+    if (m->cpu.pc != 0xF533 || !img || !cpu_at_fetch(&m->cpu) || !(m->bank & 0x02) ||
+        m->ram[0xBA] != 1) return;
+    const uint8_t *k = m->kernal;
+    if (k[0x1533] == 0x4A && k[0x1534] == 0xB0 && k[0x1535] == 0x03) trap_tape_load(m, img, len);
+}
+
+void c64_run_tape(c64 *m, uint64_t cycles, const uint8_t *img, size_t len)
+{
+    while (cycles--) {
+        if (m->cpu.pc == 0xF533) c64_tape_trap(m, img, len);
+        c64_tick(m);
+    }
+}
+
 /* ---------- Snapshots ---------- */
 
 /* Snapshot file (little endian): header of C64_SNAPSHOT_HEADER bytes, then
  * struct c64 without ROMs and pointers.
  *   0 magic, 8 state size, 12 format version, 16 layout fingerprint,
  *   20/24/28 CRC32 of BASIC, KERNAL, CHARGEN, 32 SID model, 33 disk inserted,
- *   34 disk name (16 bytes, ASCII), 50 disk ID (2), 56 time (64 bit), rest 0.
+ *   34 disk name (16 bytes, ASCII), 50 disk ID (2), 56 time (64 bit),
+ *   64 tape inserted, 68 CRC32 of the tape image, 72 tape name (24, ASCII),
+ *   96 name of its first program (16, ASCII), rest 0. The tape fields are
+ *   set by the host layer (the tape is not part of struct c64); older files
+ *   have zeros there, i.e. no tape.
  * Version 1: 16-byte header (magic, size, version). */
 #define SNAP_MAGIC     "C64SNAP\0"
 #define SNAP_VERSION   2u
 #define SNAP_HEADER_V1 16
+
+static uint32_t crc32(const uint8_t *p, size_t n);
 
 static void put32(uint8_t *p, uint32_t v)
 {
@@ -389,6 +449,30 @@ int c64_snapshot_save(const c64 *m, uint8_t *out, size_t len)
     return 0;
 }
 
+/* PETSCII name to ASCII: letters, digits and signs stay, the rest becomes '?' */
+static void ascii_name(char *out, const uint8_t *in, int n)
+{
+    for (int i = 0; i < n; i++) out[i] = (in[i] >= 0x20 && in[i] < 0x7F) ? (char)in[i] : '?';
+}
+
+void c64_snapshot_set_tape(uint8_t *snap, size_t len, const uint8_t *img, size_t imglen)
+{
+    t64_entry dir[1];
+    if (len < C64_SNAPSHOT_HEADER || !img || t64_dir(img, imglen, dir, 1) < 1) return;
+    snap[64] = 1;
+    put32(snap + 68, crc32(img, imglen));
+    char name[25] = "";
+    t64_tape_name(img, imglen, name, sizeof name);
+    memset(snap + 72, 0, 40);
+    memcpy(snap + 72, name, strlen(name));
+    ascii_name((char *)snap + 96, dir[0].name, dir[0].name_len);
+}
+
+uint32_t c64_crc32(const uint8_t *p, size_t n)
+{
+    return crc32(p, n);
+}
+
 int c64_snapshot_info(const uint8_t *in, size_t len, c64_snapinfo *info)
 {
     memset(info, 0, sizeof *info);
@@ -410,6 +494,12 @@ int c64_snapshot_info(const uint8_t *in, size_t len, c64_snapinfo *info)
     memcpy(info->disk_id, in + 50, 2);
     info->disk_id[2] = 0;
     info->time = get64(in + 56);
+    info->has_tape = in[64] != 0;
+    info->tape_crc = get32(in + 68);
+    memcpy(info->tape_name, in + 72, 24);
+    info->tape_name[24] = 0;
+    memcpy(info->tape_program, in + 96, 16);
+    info->tape_program[16] = 0;
     info->compatible = info->version == (int)SNAP_VERSION && size == sizeof(c64) &&
                        info->layout == c64_snapshot_layout() && len == c64_snapshot_size();
     return 0;

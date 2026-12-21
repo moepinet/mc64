@@ -80,8 +80,9 @@ final class Emulator: ObservableObject {
     static let quickSave = documents.appendingPathComponent("Schnellspeicher.c64snap")
     static let saveDir = documents.appendingPathComponent("Spielstände", isDirectory: true)
     static let gameDir = documents.appendingPathComponent("Spiele", isDirectory: true)
+    static let tapeDir = documents.appendingPathComponent("Bänder", isDirectory: true)
     /// Files the C64 starts from the game list
-    static let gameTypes: Set<String> = ["d64", "prg", "sid"]
+    static let gameTypes: Set<String> = ["d64", "t64", "prg", "sid"]
 
     /// A question with one action button (shown by MainView)
     struct Confirmation: Identifiable {
@@ -97,7 +98,7 @@ final class Emulator: ObservableObject {
         audio = EmulatorAudio(host: host)
         joystick = JoystickInput(host: host)
         c64host_sid_model(host, sidModel)
-        for dir in [Emulator.romDir, Emulator.diskDir, Emulator.saveDir, Emulator.gameDir] {
+        for dir in [Emulator.romDir, Emulator.diskDir, Emulator.saveDir, Emulator.gameDir, Emulator.tapeDir] {
             try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         }
         restoreLibraryFolder()
@@ -276,12 +277,13 @@ final class Emulator: ObservableObject {
             sections.append(GameSection(id: "folder", title: f.lastPathComponent, games: list(f, depth: 2)))
         }
         sections.append(GameSection(id: "disks", title: "Disketten", games: list(Emulator.diskDir, depth: 1)))
+        sections.append(GameSection(id: "tapes", title: "Bänder", games: list(Emulator.tapeDir, depth: 1)))
         return sections
     }
 
     // ---------- Files ----------
 
-    /// load and start a .prg, insert a .d64 (with autostart) or load a snapshot
+    /// load and start a .prg, insert a .d64 or .t64 (with autostart) or load a snapshot
     func open(_ url: URL, autostart: Bool = true) {
         let access = url.startAccessingSecurityScopedResource()
         defer { if access { url.stopAccessingSecurityScopedResource() } }
@@ -306,8 +308,20 @@ final class Emulator: ObservableObject {
                       "Erwartet werden 174 848 Byte (35 Spuren) oder 196 608 Byte (40 Spuren).")
                 return
             }
-            diskURL = localCopy(of: url, data: data)
+            diskURL = localCopy(of: url, data: data, in: Emulator.diskDir)
             updateTitle(url.lastPathComponent)
+        case "t64":
+            let rc = data.withUnsafeBytes { raw in
+                c64host_insert_tape(host, raw.bindMemory(to: UInt8.self).baseAddress, raw.count,
+                                    autostart ? 1 : 0)
+            }
+            guard rc == 0 else {
+                alert("\(url.lastPathComponent) ist kein .t64-Band",
+                      "Die Datei hat keinen T64-Kopf oder enthält kein Programm.")
+                return
+            }
+            _ = localCopy(of: url, data: data, in: Emulator.tapeDir)      // found again for save games
+            title = url.lastPathComponent
         case "c64snap":
             loadChecked(data)
         case "sid":
@@ -319,20 +333,21 @@ final class Emulator: ObservableObject {
             tune = t
             title = t.title
         default:
-            alert("Unbekannte Datei", "Der C64 öffnet .prg, .d64, .sid und Spielstände (.c64snap).")
+            alert("Unbekannte Datei", "Der C64 öffnet .prg, .d64, .t64, .sid und Spielstände (.c64snap).")
         }
     }
 
-    /// Disks from outside are copied to Disketten/ so that SAVE ends up there
-    private func localCopy(of url: URL, data: Data) -> URL {
+    /// Disks and tapes from outside are copied into the app (Disketten/,
+    /// Bänder/): SAVE ends up there, and save games find them again
+    private func localCopy(of url: URL, data: Data, in dir: URL) -> URL {
         let docs = Emulator.documents.resolvingSymlinksInPath().path
         if url.resolvingSymlinksInPath().path.hasPrefix(docs) { return url }
-        let base = url.deletingPathExtension().lastPathComponent
-        var dst = Emulator.diskDir.appendingPathComponent(url.lastPathComponent)
+        let base = url.deletingPathExtension().lastPathComponent, ext = url.pathExtension
+        var dst = dir.appendingPathComponent(url.lastPathComponent)
         var n = 2
         while FileManager.default.fileExists(atPath: dst.path) {
-            if (try? Data(contentsOf: dst)) == data { return dst }    // same disk
-            dst = Emulator.diskDir.appendingPathComponent("\(base) \(n).d64")
+            if (try? Data(contentsOf: dst)) == data { return dst }    // same file
+            dst = dir.appendingPathComponent("\(base) \(n).\(ext)")
             n += 1
         }
         try? data.write(to: dst)
@@ -445,7 +460,8 @@ final class Emulator: ObservableObject {
     }
 
     /// Check before loading: refuse unloadable snapshots, insert a missing
-    /// disk if it is among Disketten/, ask before loading despite warnings
+    /// disk if it is among Disketten/ and a missing tape if it is on the
+    /// iPhone or in the chosen folder, ask before loading despite warnings
     func loadChecked(_ data: Data) {
         var check = SnapshotCheck(host: host, data: data)
         if let r = check.refusal {
@@ -457,6 +473,15 @@ final class Emulator: ObservableObject {
                 at: Emulator.diskDir, includingPropertiesForKeys: nil)) ?? []
             if let disk = check.findDisk(in: disks) {
                 open(disk, autostart: false)
+                check = SnapshotCheck(host: host, data: data)
+            }
+        }
+        if check.tapeMissing {
+            var tapes = Emulator.files(in: Emulator.tapeDir, depth: 1) + Emulator.files(in: Emulator.gameDir, depth: 2)
+                + Emulator.files(in: Emulator.documents, depth: 1)
+            if let f = libraryFolder { tapes += Emulator.files(in: f, depth: 2) }
+            if let tape = check.findTape(in: tapes, read: Emulator.read) {
+                open(tape, autostart: false)
                 check = SnapshotCheck(host: host, data: data)
             }
         }

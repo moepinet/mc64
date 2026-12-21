@@ -11,6 +11,7 @@
 #include "c64keys.h"
 #include "d64.h"
 #include "psid.h"
+#include "t64.h"
 
 #define HOST_QUEUE   512
 #define HOST_HELD    16
@@ -49,6 +50,8 @@ struct c64host {
     int sid_song, sid_pending, sid_playing;
 
     d64 disk;                       /* disk in drive 8 */
+    uint8_t *tape;                  /* T64 image in the datasette */
+    size_t tape_len;
     int joy[2];
 
     uint64_t frame, vic_frames;
@@ -297,7 +300,8 @@ int c64host_render(c64host *h, float *out, int n)
         int want = n - got < 256 ? n - got : 256;
         int r = sid_read_samples(&h->m.sid, tmp, want);
         if (r == 0) {
-            c64_run(&h->m, 64);
+            if (h->tape) c64_run_tape(&h->m, 64, h->tape, h->tape_len);
+            else c64_run(&h->m, 64);
             if (h->m.vic.frames != h->vic_frames) {
                 h->vic_frames = h->m.vic.frames;
                 frame_done(h);
@@ -338,6 +342,7 @@ void c64host_destroy(c64host *h)
     free(h->prg);
     free(h->sid);
     d64_free(&h->disk);
+    free(h->tape);
     free(h);
 }
 
@@ -469,6 +474,42 @@ int c64host_new_disk(c64host *h, const char *name)
     return 0;
 }
 
+/* ---------- Tape ---------- */
+
+int c64host_insert_tape(c64host *h, const uint8_t *data, size_t len, int autostart)
+{
+    t64_entry dir[1];
+    if (!data || t64_dir(data, len, dir, 1) < 1) return -1;
+    uint8_t *copy = malloc(len);
+    if (!copy) return -1;
+    memcpy(copy, data, len);
+    pthread_mutex_lock(&h->lock);
+    free(h->tape);
+    h->tape = copy;
+    h->tape_len = len;
+    h->autostart = autostart ? "LOAD\rRUN\r" : NULL;
+    if (autostart && h->sid_playing) reset_locked(h);
+    pthread_mutex_unlock(&h->lock);
+    return 0;
+}
+
+void c64host_eject_tape(c64host *h)
+{
+    pthread_mutex_lock(&h->lock);
+    free(h->tape);
+    h->tape = NULL;
+    h->tape_len = 0;
+    pthread_mutex_unlock(&h->lock);
+}
+
+int c64host_tape_name(c64host *h, char *out, size_t len)
+{
+    pthread_mutex_lock(&h->lock);
+    int rc = h->tape ? t64_tape_name(h->tape, h->tape_len, out, len) : 0;
+    pthread_mutex_unlock(&h->lock);
+    return rc;
+}
+
 void c64host_eject_disk(c64host *h)
 {
     pthread_mutex_lock(&h->lock);
@@ -531,6 +572,7 @@ uint8_t *c64host_snapshot_save(c64host *h, size_t *len)
     if (!buf) return NULL;
     pthread_mutex_lock(&h->lock);
     int rc = c64_snapshot_save(&h->m, buf, n);
+    if (rc == 0 && h->tape) c64_snapshot_set_tape(buf, n, h->tape, h->tape_len);
     pthread_mutex_unlock(&h->lock);
     if (rc != 0) {
         free(buf);
@@ -559,9 +601,19 @@ int c64host_snapshot_check(c64host *h, const uint8_t *data, size_t len, c64_snap
         if (!h->disk.data || strcmp(name, info->disk_name) != 0 || strcmp(id, info->disk_id) != 0)
             flags |= C64SNAP_DISK_MISSING;
     }
+    if (info->has_tape && (!h->tape || c64_crc32(h->tape, h->tape_len) != info->tape_crc))
+        flags |= C64SNAP_TAPE_MISSING;
     if (info->sid_model >= 0 && info->sid_model != h->m.sid.model) flags |= C64SNAP_OTHER_SID;
     pthread_mutex_unlock(&h->lock);
     return flags;
+}
+
+int c64host_tape_ident(const uint8_t *data, size_t len, uint32_t *crc)
+{
+    t64_entry dir[1];
+    if (!data || t64_dir(data, len, dir, 1) < 1) return -1;
+    *crc = c64_crc32(data, len);
+    return 0;
 }
 
 int c64host_disk_ident(const uint8_t *data, size_t len, char *name, char *id)

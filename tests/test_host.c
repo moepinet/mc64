@@ -266,6 +266,64 @@ int main(void)
     typed("load \"x\",8\n");
     check(on_screen("?DEVICE NOT PRESENT"), "without disk: ?DEVICE NOT PRESENT");
 
+    /* Tape (T64) in the datasette: autostart with LOAD and RUN, LOAD "name",1 */
+    {
+        static uint8_t tape[64 + 32 + sizeof prg - 2];
+        memcpy(tape, "C64 tape image file", 19);
+        tape[0x21] = 1;
+        tape[0x22] = 1;
+        tape[0x24] = 1;
+        memcpy(tape + 0x28, "TESTBAND                ", 24);
+        uint8_t *d = tape + 64;
+        uint16_t end = (uint16_t)(0x0801 + sizeof prg - 2);
+        d[0] = 1; d[1] = 0x82; d[2] = 0x01; d[3] = 0x08;
+        d[4] = (uint8_t)(end & 0xFF); d[5] = (uint8_t)(end >> 8); d[8] = 96;
+        memcpy(d + 16, "BANDPROG        ", 16);
+        memcpy(tape + 96, prg + 2, sizeof prg - 2);
+        c64host_reset(h);
+        run(2.5, NULL);
+        check(c64host_insert_tape(h, prg, sizeof prg, 1) == -1, "not a .t64: rejected");
+        check(c64host_insert_tape(h, tape, sizeof tape, 1) == 0, ".t64 inserted");
+        char tname[32];
+        check(c64host_tape_name(h, tname, sizeof tname) == 1 && strcmp(tname, "TESTBAND") == 0,
+              "tape name TESTBAND");
+        run(3.0, NULL);
+        check(on_screen("SEARCHING") && on_screen("LOADING") && on_screen("\nPRG OK"),
+              "tape autostart: LOAD and RUN");
+        typed("new\nload \"band\",1\n");
+        check(on_screen("SEARCHING FOR BAND"), "LOAD \"BAND\",1 finds BANDPROG");
+        typed("list\n");
+        check(on_screen("10 PRINT \"PRG OK\""), "program from tape is in memory");
+        typed("load \"fehlt\",1\n");
+        check(on_screen("?FILE NOT FOUND"), "missing program on tape: ?FILE NOT FOUND");
+        /* snapshot with tape: header names it, the check wants it back */
+        size_t slen = 0;
+        uint8_t *snap = c64host_snapshot_save(h, &slen);
+        c64_snapinfo info;
+        uint32_t tcrc = 0;
+        check(snap && c64_snapshot_info(snap, slen, &info) == 0 && info.has_tape &&
+              strcmp(info.tape_name, "TESTBAND") == 0 && strcmp(info.tape_program, "BANDPROG") == 0 &&
+              c64host_tape_ident(tape, sizeof tape, &tcrc) == 0 && info.tape_crc == tcrc,
+              "snapshot notes the tape: name, program, CRC32");
+        check(c64host_tape_ident(prg, sizeof prg, &tcrc) == -1, "tape ident: not a .t64");
+        check(snap && c64host_snapshot_check(h, snap, slen, NULL) == 0, "same tape in: no warning");
+        c64host_eject_tape(h);
+        check(c64host_tape_name(h, tname, sizeof tname) == 0, "tape ejected");
+        check(snap && (c64host_snapshot_check(h, snap, slen, NULL) & C64SNAP_TAPE_MISSING),
+              "tape missing: warning");
+        tape[96 + 3] ^= 0x01;                       /* another tape */
+        c64host_insert_tape(h, tape, sizeof tape, 0);
+        int other = snap ? c64host_snapshot_check(h, snap, slen, NULL) : 0;
+        tape[96 + 3] ^= 0x01;
+        c64host_insert_tape(h, tape, sizeof tape, 0);
+        int back = snap ? c64host_snapshot_check(h, snap, slen, NULL) : -1;
+        check((other & C64SNAP_TAPE_MISSING) && back == 0, "other tape warns, the right one not");
+        check(snap && c64host_snapshot_load(h, snap, slen) == 0 && c64host_tape_name(h, tname, sizeof tname) == 1,
+              "snapshot loads, tape stays in");
+        free(snap);
+        c64host_eject_tape(h);
+    }
+
     /* Joystick in port 2 ($DC00). As on a real C64, a pressed joystick 2
      * disturbs typing; so first the program, then the joystick. */
     typed("new\n10 j=peek(56320) and 31:if j=31 goto 10\n20 print j\nrun\n");

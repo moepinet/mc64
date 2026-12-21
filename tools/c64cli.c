@@ -1,11 +1,12 @@
 /*
  * c64cli.c – the C64 on the command line (no graphics).
  *
- *   c64cli [-r romdir] [-d disk.d64] [-p file.prg] [-t text] [-s seconds] [-o image.png]
- *          [-w sound.wav] [-i]
+ *   c64cli [-r romdir] [-d disk.d64] [-T tape.t64] [-p file.prg] [-t text] [-s seconds]
+ *          [-o image.png] [-w sound.wav] [-i]
  *
  *   -r  directory with basic, kernal, chargen (default: roms)
  *   -d  disk in drive 8 (LOAD/SAVE; the file itself stays unchanged)
+ *   -T  tape in the datasette (.t64): LOAD on device 1, e.g. -t 'LOAD\nRUN\n'
  *   -S  play a SID music file (.sid), -n song number (default: start song);
  *       with -s seconds and -w save as WAV
  *   -p  load a .prg directly into memory after start
@@ -26,6 +27,7 @@
 #include "d64.h"
 #include "psid.h"
 #include "png.h"
+#include "t64.h"
 
 #include <signal.h>
 #include <stdio.h>
@@ -38,6 +40,8 @@
 #define FRAME_CYCLES (C64_PAL_LINES * C64_PAL_LINE_CYCLES)
 
 static c64 machine;
+static uint8_t *tape;           /* T64 image in the datasette */
+static size_t tape_len;
 static c64_typer typer;
 
 /* ---------- Screen ---------- */
@@ -149,7 +153,8 @@ static void drain_audio(void)
 static void run_frame(void)
 {
     typer_frame(&typer, &machine);
-    c64_run(&machine, FRAME_CYCLES);
+    if (tape) c64_run_tape(&machine, FRAME_CYCLES, tape, tape_len);
+    else c64_run(&machine, FRAME_CYCLES);
     drain_audio();
 }
 
@@ -351,6 +356,30 @@ static int insert_disk_file(const char *path)
     return 0;
 }
 
+static int insert_tape_file(const char *path)
+{
+    FILE *f = fopen(path, "rb");
+    if (!f) {
+        fprintf(stderr, "%s: not readable\n", path);
+        return -1;
+    }
+    static uint8_t buf[1 << 20];
+    size_t n = fread(buf, 1, sizeof buf, f);
+    fclose(f);
+    t64_entry dir[T64_MAX_ENTRIES];
+    int count = t64_dir(buf, n, dir, T64_MAX_ENTRIES);
+    if (count < 1) {
+        fprintf(stderr, "%s: not a .t64 image with programs\n", path);
+        return -1;
+    }
+    char name[32];
+    t64_tape_name(buf, n, name, sizeof name);
+    fprintf(stderr, "%s: tape \"%s\", %d program(s), first at $%04X\n", path, name, count, dir[0].start);
+    tape = buf;
+    tape_len = n;
+    return 0;
+}
+
 static int play_sid_file(const char *path, int song)
 {
     FILE *f = fopen(path, "rb");
@@ -394,14 +423,15 @@ static int load_prg_file(const char *path)
 int main(int argc, char **argv)
 {
     const char *romdir = "roms", *prg = NULL, *text = NULL, *png = NULL, *wavpath = NULL;
-    const char *diskpath = NULL, *sidpath = NULL;
+    const char *diskpath = NULL, *sidpath = NULL, *tapepath = NULL;
     int song = 0;
     double seconds = 0;
     int inter = 0, opt, sid_model = SID_6581;
-    while ((opt = getopt(argc, argv, "r:d:p:t:s:o:w:S:n:m:ih")) != -1) {
+    while ((opt = getopt(argc, argv, "r:d:T:p:t:s:o:w:S:n:m:ih")) != -1) {
         switch (opt) {
         case 'r': romdir = optarg; break;
         case 'd': diskpath = optarg; break;
+        case 'T': tapepath = optarg; break;
         case 'S': sidpath = optarg; break;
         case 'n': song = atoi(optarg); break;
         case 'p': prg = optarg; break;
@@ -418,7 +448,7 @@ int main(int argc, char **argv)
             sid_model = !strcmp(optarg, "8580") ? SID_8580 : SID_6581;
             break;
         default:
-            fprintf(stderr, "Usage: %s [-r romdir] [-d disk.d64] [-p file.prg] [-t text] "
+            fprintf(stderr, "Usage: %s [-r romdir] [-d disk.d64] [-T tape.t64] [-p file.prg] [-t text] "
                             "[-s seconds] [-o image.png] [-w sound.wav] [-S song.sid [-n nr]] [-m 6581|8580] [-i]\n", argv[0]);
             return opt == 'h' ? 0 : 2;
         }
@@ -436,6 +466,7 @@ int main(int argc, char **argv)
     }
     c64_reset(&machine);
     if (diskpath && insert_disk_file(diskpath) != 0) return 1;
+    if (tapepath && insert_tape_file(tapepath) != 0) return 1;
     if (wavpath) {
         wav = fopen(wavpath, "wb");
         if (!wav) {

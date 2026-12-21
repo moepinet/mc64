@@ -4,9 +4,9 @@
 // A save game is a snapshot (name.c64snap) plus the screen at saving time
 // (name.png). Before loading, c64host_snapshot_check compares its header with
 // the running machine: a snapshot from another program version cannot be
-// loaded; other ROMs or a missing disk need a confirmation; another SID chip
-// is only mentioned. A missing disk is looked for by name and ID and inserted
-// if found.
+// loaded; other ROMs or a missing disk or tape need a confirmation; another
+// SID chip is only mentioned. A missing disk is looked for by name and ID, a
+// missing tape by the CRC32 of its image, and inserted if found.
 
 import CoreGraphics
 import Foundation
@@ -31,6 +31,12 @@ struct SnapshotCheck {
     var diskMissing: Bool { has(C64SNAP_DISK_MISSING) }
     var diskName: String { SnapshotCheck.string(info.disk_name) }
     var diskID: String { SnapshotCheck.string(info.disk_id) }
+    var tapeMissing: Bool { has(C64SNAP_TAPE_MISSING) }
+    /// Name for the tape: its first program, else the tape name
+    var tapeLabel: String {
+        let program = SnapshotCheck.string(info.tape_program)
+        return program.isEmpty ? SnapshotCheck.string(info.tape_name) : program
+    }
 
     /// Title and text if the snapshot cannot be loaded at all
     var refusal: (title: String, text: String)? {
@@ -55,6 +61,10 @@ struct SnapshotCheck {
             w.append("Die Diskette „\(diskName)“ ist nicht eingelegt. Lädt das Spiel etwas nach, "
                      + "findet es sie nicht.")
         }
+        if tapeMissing {
+            w.append("Das Band „\(tapeLabel)“ ist nicht eingelegt. Das Spiel läuft meist trotzdem; "
+                     + "lädt es etwas vom Band nach, findet es das nicht.")
+        }
         return w
     }
 
@@ -70,6 +80,7 @@ struct SnapshotCheck {
         var parts: [String] = []
         if info.sid_model >= 0 { parts.append(info.sid_model == SID_8580 ? "SID 8580" : "SID 6581") }
         if info.has_disk != 0 { parts.append("Diskette „\(diskName)“") }
+        if info.has_tape != 0 { parts.append("Band „\(tapeLabel)“") }
         return parts.joined(separator: " · ")
     }
 
@@ -86,6 +97,20 @@ struct SnapshotCheck {
                 c64host_disk_ident(raw.bindMemory(to: UInt8.self).baseAddress, raw.count, &name, &id)
             }
             if rc == 0, String(cString: name) == diskName, String(cString: id) == diskID { return url }
+        }
+        return nil
+    }
+
+    /// Looks for the snapshot's tape (CRC32 of the image) among the .t64 files
+    func findTape(in candidates: [URL], read: (URL) -> Data? = { try? Data(contentsOf: $0) }) -> URL? {
+        guard info.has_tape != 0 else { return nil }
+        for url in candidates where url.pathExtension.lowercased() == "t64" {
+            guard let data = read(url) else { continue }
+            var crc: UInt32 = 0
+            let rc = data.withUnsafeBytes { raw in
+                c64host_tape_ident(raw.bindMemory(to: UInt8.self).baseAddress, raw.count, &crc)
+            }
+            if rc == 0, crc == info.tape_crc { return url }
         }
         return nil
     }

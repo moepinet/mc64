@@ -72,6 +72,17 @@ int c64host_new_disk(c64host *h, const char *name);   /* empty disk */
 void c64host_eject_disk(c64host *h);
 int c64host_disk_name(c64host *h, char *out, size_t len);   /* 0 = no disk */
 
+/* Tape in the datasette (.t64, is copied): LOAD on device 1 finds its
+ * programs. With autostart = 1, LOAD and RUN are typed after READY.
+ * 0 = ok, -1 = not a T64 image or no program in it. */
+int c64host_insert_tape(c64host *h, const uint8_t *data, size_t len, int autostart);
+void c64host_eject_tape(c64host *h);
+int c64host_tape_name(c64host *h, char *out, size_t len);   /* 0 = no tape */
+
+/* CRC32 of a .t64 image (e.g. a file, to find a snapshot's tape):
+ * 0 = ok, -1 = not a T64 image */
+int c64host_tape_ident(const uint8_t *data, size_t len, uint32_t *crc);
+
 /* Name and ID of a .d64 image (e.g. a file, to find a snapshot's disk):
  * 0 = ok, -1 = not a .d64. name at least 17, id at least 3 bytes. */
 int c64host_disk_ident(const uint8_t *data, size_t len, char *name, char *id);
@@ -98,14 +109,16 @@ int c64host_snapshot_load(c64host *h, const uint8_t *data, size_t len);
 
 /* Check before loading (info may be NULL): 0 = loads as saved, otherwise
  * flags. NOT_SNAPSHOT and INCOMPATIBLE cannot be loaded; the others are
- * warnings: other ROMs (the program may crash), its disk (name and ID) is not
- * inserted, it was saved with the other SID chip (the setting stays). */
+ * warnings: other ROMs (the program may crash), its disk (name and ID) or its
+ * tape (CRC32) is not inserted, it was saved with the other SID chip (the
+ * setting stays). */
 enum {
     C64SNAP_NOT_SNAPSHOT = 1,
     C64SNAP_INCOMPATIBLE = 2,
     C64SNAP_OTHER_ROMS = 4,
     C64SNAP_DISK_MISSING = 8,
-    C64SNAP_OTHER_SID = 16
+    C64SNAP_OTHER_SID = 16,
+    C64SNAP_TAPE_MISSING = 32
 };
 int c64host_snapshot_check(c64host *h, const uint8_t *data, size_t len, c64_snapinfo *info);
 

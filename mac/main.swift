@@ -155,6 +155,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     // ---------- Files: programs, disks, snapshots ----------
 
     private var diskURL: URL?
+    private var tapeURL: URL?
     private var diskTimer: Timer?
     private var portItems: [NSMenuItem] = []
     private var sidItems: [NSMenuItem] = []
@@ -196,15 +197,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         }
     }
 
-    /// load and start a .prg, insert a .d64 (with autostart) or load a snapshot
+    /// load and start a .prg, insert a .d64 or .t64 (with autostart) or load a snapshot
     func openFile(_ url: URL, autostart: Bool = true) {
         switch url.pathExtension.lowercased() {
         case "prg": openProgram(url)
         case "d64": insertDisk(url, autostart: autostart)
+        case "t64": insertTape(url, autostart: autostart)
         case "c64snap": loadSnapshot(from: url)
         case "sid": openSid(url)
         default:
-            showMessage("Unbekannte Datei", "Der C64 öffnet .prg, .d64, .sid und Spielstände (.c64snap).")
+            showMessage("Unbekannte Datei", "Der C64 öffnet .prg, .d64, .t64, .sid und Spielstände (.c64snap).")
         }
     }
 
@@ -235,6 +237,23 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         }
         diskURL = url
         updateTitle(url.lastPathComponent)
+        NSDocumentController.shared.noteNewRecentDocumentURL(url)
+    }
+
+    /// Tape (.t64) into the datasette; LOAD on device 1 finds its programs
+    private func insertTape(_ url: URL, autostart: Bool) {
+        guard let data = readFile(url) else { return }
+        let rc = data.withUnsafeBytes { raw in
+            c64host_insert_tape(host, raw.bindMemory(to: UInt8.self).baseAddress, raw.count,
+                                autostart ? 1 : 0)
+        }
+        guard rc == 0 else {
+            showMessage("\(url.lastPathComponent) ist kein .t64-Band",
+                        "Die Datei hat keinen T64-Kopf oder enthält kein Programm.")
+            return
+        }
+        tapeURL = url
+        window?.title = "\(appName) – \(url.lastPathComponent)"
         NSDocumentController.shared.noteNewRecentDocumentURL(url)
     }
 
@@ -285,7 +304,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
 
     @objc func openDocument(_ sender: Any?) {
         let panel = NSOpenPanel()
-        panel.message = "Programm (.prg), Diskette (.d64) oder Spielstand öffnen und starten"
+        panel.message = "Programm (.prg), Diskette (.d64), Band (.t64) oder Spielstand öffnen und starten"
         if panel.runModal() == .OK, let url = panel.url { openFile(url) }
     }
 
@@ -345,8 +364,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     }
 
     /// Check before loading: refuse unloadable snapshots, insert a missing
-    /// disk if found (folder of the current disk, recent files), ask before
-    /// loading despite warnings
+    /// disk or tape if found (folder of the current one, recent files), ask
+    /// before loading despite warnings
     private func loadSnapshot(from url: URL) {
         guard let data = readFile(url) else { return }
         var check = SnapshotCheck(host: host, data: data)
@@ -362,6 +381,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             }
             if let disk = check.findDisk(in: candidates) {
                 insertDisk(disk, autostart: false)
+                check = SnapshotCheck(host: host, data: data)
+            }
+        }
+        if check.tapeMissing {
+            var candidates = NSDocumentController.shared.recentDocumentURLs
+            for dir in [tapeURL?.deletingLastPathComponent(), url.deletingLastPathComponent()].compactMap({ $0 }) {
+                candidates += (try? FileManager.default.contentsOfDirectory(
+                    at: dir, includingPropertiesForKeys: nil)) ?? []
+            }
+            if let tape = check.findTape(in: candidates) {
+                insertTape(tape, autostart: false)
                 check = SnapshotCheck(host: host, data: data)
             }
         }

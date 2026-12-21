@@ -1,4 +1,4 @@
-// GameList.swift – games (.d64, .prg, .sid) on the iPhone, in the chosen
+// GameList.swift – games (.d64, .t64, .prg, .sid) on the iPhone, in the chosen
 // folder (Files app, iCloud Drive) and the app's disks; tap to load and start.
 
 import SwiftUI
@@ -15,7 +15,7 @@ struct GameList: View {
             List {
                 if sections.allSatisfy({ $0.games.isEmpty }) {
                     Text("""
-                        Noch keine Spiele. Lege .d64-, .prg- oder .sid-Dateien in der Dateien-App \
+                        Noch keine Spiele. Lege .d64-, .t64-, .prg- oder .sid-Dateien in der Dateien-App \
                         unter „Auf meinem iPhone › moepC64 › Spiele“ ab oder wähle oben einen Ordner, \
                         zum Beispiel in iCloud Drive.
                         """)
@@ -55,12 +55,13 @@ struct GameList: View {
     private func row(_ url: URL) -> some View {
         let ext = url.pathExtension.lowercased()
         return HStack(spacing: 12) {
-            Image(systemName: ext == "d64" ? "opticaldisc" : ext == "sid" ? "music.note" : "doc")
+            Image(systemName: ext == "d64" ? "opticaldisc" : ext == "t64" ? "recordingtape"
+                              : ext == "sid" ? "music.note" : "doc")
                 .frame(width: 28)
                 .foregroundStyle(.secondary)
             VStack(alignment: .leading, spacing: 2) {
                 Text(url.deletingPathExtension().lastPathComponent)
-                Text(ext == "d64" ? "Diskette" : ext == "sid" ? "Musik" : "Programm")
+                Text(ext == "d64" ? "Diskette" : ext == "t64" ? "Band" : ext == "sid" ? "Musik" : "Programm")
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }
