@@ -41,6 +41,7 @@ struct MainView: View {
     @State private var askSaveName = false
     @State private var saveName = ""
     @State private var showSaveGames = false
+    @State private var showGames = false
 
     enum ImportMode { case start, insert, roms }
 
@@ -90,6 +91,9 @@ struct MainView: View {
         }
         .sheet(isPresented: $showSaveGames) {
             SaveGameList().environmentObject(emu)
+        }
+        .sheet(isPresented: $showGames) {
+            GameList().environmentObject(emu)
         }
     }
 
@@ -238,6 +242,7 @@ struct MainView: View {
                     emu.restore(false)
                 }
             }
+            Button("Spiele …", systemImage: "square.grid.2x2") { showGames = true }
             Button("Öffnen und starten …", systemImage: "play.circle") { start(.start) }
             Button("Diskette einlegen …", systemImage: "opticaldisc") { start(.insert) }
             Button("Leere Diskette anlegen …", systemImage: "plus.circle") {
@@ -296,42 +301,69 @@ struct MainView: View {
     }
 }
 
-/// First launch: the user brings their own ROM files.
+/// Start without ROMs: shows which of the three are missing; the user brings
+/// their own files, from the Files app or iCloud Drive.
 struct RomSetupView: View {
     @EnvironmentObject var emu: Emulator
     @State private var importing = false
+    @State private var choosingFolder = false
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 16) {
-            Text("ROM-Dateien fehlen")
-                .font(.title2.bold())
-            Text("""
-                Der C64 braucht drei ROM-Dateien: BASIC, KERNAL und den Zeichensatz. \
-                Sie sind urheberrechtlich geschützt und deshalb nicht in der App. \
-                Wähle deine eigenen Dateien; die Namen sind egal, die App erkennt sie am Inhalt.
-                """)
-            Text("Alternativ in der Dateien-App unter „Auf meinem iPhone › C64 › roms“ ablegen.")
-                .foregroundStyle(.secondary)
-            if !emu.romError.isEmpty {
-                Text(emu.romError)
+        ScrollView {
+            VStack(alignment: .leading, spacing: 16) {
+                Text("ROM-Dateien fehlen")
+                    .font(.title2.bold())
+                Text("""
+                    Der C64 braucht drei ROM-Dateien. Sie sind urheberrechtlich geschützt \
+                    und deshalb nicht in der App. Wähle deine eigenen Dateien; die Namen \
+                    sind egal, die App erkennt sie am Inhalt.
+                    """)
+                VStack(alignment: .leading, spacing: 8) {
+                    ForEach(emu.romStatus) { rom in
+                        Label {
+                            Text(rom.title) + Text(rom.ok ? "  vorhanden" : "  fehlt").foregroundStyle(.secondary)
+                        } icon: {
+                            Image(systemName: rom.ok ? "checkmark.circle.fill" : "xmark.circle.fill")
+                                .foregroundStyle(rom.ok ? .green : .red)
+                        }
+                    }
+                }
+                .padding(12)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(RoundedRectangle(cornerRadius: 10).fill(Color(white: 0.12)))
+                Button {
+                    importing = true
+                } label: {
+                    Label("ROM-Dateien wählen …", systemImage: "doc.badge.plus")
+                        .frame(maxWidth: .infinity)
+                }
+                .buttonStyle(.borderedProminent)
+                Button {
+                    choosingFolder = true
+                } label: {
+                    Label("Ordner wählen (iCloud Drive, Dateien) …", systemImage: "folder")
+                        .frame(maxWidth: .infinity)
+                }
+                .buttonStyle(.bordered)
+                Text("""
+                    Oder in der Dateien-App unter „Auf meinem iPhone › moepC64“ ablegen. \
+                    Ein gewählter Ordner wird gemerkt; Spiele darin erscheinen später unter „Spiele …“.
+                    """)
                     .font(.footnote)
                     .foregroundStyle(.secondary)
-            }
-            Button {
-                importing = true
-            } label: {
-                Label("ROM-Dateien wählen …", systemImage: "folder")
+                Button("Erneut prüfen") { emu.loadROMs() }
                     .frame(maxWidth: .infinity)
             }
-            .buttonStyle(.borderedProminent)
-            Button("Erneut prüfen") { emu.loadROMs() }
-                .frame(maxWidth: .infinity)
+            .padding(24)
+            .frame(maxWidth: 520)
+            .frame(maxWidth: .infinity)
         }
-        .padding(24)
-        .frame(maxWidth: 520)
         .fileImporter(isPresented: $importing, allowedContentTypes: [.item],
                       allowsMultipleSelection: true) { result in
             if case .success(let urls) = result { emu.importROMs(urls) }
         }
+        .background(Color.clear.fileImporter(isPresented: $choosingFolder, allowedContentTypes: [.folder]) { result in
+            if case .success(let url) = result { emu.chooseLibraryFolder(url) }
+        })
     }
 }

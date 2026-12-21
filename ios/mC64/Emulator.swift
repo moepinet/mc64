@@ -18,6 +18,10 @@ final class Emulator: ObservableObject {
 
     @Published var romsLoaded = false
     @Published var romError = ""
+    /// The three ROMs and whether each is there (start screen)
+    @Published private(set) var romStatus: [RomStatus] = []
+    /// Folder chosen by the user (Files app, iCloud Drive) with ROMs and games
+    @Published private(set) var libraryFolder: URL?
     @Published var showAlert = false
     @Published private(set) var alertTitle = ""
     @Published private(set) var alertText = ""
@@ -75,6 +79,9 @@ final class Emulator: ObservableObject {
     static let diskDir = documents.appendingPathComponent("Disketten", isDirectory: true)
     static let quickSave = documents.appendingPathComponent("Schnellspeicher.c64snap")
     static let saveDir = documents.appendingPathComponent("Spielstände", isDirectory: true)
+    static let gameDir = documents.appendingPathComponent("Spiele", isDirectory: true)
+    /// Files the C64 starts from the game list
+    static let gameTypes: Set<String> = ["d64", "prg", "sid"]
 
     /// A question with one action button (shown by MainView)
     struct Confirmation: Identifiable {
@@ -90,9 +97,10 @@ final class Emulator: ObservableObject {
         audio = EmulatorAudio(host: host)
         joystick = JoystickInput(host: host)
         c64host_sid_model(host, sidModel)
-        for dir in [Emulator.romDir, Emulator.diskDir, Emulator.saveDir] {
+        for dir in [Emulator.romDir, Emulator.diskDir, Emulator.saveDir, Emulator.gameDir] {
             try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         }
+        restoreLibraryFolder()
         loadROMs()
         timer = Timer.scheduledTimer(withTimeInterval: 0.5, repeats: true) { [weak self] _ in
             self?.writeBackDisk()
@@ -132,8 +140,10 @@ final class Emulator: ObservableObject {
     /// basic.rom, kernal.rom, chargen.rom
     @discardableResult
     private func storeROM(_ url: URL, overwrite: Bool) -> Bool {
-        let size = (try? url.resourceValues(forKeys: [.fileSizeKey]))?.fileSize ?? 0
-        guard [4096, 8192, 16384].contains(size), let data = try? Data(contentsOf: url) else { return false }
+        // check the size first, so that games in an iCloud folder are not downloaded
+        let size = (try? url.resourceValues(forKeys: [.fileSizeKey]))?.fileSize
+        if let size, ![4096, 8192, 16384].contains(size) { return false }
+        guard let data = Emulator.read(url), [4096, 8192, 16384].contains(data.count) else { return false }
         let kind = data.withUnsafeBytes { raw in
             Int(c64_rom_kind(raw.bindMemory(to: UInt8.self).baseAddress, raw.count))
         }
@@ -155,12 +165,10 @@ final class Emulator: ObservableObject {
     }
 
     func loadROMs() {
-        let fm = FileManager.default
-        for dir in [Emulator.romDir, Emulator.documents] {
-            for url in (try? fm.contentsOfDirectory(at: dir, includingPropertiesForKeys: [.fileSizeKey])) ?? [] {
-                storeROM(url, overwrite: false)
-            }
-        }
+        var found = Emulator.files(in: Emulator.romDir, depth: 1) + Emulator.files(in: Emulator.documents, depth: 1)
+        if let f = libraryFolder { found += Emulator.files(in: f, depth: 2) }
+        for url in found { storeROM(url, overwrite: false) }
+        romStatus = RomStatus.check(in: Emulator.romDir)
         var err = [CChar](repeating: 0, count: 512)
         if c64host_load_roms(host, Emulator.romDir.path, &err, err.count) == 0 {
             romsLoaded = true
@@ -179,7 +187,96 @@ final class Emulator: ObservableObject {
             if access { url.stopAccessingSecurityScopedResource() }
         }
         loadROMs()
-        if !romsLoaded { alert("ROMs noch unvollständig", romError) }
+        if !romsLoaded {
+            let missing = romStatus.filter { !$0.ok }.map(\.title).joined(separator: ", ")
+            alert("ROMs noch unvollständig", missing.isEmpty ? romError : "Es fehlt noch: \(missing)")
+        }
+    }
+
+    // ---------- Folder in the Files app or iCloud Drive ----------
+
+    /// The chosen folder is kept as a bookmark; access stays open while the app runs
+    private func restoreLibraryFolder() {
+        guard let data = UserDefaults.standard.data(forKey: "libraryBookmark") else { return }
+        var stale = false
+        guard let url = try? URL(resolvingBookmarkData: data, bookmarkDataIsStale: &stale) else { return }
+        _ = url.startAccessingSecurityScopedResource()
+        if stale, let fresh = try? url.bookmarkData() {
+            UserDefaults.standard.set(fresh, forKey: "libraryBookmark")
+        }
+        libraryFolder = url
+    }
+
+    /// Folder with ROMs and games, e.g. in iCloud Drive; ROMs found there are taken over
+    func chooseLibraryFolder(_ url: URL) {
+        libraryFolder?.stopAccessingSecurityScopedResource()
+        _ = url.startAccessingSecurityScopedResource()
+        guard let data = try? url.bookmarkData() else {
+            alert("Kann mir den Ordner \(url.lastPathComponent) nicht merken")
+            return
+        }
+        UserDefaults.standard.set(data, forKey: "libraryBookmark")
+        libraryFolder = url
+        let wasLoaded = romsLoaded
+        loadROMs()
+        if !wasLoaded && romsLoaded { flash("ROMs aus \(url.lastPathComponent) übernommen") }
+    }
+
+    /// Files in a folder and, up to depth, in its subfolders; iCloud items
+    /// that are not on the device yet are requested
+    static func files(in dir: URL, depth: Int) -> [URL] {
+        let fm = FileManager.default
+        guard let items = try? fm.contentsOfDirectory(at: dir, includingPropertiesForKeys: [.isDirectoryKey, .fileSizeKey])
+        else { return [] }
+        var out: [URL] = []
+        for u in items {
+            let name = u.lastPathComponent
+            if name.hasPrefix("."), name.hasSuffix(".icloud") {         // placeholder of an iCloud file
+                let real = dir.appendingPathComponent(String(name.dropFirst().dropLast(7)))
+                try? fm.startDownloadingUbiquitousItem(at: real)
+                out.append(real)
+            } else if name.hasPrefix(".") {
+                continue
+            } else if (try? u.resourceValues(forKeys: [.isDirectoryKey]))?.isDirectory == true {
+                if depth > 1 { out += files(in: u, depth: depth - 1) }
+            } else {
+                out.append(u)
+            }
+        }
+        return out
+    }
+
+    /// Read a file, also from iCloud Drive (waits until it is downloaded)
+    static func read(_ url: URL) -> Data? {
+        var data: Data?
+        var error: NSError?
+        NSFileCoordinator().coordinate(readingItemAt: url, options: [], error: &error) { u in
+            data = try? Data(contentsOf: u)
+        }
+        return data ?? (try? Data(contentsOf: url))
+    }
+
+    struct GameSection: Identifiable {
+        let id: String
+        let title: String
+        let games: [URL]
+    }
+
+    /// Games for the list: on the iPhone (Documents, Spiele/), in the chosen
+    /// folder and the disks the app keeps (Disketten/)
+    func games() -> [GameSection] {
+        func list(_ dir: URL, depth: Int) -> [URL] {
+            Emulator.files(in: dir, depth: depth)
+                .filter { Emulator.gameTypes.contains($0.pathExtension.lowercased()) }
+                .sorted { $0.lastPathComponent.localizedStandardCompare($1.lastPathComponent) == .orderedAscending }
+        }
+        var sections = [GameSection(id: "phone", title: "Auf dem iPhone",
+                                    games: list(Emulator.documents, depth: 1) + list(Emulator.gameDir, depth: 2))]
+        if let f = libraryFolder {
+            sections.append(GameSection(id: "folder", title: f.lastPathComponent, games: list(f, depth: 2)))
+        }
+        sections.append(GameSection(id: "disks", title: "Disketten", games: list(Emulator.diskDir, depth: 1)))
+        return sections
     }
 
     // ---------- Files ----------
@@ -188,7 +285,7 @@ final class Emulator: ObservableObject {
     func open(_ url: URL, autostart: Bool = true) {
         let access = url.startAccessingSecurityScopedResource()
         defer { if access { url.stopAccessingSecurityScopedResource() } }
-        guard let data = try? Data(contentsOf: url) else {
+        guard let data = Emulator.read(url) else {
             alert("Kann \(url.lastPathComponent) nicht lesen")
             return
         }
@@ -467,5 +564,22 @@ final class Emulator: ObservableObject {
             audio.pause()
         }
         UIApplication.shared.isIdleTimerDisabled = active
+    }
+}
+
+/// One of the three system ROMs and whether it is in place (start screen)
+struct RomStatus: Identifiable {
+    let id: String          // file name in roms/
+    let title: String
+    let ok: Bool
+
+    static func check(in dir: URL) -> [RomStatus] {
+        func ok(_ file: String, _ size: Int) -> Bool {
+            let attrs = try? FileManager.default.attributesOfItem(atPath: dir.appendingPathComponent(file).path)
+            return (attrs?[.size] as? NSNumber)?.intValue == size
+        }
+        return [RomStatus(id: "basic.rom", title: "BASIC", ok: ok("basic.rom", 8192)),
+                RomStatus(id: "kernal.rom", title: "KERNAL", ok: ok("kernal.rom", 8192)),
+                RomStatus(id: "chargen.rom", title: "Zeichensatz (CHARGEN)", ok: ok("chargen.rom", 4096))]
     }
 }

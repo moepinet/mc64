@@ -86,6 +86,17 @@ The core is portable C (C11) without dependencies; the app comes later in Swift/
   files via "ROM-Dateien wählen" (choose ROM files) or the Files app, recognized by content
   (`c64_rom_kind`). Disks from outside are copied to "Disketten/", SAVE writes back
   there. In the background the emulation pauses.
+  Files app and iCloud Drive: "Ordner wählen …" keeps a folder (e.g. in iCloud Drive) as a
+  security-scoped bookmark; ROMs in it (and one level of subfolders) are taken over at start,
+  files are read coordinated, so iCloud items are downloaded first. Without ROMs the start
+  screen lists BASIC, KERNAL and the character set with "vorhanden"/"fehlt". "Spiele …"
+  lists .d64/.prg/.sid on the iPhone (Documents, "Spiele/"), in the chosen folder and in
+  "Disketten/"; tapping one loads and starts it. Our document types are registered as owner,
+  so tapping such a file in the Files app opens the app. An own iCloud container would need
+  a paid developer account; cartridges (.crt) are not supported yet.
+  Checked in the simulator (Duo): missing KERNAL shown, KERNAL with another name in
+  Documents taken over, game list shows Krakout, tap starts it. The folder picker could not
+  be driven in the simulator, the folder choice itself is not tested.
   Checked in the simulator (iPhone 18 Pro, iOS 27.3): ROMs with arbitrary names (also the
   16 KB file BASIC+KERNAL) recognized, BASIC starts, typing via Bluetooth/Mac keyboard
   and on-screen keyboard, key bar (SHIFT + CLR/HOME), portrait and landscape.
