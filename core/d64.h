@@ -23,11 +23,31 @@
 
 enum { D64_DEL = 0, D64_SEQ = 1, D64_PRG = 2, D64_USR = 3, D64_REL = 4 };
 
+/* What drive 8 keeps while a program talks to it over the serial bus
+ * (OPEN, GET#, INPUT#, PRINT#15, error channel). c64.c fills it; d64_open
+ * and d64_format clear it, d64_free releases the buffers. */
+typedef struct d64_channel {
+    uint8_t *buf;       /* bytes the drive sends (file, directory, error text) */
+    size_t len, pos;
+} d64_channel;
+
+typedef struct d64_drive {
+    int listening;      /* addressed with LISTEN */
+    int talking;        /* addressed with TALK */
+    int sa;             /* secondary address of the current transfer */
+    int opening;        /* receiving a file name after OPEN ($Fx) */
+    uint8_t in[64];     /* file name or command being received */
+    int inlen;
+    char status[48];    /* text of the error channel, "" = after power on */
+    d64_channel ch[16];
+} d64_drive;
+
 typedef struct d64 {
     uint8_t *data;      /* whole image (own copy) */
     size_t size;
     int tracks;         /* 35 or 40 */
     int dirty;          /* modified since loading (SAVE) */
+    d64_drive drive;    /* drive 8 with this disk inserted */
 } d64;
 
 typedef struct d64_entry {

@@ -35,11 +35,13 @@ int d64_open(d64 *d, const uint8_t *img, size_t len)
     d->size = len;
     d->tracks = tracks;
     d->dirty = 0;
+    memset(&d->drive, 0, sizeof d->drive);
     return 0;
 }
 
 void d64_free(d64 *d)
 {
+    for (int i = 0; i < 16; i++) free(d->drive.ch[i].buf);
     free(d->data);
     memset(d, 0, sizeof *d);
 }
@@ -120,6 +122,7 @@ int d64_format(d64 *d, const char *name, const char *id)
     d->size = D64_SIZE_35;
     d->tracks = 35;
     d->dirty = 0;
+    memset(&d->drive, 0, sizeof d->drive);
 
     uint8_t *b = sector(d, 18, 0);
     b[0] = 18; b[1] = 1;                        /* first directory sector */

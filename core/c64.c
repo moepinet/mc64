@@ -244,6 +244,12 @@ static int file_name(const c64 *m, uint8_t *name)
     return len;
 }
 
+/* text of the error channel, e.g. "62,FILE NOT FOUND,00,00" */
+static void drive_status(d64 *d, int code, const char *text)
+{
+    snprintf(d->drive.status, sizeof d->drive.status, "%02d,%s,00,00", code, text);
+}
+
 /* at $F4C4: "SEARCHING FOR" is already shown, $B9 = secondary address */
 static void trap_load(c64 *m)
 {
@@ -259,9 +265,11 @@ static void trap_load(c64 *m)
     }
     if (!data || n < 2) {
         free(data);
+        drive_status(m->disk, 62, "FILE NOT FOUND");
         m->cpu.pc = 0xF704;                     /* ?FILE NOT FOUND */
         return;
     }
+    drive_status(m->disk, 0, " OK");
     uint16_t addr = m->ram[0xB9] == 0 ? (uint16_t)(m->ram[0xC3] | m->ram[0xC4] << 8)
                                       : (uint16_t)(data[0] | data[1] << 8);
     int verify = m->ram[0x93] != 0;
@@ -292,19 +300,219 @@ static void trap_save(c64 *m)
         for (size_t i = 0; i < n; i++) buf[2 + i] = c64_peek(m, (uint16_t)(start + i));
         int rc = d64_save(m->disk, name, len, buf, n + 2);
         m->disk_result = rc == 0 ? 1 : rc;
+        if (rc == 0) drive_status(m->disk, 0, " OK");
+        else if (rc == -1) drive_status(m->disk, 72, "DISK FULL");
+        else drive_status(m->disk, 33, "SYNTAX ERROR");
         free(buf);
     }
     m->ram[0x90] = 0;
     kernal_call(m, 0xF68F, 0xF657);             /* "SAVING name", then CLC, RTS */
 }
 
+/* ---------- Drive 8: other accesses over the serial bus ----------
+ *
+ * Besides LOAD and SAVE, programs talk to the drive with the KERNAL's bus
+ * routines: OPEN/CLOSE, GET#/INPUT# and the error channel 15 (loaders read
+ * it after a failed LOAD, e.g. to ask for the next disk). Every byte the
+ * C64 sends passes through ISOUR ($ED40; under ATN: LISTEN, TALK, secondary
+ * address, UNLISTEN, UNTALK), every byte it receives through ACPTR
+ * ($EE13). There the drive answers straight from the image, without the
+ * handshake on the lines. Reading works; files cannot be written this way
+ * (the error channel then says 26,WRITE PROTECT ON). */
+
+/* back to the caller of a KERNAL routine, like CLI, RTS */
+static void kernal_return(c64 *m)
+{
+    uint8_t lo = m->ram[0x100 + (uint8_t)(m->cpu.s + 1)];
+    uint8_t hi = m->ram[0x100 + (uint8_t)(m->cpu.s + 2)];
+    m->cpu.s = (uint8_t)(m->cpu.s + 2);
+    m->cpu.pc = (uint16_t)((lo | hi << 8) + 1);
+    m->cpu.p &= (uint8_t)~CPU_FLAG_I;
+}
+
+static void channel_set(d64_channel *c, uint8_t *buf, size_t len)
+{
+    free(c->buf);
+    c->buf = buf;
+    c->len = buf ? len : 0;
+    c->pos = 0;
+}
+
+/* channel 15 after TALK: the error text with CR, read once */
+static void error_channel(d64 *d)
+{
+    d64_channel *c = &d->drive.ch[15];
+    if (c->pos < c->len) return;                /* still reading */
+    if (!d->drive.status[0]) drive_status(d, 73, "CBM DOS V2.6 1541");
+    size_t n = strlen(d->drive.status);
+    uint8_t *buf = malloc(n + 1);
+    if (!buf) return;
+    memcpy(buf, d->drive.status, n);
+    buf[n] = 0x0D;
+    channel_set(c, buf, n + 1);
+    drive_status(d, 0, " OK");                  /* the drive forgets the error */
+}
+
+/* command on channel 15 (PRINT#15 or the name after OPEN 15) */
+static void drive_command(d64 *d, const uint8_t *in, int len)
+{
+    while (len > 0 && in[len - 1] == 0x0D) len--;
+    if (len == 0) return;
+    if (in[0] == 'I' || in[0] == 'V') drive_status(d, 0, " OK");
+    else if (in[0] == 'U' && len > 1 && (in[1] == 'J' || in[1] == 'I' || in[1] == ':' || in[1] == ';'))
+        drive_status(d, 73, "CBM DOS V2.6 1541");
+    else drive_status(d, 31, "SYNTAX ERROR");
+}
+
+/* OPEN sa,8,sa,"name": "0:NAME,P,R" -> NAME; "$" = directory */
+static void drive_open(d64 *d, int sa, const uint8_t *in, int len)
+{
+    d64_channel *c = &d->drive.ch[sa];
+    channel_set(c, NULL, 0);
+    int colon = -1;
+    for (int i = 0; i < len && in[i] != ','; i++)
+        if (in[i] == ':') colon = i;
+    int start = colon + 1, end = start;
+    while (end < len && in[end] != ',') end++;
+    int write = sa == 1;
+    for (int i = end; i < len; i++)
+        if (in[i] == ',' && i + 1 < len && (in[i + 1] == 'W' || in[i + 1] == 'A')) write = 1;
+    if (len > 0 && (in[0] == '@' || write)) {
+        drive_status(d, 26, "WRITE PROTECT ON");
+        return;
+    }
+    size_t n = 0;
+    uint8_t *data = NULL;
+    if (len > 0 && in[0] == '$') {
+        data = d64_dir_program(d, &n);
+    } else if (end > start) {
+        d64_entry e;
+        if (d64_find(d, in + start, end - start, &e) == 0) data = d64_read_file(d, &e, &n);
+    } else {
+        drive_status(d, 34, "SYNTAX ERROR");
+        return;
+    }
+    if (!data) {
+        drive_status(d, 62, "FILE NOT FOUND");
+        return;
+    }
+    channel_set(c, data, n);
+    drive_status(d, 0, " OK");
+}
+
+/* end of a LISTEN: carry out what the C64 has sent */
+static void drive_unlisten(d64 *d)
+{
+    d64_drive *v = &d->drive;
+    if (v->sa == 15) drive_command(d, v->in, v->inlen);
+    else if (v->opening) drive_open(d, v->sa, v->in, v->inlen);
+    v->opening = 0;
+    v->inlen = 0;
+    v->listening = 0;
+}
+
+/* ISOUR: byte in $95, under ATN if PA3 drives the line. 1 = handled. */
+static int drive_isour(c64 *m)
+{
+    d64 *d = m->disk;
+    d64_drive *v = &d->drive;
+    uint8_t b = m->ram[0x95];
+    int atn = (m->cia2.pra & m->cia2.ddra & 0x08) != 0;
+    if (!atn) {
+        if (!v->listening) return 0;
+        if ((v->opening || v->sa == 15) && v->inlen < (int)sizeof v->in) v->in[v->inlen++] = b;
+        return 1;
+    }
+    switch (b & 0xE0) {
+    case 0x20:                                  /* LISTEN / UNLISTEN */
+        if (b == 0x3F) {
+            if (!v->listening) return 0;
+            drive_unlisten(d);
+            return 1;
+        }
+        if ((b & 0x1F) != 8) return 0;
+        v->listening = 1;
+        v->talking = 0;
+        v->opening = 0;
+        v->inlen = 0;
+        v->sa = 0;
+        return 1;
+    case 0x40:                                  /* TALK / UNTALK */
+        if (b == 0x5F) {
+            if (!v->talking) return 0;
+            v->talking = 0;
+            return 1;
+        }
+        if ((b & 0x1F) != 8) {
+            v->talking = 0;
+            return 0;
+        }
+        v->talking = 1;
+        v->listening = 0;
+        v->sa = 0;
+        return 1;
+    case 0x60:                                  /* secondary address: $6x data, */
+    case 0xE0:                                  /* $Ex CLOSE, $Fx OPEN */
+        if (!v->listening && !v->talking) return 0;
+        v->sa = b & 0x0F;
+        if ((b & 0xF0) == 0x60) {
+            if (v->talking && v->sa == 15) error_channel(d);
+        } else if ((b & 0xF0) == 0xE0) {        /* CLOSE */
+            if (v->sa == 15) for (int i = 0; i < 15; i++) channel_set(&v->ch[i], NULL, 0);
+            else channel_set(&v->ch[v->sa], NULL, 0);
+        } else if ((b & 0xF0) == 0xF0) {        /* OPEN: name follows */
+            v->opening = 1;
+            v->inlen = 0;
+        }
+        return 1;
+    default:
+        return 0;
+    }
+}
+
+/* ACPTR: next byte from the open channel; the last one with EOI */
+static void drive_acptr(c64 *m)
+{
+    d64_drive *v = &m->disk->drive;
+    d64_channel *c = &v->ch[v->sa];
+    uint8_t b = 0x0D;
+    if (c->pos < c->len) {
+        b = c->buf[c->pos++];
+        if (c->pos == c->len) m->ram[0x90] |= 0x40;
+    } else {
+        m->ram[0x90] |= 0x42;                   /* nothing there: EOI, timeout */
+    }
+    m->cpu.a = b;
+    m->cpu.p = (uint8_t)((m->cpu.p & ~(CPU_FLAG_N | CPU_FLAG_Z | CPU_FLAG_C)) |
+                         (b & 0x80 ? CPU_FLAG_N : 0) | (b ? 0 : CPU_FLAG_Z));
+    kernal_return(m);
+}
+
 static void disk_trap(c64 *m)
 {
-    if (!cpu_at_fetch(&m->cpu) || !(m->bank & 0x02) || m->ram[0xBA] != 8) return;
+    if (!cpu_at_fetch(&m->cpu) || !(m->bank & 0x02)) return;
     const uint8_t *k = m->kernal;
-    if (m->cpu.pc == 0xF4C4 && k[0x14C4] == 0xA9 && k[0x14C5] == 0x60) trap_load(m);
-    else if (m->cpu.pc == 0xF605 && k[0x1605] == 0x20 && k[0x1606] == 0xD5 && k[0x1607] == 0xF3)
-        trap_save(m);
+    switch (m->cpu.pc) {
+    case 0xF4C4:
+        if (m->ram[0xBA] == 8 && k[0x14C4] == 0xA9 && k[0x14C5] == 0x60) trap_load(m);
+        break;
+    case 0xF605:
+        if (m->ram[0xBA] == 8 && k[0x1605] == 0x20 && k[0x1606] == 0xD5 && k[0x1607] == 0xF3)
+            trap_save(m);
+        break;
+    case 0xED40:                                /* ISOUR: SEI, JSR $EE97 */
+        if (k[0x0D40] == 0x78 && k[0x0D41] == 0x20 && k[0x0D42] == 0x97 && drive_isour(m))
+            kernal_return(m);
+        break;
+    case 0xEE13:                                /* ACPTR: SEI, LDA #0, STA $A5 */
+        if (m->disk->drive.talking && k[0x0E13] == 0x78 && k[0x0E14] == 0xA9 && k[0x0E16] == 0x85)
+            drive_acptr(m);
+        break;
+    case 0xEDD6:                                /* TKSA: waits for the drive to take CLK */
+        if (m->disk->drive.talking && k[0x0DD6] == 0x20 && k[0x0DD9] == 0x30)
+            m->cpu.pc = 0xEDDB;                 /* CLI, RTS */
+        break;
+    }
 }
 
 void c64_attach_disk(c64 *m, struct d64 *d)
@@ -548,7 +756,10 @@ void c64_tick(c64 *m)
 {
     vic_tick(&m->vic);                 /* phase 1: VIC accesses, BA */
     m->cpu.rdy = !m->vic.ba;
-    if (m->disk && (m->cpu.pc == 0xF4C4 || m->cpu.pc == 0xF605)) disk_trap(m);
+    if (m->disk && (m->cpu.pc >> 12) >= 0xE) {
+        uint16_t pc = m->cpu.pc;
+        if (pc == 0xF4C4 || pc == 0xF605 || pc == 0xED40 || pc == 0xEE13 || pc == 0xEDD6) disk_trap(m);
+    }
     cpu_step(&m->cpu);                 /* phase 2: CPU */
     cia_tick(&m->cia1);
     cia_tick(&m->cia2);

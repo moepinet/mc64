@@ -109,8 +109,9 @@ int c64_load_prg(c64 *m, const uint8_t *data, size_t len, uint16_t *start, uint1
 
 /* Insert a disk (NULL = eject). LOAD and SAVE on device 8 then go
  * straight through the image: the KERNAL still shows "SEARCHING FOR" and
- * "LOADING"/"SAVING", the data arrives without the serial bus. Other accesses
- * (OPEN, games' own fast loaders) still see no drive. */
+ * "LOADING"/"SAVING", the data arrives without the serial bus. The KERNAL's
+ * bus routines (OPEN, GET#, INPUT#, error channel 15) are answered from the
+ * image as well, reading only. Games' own fast loaders still see no drive. */
 void c64_attach_disk(c64 *m, struct d64 *d);
 
 /* Tape in the datasette (T64 image, owned by the caller). It is not part of

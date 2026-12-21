@@ -110,8 +110,7 @@ The core is portable C (C11) without dependencies; the app comes later in Swift/
   Only with the original KERNAL (bytes are checked). Autostart: `LOAD"*",8,1` and
   `RUN`. Joystick via arrow keys + ⌥ or gamepad (GameController), port 1/2.
   Snapshots: whole state without ROMs and disk, with a header (size, version).
-  Open: real 1541 emulation for games with their own fast loader and for
-  OPEN/GET/PRINT# on device 8 (so far `?DEVICE NOT PRESENT`); SAVE replaces an
+  Open: real 1541 emulation for games with their own fast loader; SAVE replaces an
   existing file of the same name (the real 1541 only with `@0:`); snapshots are
   readable only with the same program version; gamepad untested (none available).
   (Commit 2012b07.)
@@ -207,6 +206,17 @@ The core is portable C (C11) without dependencies; the app comes later in Swift/
   `tests/test_host.c`, older snapshots then no longer load).
   Open: tap-to-use on-screen joystick, app icon, switch the Mac code to the
   shared controls, RSID with a BASIC part.
+- Drive 8 over the serial bus (multi-disk games such as The Last Ninja): besides
+  the LOAD/SAVE traps, the KERNAL's bus routines are answered from the image:
+  ISOUR ($ED40, bytes under ATN: LISTEN, TALK, $6x/$Ex/$Fx, UNLISTEN, UNTALK),
+  ACPTR ($EE13, last byte with EOI) and the turnaround wait in TKSA ($EDD6).
+  Works: OPEN/CLOSE, GET#/INPUT# on files and "$", error channel 15 ("73,CBM DOS
+  V2.6 1541" after power on, "62,FILE NOT FOUND", "00, OK"; read once), commands
+  I, V, UI/UJ. Not yet: writing via OPEN ("26,WRITE PROTECT ON"), other commands
+  ("31,SYNTAX ERROR"). Drive state lives in `struct d64` (`d64_drive`), so the
+  snapshot layout stays the same. The Last Ninja (4 disks): the loader reads the
+  error channel after a failed LOAD, then the game asks "INSERT NINJA SIDE 2";
+  with disk B inserted and fire pressed, level 2 loads and runs.
 
 ## Layout
 

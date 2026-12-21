@@ -250,6 +250,26 @@ int main(void)
     typed("load \"fehlt\",8\n");
     check(on_screen("?FILE NOT FOUND"), "missing file: ?FILE NOT FOUND");
 
+    /* Drive over the serial bus: error channel, commands, OPEN + GET#
+     * (INPUT# and GET# only work in a program) */
+    typed("new\n10 open15,8,15:input#15,a,b$:printa;b$:close15\nrun\n");
+    check(on_screen("\n 62 FILE NOT FOUND"), "error channel after failed LOAD: 62,FILE NOT FOUND");
+    typed("run\n");
+    check(on_screen("\n 0 OK"), "error channel read once, then 00, OK");
+    typed("10 open15,8,15,\"ui\":input#15,a,b$:printa;b$:close15\nrun\n");
+    check(on_screen("\n 73 CBM DOS V2.6 1541"), "command UI: 73,CBM DOS V2.6 1541");
+    typed("10 open2,8,2,\"prog\":get#2,a$,b$:printasc(a$);asc(b$):close2\nrun\n");
+    check(on_screen("\n 1  8 "), "OPEN + GET#: file starts with load address $0801");
+    typed("10 open2,8,2,\"0:prog,p,r\":fori=1to99:get#2,a$:n=n+1:ifst=0thennext\n"
+          "20 printn;st:close2\nrun\n");
+    check(on_screen("\n 25  64 "), "GET# to the end: 25 bytes, then ST=64 (EOI)");
+    typed("20\n10 open1,8,0,\"$\":get#1,a$,b$:printasc(a$);asc(b$):close1\nrun\n");
+    check(on_screen("\n 1  4 "), "OPEN \"$\": directory with load address $0401");
+    typed("10 open2,8,2,\"fehlt\":close2:open15,8,15:input#15,a,b$:printa;b$:close15\nrun\n");
+    check(on_screen("\n 62 FILE NOT FOUND"), "OPEN of a missing file: 62,FILE NOT FOUND");
+    typed("10 open3,8,3,\"neu,s,w\":close3:open15,8,15:input#15,a,b$:printa;b$:close15\nrun\n");
+    check(on_screen("\n 26 WRITE PROTECT ON"), "OPEN for writing: 26,WRITE PROTECT ON");
+
     /* Autostart from disk: LOAD"*",8,1 and RUN */
     d64 disk = { 0 };
     d64_format(&disk, "AUTO", "42");
