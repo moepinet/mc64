@@ -247,7 +247,7 @@ int main(void)
     typed("list\n");
     check(on_screen("\"TEST            \" 01 2A") && on_screen("\"PROG\"") && on_screen("663 BLOCKS FREE."),
           "LOAD \"$\",8 + LIST shows the directory");
-    typed("load \"fehlt\",8\n");
+    typed("load \"missing\",8\n");
     check(on_screen("?FILE NOT FOUND"), "missing file: ?FILE NOT FOUND");
 
     /* Drive over the serial bus: error channel, commands, OPEN + GET#
@@ -265,7 +265,7 @@ int main(void)
     check(on_screen("\n 25  64 "), "GET# to the end: 25 bytes, then ST=64 (EOI)");
     typed("20\n10 open1,8,0,\"$\":get#1,a$,b$:printasc(a$);asc(b$):close1\nrun\n");
     check(on_screen("\n 1  4 "), "OPEN \"$\": directory with load address $0401");
-    typed("10 open2,8,2,\"fehlt\":close2:open15,8,15:input#15,a,b$:printa;b$:close15\nrun\n");
+    typed("10 open2,8,2,\"missing\":close2:open15,8,15:input#15,a,b$:printa;b$:close15\nrun\n");
     check(on_screen("\n 62 FILE NOT FOUND"), "OPEN of a missing file: 62,FILE NOT FOUND");
     typed("10 open3,8,3,\"neu,s,w\":close3:open15,8,15:input#15,a,b$:printa;b$:close15\nrun\n");
     check(on_screen("\n 26 WRITE PROTECT ON"), "OPEN for writing: 26,WRITE PROTECT ON");
@@ -323,7 +323,7 @@ int main(void)
         check(on_screen("SEARCHING FOR BAND"), "LOAD \"BAND\",1 finds BANDPROG");
         typed("list\n");
         check(on_screen("10 PRINT \"PRG OK\""), "program from tape is in memory");
-        typed("load \"fehlt\",1\n");
+        typed("load \"missing\",1\n");
         check(on_screen("?FILE NOT FOUND"), "missing program on tape: ?FILE NOT FOUND");
         /* snapshot with tape: header names it, the check wants it back */
         size_t slen = 0;

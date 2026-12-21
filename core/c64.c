@@ -961,7 +961,7 @@ int c64_load_roms(c64 *m, const char *dir, char *err, size_t errlen,
         if (!load_one(dir, roms[i].names, roms[i].dst, roms[i].size, found, sizeof found)) {
             if (err && errlen) {
                 size_t l = strlen(err);
-                snprintf(err + l, errlen - l, "%s%s fehlt (%zu Byte, z. B. %s/%s)",
+                snprintf(err + l, errlen - l, "%s%s missing (%zu bytes, e.g. %s/%s)",
                          l ? "; " : "", roms[i].what, roms[i].size, dir, roms[i].names[0]);
             }
             ok = 0;

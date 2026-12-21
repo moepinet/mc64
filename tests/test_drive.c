@@ -158,7 +158,7 @@ static void real_dos(void)
     sc = type_wait(h, "verify \"prog\",8\r", 60);
     const char *vf = strstr(sc, "VERIFYING");
     check(vf && strstr(vf, "\nOK"), "real DOS: VERIFY OK");
-    sc = type_wait(h, "load \"fehlt\",8\r", 60);
+    sc = type_wait(h, "load \"missing\",8\r", 60);
     check(strstr(sc, "?FILE NOT FOUND") != NULL, "real DOS: missing file");
     sc = type_wait(h, "new\r10 open15,8,15:input#15,a,b$:printa;b$:close15\rrun\r", 20);
     check(strstr(sc, "\n 62 FILE NOT FOUND") != NULL, "real DOS: error channel 62,FILE NOT FOUND");
