@@ -5,6 +5,8 @@ The core is portable C (C11) without dependencies; the app comes later in Swift/
 
 ## Ground rules
 
+- License: MIT (`LICENSE`), chosen 2026-12-21; App Store compatible. No GPL code
+  (no reSID). ROMs, games and third-party test programs are not part of the project.
 - The ROMs (BASIC, KERNAL, CHARGEN) are copyrighted. Everyone puts their own
   files into `roms/`. They never go into the repo and are never passed on.
 - Third-party test programs (e.g. Klaus Dormann's functional test, GPL-3.0) live only locally

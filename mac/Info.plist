@@ -23,7 +23,7 @@
 	<key>NSPrincipalClass</key>
 	<string>NSApplication</string>
 	<key>NSHumanReadableCopyright</key>
-	<string>Eigener Emulator, ROMs nicht enthalten.</string>
+	<string>© 2026 Stephan Günther, MIT-Lizenz. ROMs nicht enthalten.</string>
 	<key>CFBundleDocumentTypes</key>
 	<array>
 		<dict>
