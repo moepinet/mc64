@@ -27,6 +27,10 @@ final class ScreenView: UIView {
     var filter: ScreenFilter = .none {
         didSet { needsRedraw = true }
     }
+    /// How much of the border is shown
+    var border: ScreenBorder = .full {
+        didSet { applyBorder() }
+    }
     private var link: CADisplayLink?
     private let keyInput = KeyInputView()
     private var controlDown = false
@@ -50,6 +54,10 @@ final class ScreenView: UIView {
             layer.addSublayer(imageLayer)
         }
 
+        border = emulator.screenBorder
+        renderer?.onAutoLevel = { [weak emulator] level in emulator?.autoBorderLevel = level }
+        applyBorder()
+
         keyInput.frame = CGRect(x: 0, y: 0, width: 1, height: 1)
         keyInput.alpha = 0.01
         keyInput.onText = { [weak self] text in
@@ -67,6 +75,20 @@ final class ScreenView: UIView {
     }
 
     override var canBecomeFirstResponder: Bool { true }
+
+    /// Auto border: start again without border
+    func resetAutoBorder() {
+        renderer?.resetAuto()
+    }
+
+    private func applyBorder() {
+        renderer?.border = border
+        if let r = renderer { emu.autoBorderLevel = r.autoLevel }
+        let r = border.rect
+        let w = CGFloat(FrameSource.width), h = CGFloat(FrameSource.height)
+        imageLayer.contentsRect = CGRect(x: r.minX / w, y: r.minY / h, width: r.width / w, height: r.height / h)
+        needsRedraw = true
+    }
 
     override func layoutSubviews() {
         super.layoutSubviews()
@@ -115,7 +137,11 @@ final class ScreenView: UIView {
         CATransaction.commit()
     }
 
+    /// Tap on the picture: shows or hides the iPhone keyboard. With the joystick
+    /// on screen a tap only hides it (taps while playing must not open it);
+    /// the keyboard key in the key bar still opens it.
     @objc private func tapped() {
+        if emu.joystickMode && !emu.keyboardShown { return }
         emu.toggleKeyboard()
     }
 

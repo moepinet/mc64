@@ -66,6 +66,21 @@ final class Emulator: ObservableObject {
             screen?.filter = screenFilter
         }
     }
+    /// Joystick in landscape: picture as large as possible, stick and fire over it (saved)
+    @Published var bigPicture = UserDefaults.standard.object(forKey: "bigPicture") as? Bool ?? true {
+        didSet { UserDefaults.standard.set(bigPicture, forKey: "bigPicture") }
+    }
+    /// How much of the border is shown (saved)
+    @Published var screenBorder = ScreenBorder.saved {
+        didSet {
+            ScreenBorder.saved = screenBorder
+            screen?.border = screenBorder
+        }
+    }
+    /// With border auto: the part shown at the moment (set by the screen)
+    @Published var autoBorderLevel = ScreenBorder.none
+    /// The part of the frame on screen (for the layout)
+    var shownBorder: ScreenBorder { screenBorder == .auto ? autoBorderLevel : screenBorder }
     private var observers: [NSObjectProtocol] = []
 
     private var diskURL: URL?
@@ -285,13 +300,20 @@ final class Emulator: ObservableObject {
 
     /// load and start a .prg, insert a .d64 or .t64 (with autostart) or load a snapshot
     func open(_ url: URL, autostart: Bool = true) {
+        if autostart { screen?.resetAutoBorder() }
         let access = url.startAccessingSecurityScopedResource()
         defer { if access { url.stopAccessingSecurityScopedResource() } }
         guard let data = Emulator.read(url) else {
             alert("Kann \(url.lastPathComponent) nicht lesen")
             return
         }
-        switch url.pathExtension.lowercased() {
+        // autostart waits for READY.: if a game is running, switch off and on first
+        let ext = url.pathExtension.lowercased()
+        if autostart, ["prg", "d64", "t64"].contains(ext), c64host_ready(host) == 0 {
+            tune = nil
+            c64host_reset(host)
+        }
+        switch ext {
         case "prg":
             let rc = data.withUnsafeBytes { raw in
                 c64host_load_prg(host, raw.bindMemory(to: UInt8.self).baseAddress, raw.count, 1)
@@ -497,6 +519,7 @@ final class Emulator: ObservableObject {
     }
 
     private func loadSnapshot(_ data: Data, note: String?) {
+        screen?.resetAutoBorder()
         let rc = data.withUnsafeBytes { raw in
             c64host_snapshot_load(host, raw.bindMemory(to: UInt8.self).baseAddress, raw.count)
         }
@@ -564,12 +587,14 @@ final class Emulator: ObservableObject {
 
     func reset() {
         tune = nil
+        screen?.resetAutoBorder()
         c64host_reset(host)
     }
 
     /// Reset button: the C64 starts again, the memory keeps its contents
     func resetButton() {
         tune = nil
+        screen?.resetAutoBorder()
         c64host_reset_button(host)
     }
 

@@ -105,7 +105,7 @@ struct MainView: View {
     /// in narrow columns left and right of the picture, the key bar below.
     @ViewBuilder
     private func layout(in size: CGSize, bottomInset: CGFloat) -> some View {
-        let aspect = CGFloat(FrameSource.width) / CGFloat(FrameSource.height)
+        let aspect = emu.shownBorder.aspect
         let joy = emu.joystickMode
         let oneRow = size.width >= KeyBar<EmptyView>.oneRowWidth
         let padHeight: CGFloat = 170
@@ -166,18 +166,55 @@ struct MainView: View {
     private func joystickBeside(in size: CGSize, aspect: CGFloat, bottomInset: CGFloat) -> some View {
         let keyHeight: CGFloat = size.height < 500 ? 38 : 44
         let bar = keyHeight + 2 * KeyBar<EmptyView>.spacing
-        let minColumn: CGFloat = size.width < 700 ? 100 : 120      // small screens: larger picture
-        let canHide = (size.height - bar) * aspect < size.width - 2 * minColumn
+        // columns only as wide as their controls (small screens: larger picture);
+        // space left over beside the picture is split in the same ratio
+        let small = size.width < 700
+        let fireCol: CGFloat = small ? 72 : 80, stickCol: CGFloat = small ? 100 : 150
+        let leftCol = emu.fireOnLeft ? fireCol : stickCol
+        let canHide = (size.height - bar) * aspect < size.width - fireCol - stickCol
         let showBar = !(canHide && emu.keyBarHidden)
         // bar hidden: the picture takes the full height down to the screen edge
         // (behind the home indicator), the columns get what is left
-        let column = showBar ? max(minColumn, (size.width - (size.height - bar) * aspect) / 2)
-                             : max(80, (size.width - (size.height + bottomInset) * aspect) / 2)
+        let colPicW = max(0, min(size.width - fireCol - stickCol,
+                                 (showBar ? size.height - bar : size.height + bottomInset) * aspect))
+        let colLeft = (size.width - colPicW) * leftCol / (fireCol + stickCol)
+        let colRight = size.width - colPicW - colLeft
+        if emu.bigPicture {
+            // picture as large as possible; the space left beside it is split
+            // between fire (narrow) and stick (wide), so both fit beside the
+            // picture where they can; otherwise they lie over its edges
+            let fireSize: CGFloat = 64, stickSize: CGFloat = 130
+            let height = max(1, size.height - bar)
+            let picW = min(size.width, height * aspect)
+            let gap = max(0, size.width - picW)
+            let left = gap * leftCol / (fireCol + stickCol)
+            let right = gap - left
+            VStack(spacing: 0) {
+                ZStack(alignment: .bottom) {
+                    HStack(spacing: 0) {
+                        Color.clear.frame(width: left)
+                        screenArea.frame(width: picW)
+                        Color.clear.frame(width: right)
+                    }
+                    HStack(alignment: .bottom, spacing: 0) {
+                        padOverlay(fire: emu.fireOnLeft, size: emu.fireOnLeft ? fireSize : stickSize)
+                            .frame(width: max(left, leftCol))
+                        Spacer(minLength: 0)
+                        padOverlay(fire: !emu.fireOnLeft, size: emu.fireOnLeft ? stickSize : fireSize)
+                            .frame(width: max(right, fireCol + stickCol - leftCol))
+                    }
+                    .padding(.bottom, 16)
+                }
+                KeyBar(gameKeys: true) { menu }
+                    .environment(\.keyHeight, keyHeight)
+                    .ignoresSafeArea(.container, edges: .horizontal)
+            }
+        } else {
         VStack(spacing: 0) {
             HStack(spacing: 0) {
-                padColumn(fire: emu.fireOnLeft, width: column)
+                padColumn(fire: emu.fireOnLeft, width: colLeft)
                 screenArea
-                padColumn(fire: !emu.fireOnLeft, width: column, barToggle: canHide)
+                padColumn(fire: !emu.fireOnLeft, width: colRight, barToggle: canHide)
             }
             .ignoresSafeArea(.container, edges: showBar ? [] : .bottom)
             if showBar {
@@ -186,6 +223,16 @@ struct MainView: View {
                     .ignoresSafeArea(.container, edges: .horizontal)
             }
         }
+        }
+    }
+
+    /// Stick or fire buttons over the picture (large picture), half transparent
+    @ViewBuilder
+    private func padOverlay(fire: Bool, size: CGFloat) -> some View {
+        Group {
+            if fire { FireButtons(size: size) } else { StickView(size: size) }
+        }
+        .opacity(0.6)
     }
 
     /// Narrow column beside the picture: only the stick or only the fire buttons,
@@ -194,7 +241,7 @@ struct MainView: View {
     private func padColumn(fire: Bool, width: CGFloat, barToggle: Bool = false) -> some View {
         Group {
             if fire {
-                FireButtons(size: min(100, (width - 16) * 0.75))
+                FireButtons(size: min(64, width - 16))
             } else {
                 StickView(size: min(150, width - 12))
             }
@@ -210,7 +257,7 @@ struct MainView: View {
     private var screenArea: some View {
         ZStack(alignment: .top) {
             ScreenRepresentable(emulator: emu)
-                .aspectRatio(CGFloat(FrameSource.width) / CGFloat(FrameSource.height), contentMode: .fit)
+                .aspectRatio(emu.shownBorder.aspect, contentMode: .fit)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
             if let note = emu.note {
                 Text(note)
@@ -266,6 +313,8 @@ struct MainView: View {
             Divider()
             Button("Text einsetzen (tippen)", systemImage: "doc.on.clipboard") { emu.paste() }
             Toggle("Joystick am Bildschirm", systemImage: "gamecontroller", isOn: $emu.joystickMode)
+            Toggle("Bild maximieren (Joystick darüber)", systemImage: "arrow.up.left.and.arrow.down.right",
+                   isOn: $emu.bigPicture)
             Toggle("Linkshänder (Feuer rechts)", systemImage: "hand.raised", isOn: $emu.leftHanded)
             Picker("Joystick", selection: $emu.joystickPort) {
                 Text("Joystick an Port 1").tag(Int32(1))
@@ -282,6 +331,12 @@ struct MainView: View {
                 ForEach(ScreenFilter.allCases, id: \.self) { Text($0.title).tag($0) }
             } label: {
                 Label("Bildfilter", systemImage: "camera.filters")
+            }
+            .pickerStyle(.menu)
+            Picker(selection: $emu.screenBorder) {
+                ForEach(ScreenBorder.allCases, id: \.self) { Text($0.title).tag($0) }
+            } label: {
+                Label("Rahmen", systemImage: "rectangle.dashed")
             }
             .pickerStyle(.menu)
             Button("RUN/STOP + RESTORE", systemImage: "stop.circle") { emu.stopRestore() }

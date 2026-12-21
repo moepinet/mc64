@@ -41,7 +41,96 @@ enum ScreenFilter: Int, CaseIterable {
     }
 }
 
+/// How much of the border around the 320 × 200 text area is shown (saved,
+/// iOS menu "Rahmen"). The text area starts at (32, 35) in the 384 × 272 frame.
+/// auto starts without border and widens (none → narrow → full) as soon as
+/// the game draws into the border; it only shrinks again on reset or a new game.
+enum ScreenBorder: Int, CaseIterable {
+    case auto = 3, none = 2, narrow = 1, full = 0
+
+    /// Menu title (the app UI is German)
+    var title: String {
+        switch self {
+        case .auto: return "Automatisch"
+        case .full: return "Ganzer Rahmen"
+        case .narrow: return "Schmaler Rahmen"
+        case .none: return "Ohne Rahmen"
+        }
+    }
+
+    /// Visible part of the frame in pixels
+    var rect: CGRect {
+        switch self {
+        case .full: return CGRect(x: 0, y: 0, width: 384, height: 272)
+        case .narrow: return CGRect(x: 24, y: 27, width: 336, height: 216)
+        case .none, .auto: return CGRect(x: 32, y: 35, width: 320, height: 200)
+        }
+    }
+
+    var aspect: CGFloat { rect.width / rect.height }
+
+    /// Saved choice (UserDefaults "screenBorder"), default auto
+    static var saved: ScreenBorder {
+        get {
+            guard UserDefaults.standard.object(forKey: "screenBorder") != nil else { return .auto }
+            return ScreenBorder(rawValue: UserDefaults.standard.integer(forKey: "screenBorder")) ?? .auto
+        }
+        set { UserDefaults.standard.set(newValue.rawValue, forKey: "screenBorder") }
+    }
+}
+
 final class ScreenRenderer {
+    /// Part of the frame that is drawn (the Mac always shows the full frame)
+    var border: ScreenBorder = .full
+    /// With border auto: the part shown so far (none, narrow or full)
+    private(set) var autoLevel: ScreenBorder = .none
+    /// Called (main thread) when auto widens the picture
+    var onAutoLevel: ((ScreenBorder) -> Void)?
+    private var autoHits = 0
+    /// The part actually drawn
+    var shown: ScreenBorder { border == .auto ? autoLevel : border }
+
+    /// Auto border: start again without border (reset, new game)
+    func resetAuto() {
+        autoHits = 0
+        guard autoLevel != .none else { return }
+        autoLevel = .none
+        onAutoLevel?(.none)
+    }
+
+    /// Auto border: does the frame show something outside the part shown so far?
+    /// A pixel counts when it differs from the pixel at the left edge of its
+    /// line (the border colour; colour bars across whole lines do not count).
+    /// Widening needs 25 frames in a row (half a second) with something there.
+    private func checkAuto(_ px: UnsafePointer<UInt32>) {
+        guard border == .auto, autoLevel != .full else { return }
+        let w = ScreenRenderer.width, h = ScreenRenderer.height
+        let r = autoLevel.rect
+        let x0 = Int(r.minX), x1 = Int(r.maxX), y0 = Int(r.minY), y1 = Int(r.maxY)
+        let narrow = ScreenBorder.narrow.rect
+        var found = false, outsideNarrow = false
+        for y in 0..<h {
+            let line = px + y * w
+            let ref = line[0]
+            let inside = y >= y0 && y < y1
+            var x = 0
+            while x < w {
+                if inside && x == x0 { x = x1; continue }
+                if line[x] != ref {
+                    found = true
+                    if !narrow.contains(CGPoint(x: x, y: y)) { outsideNarrow = true; break }
+                }
+                x += 1
+            }
+            if outsideNarrow { break }
+        }
+        guard found else { autoHits = 0; return }
+        autoHits += 1
+        guard autoHits >= 25 else { return }
+        autoHits = 0
+        autoLevel = outsideNarrow || autoLevel == .narrow ? .full : .narrow
+        onAutoLevel?(autoLevel)
+    }
     static let width = Int(C64HOST_W)
     static let height = Int(C64HOST_H)
 
@@ -103,6 +192,7 @@ final class ScreenRenderer {
         var seq: UInt64 = 0
         guard let pixels = c64host_frame(host, &seq), seq != lastSeq else { return false }
         lastSeq = seq
+        checkAuto(UnsafeRawPointer(pixels).assumingMemoryBound(to: UInt32.self))
         texture.replace(region: MTLRegionMake2D(0, 0, ScreenRenderer.width, ScreenRenderer.height),
                         mipmapLevel: 0, withBytes: pixels, bytesPerRow: ScreenRenderer.width * 4)
         hasFrame = true
@@ -171,11 +261,16 @@ final class ScreenRenderer {
 
         // picture area: aspect ratio kept, centered
         let tw = Double(target.width), th = Double(target.height)
-        let sw = Double(ScreenRenderer.width), sh = Double(ScreenRenderer.height)
+        let crop = shown.rect
+        let sw = Double(crop.width), sh = Double(crop.height)
         let scale = min(tw / sw, th / sh)
         let w = sw * scale, h = sh * scale
         enc.setViewport(MTLViewport(originX: (tw - w) / 2, originY: (th - h) / 2,
                                     width: w, height: h, znear: 0, zfar: 1))
+        let fw = Float(ScreenRenderer.width), fh = Float(ScreenRenderer.height)
+        var uvRect = SIMD4<Float>(Float(crop.minX) / fw, Float(crop.minY) / fh,
+                                  Float(crop.width) / fw, Float(crop.height) / fh)
+        enc.setVertexBytes(&uvRect, length: MemoryLayout<SIMD4<Float>>.stride, index: 0)
         enc.setFragmentTexture(texture, index: 0)
         switch filter {
         case .none, .bilinear:
@@ -198,12 +293,13 @@ final class ScreenRenderer {
 
     struct VOut { float4 pos [[position]]; float2 uv; };
 
-    // one triangle that covers the viewport; uv 0..1 over the picture, top left = 0,0
-    vertex VOut screen_vertex(uint vid [[vertex_id]]) {
+    // one triangle that covers the viewport; uv over the shown part of the
+    // picture (crop: origin and size in texture coordinates), top left = 0,0
+    vertex VOut screen_vertex(uint vid [[vertex_id]], constant float4 &crop [[buffer(0)]]) {
         float2 p = float2(float((vid << 1) & 2), float(vid & 2));
         VOut o;
         o.pos = float4(p * 2.0 - 1.0, 0.0, 1.0);
-        o.uv = float2(p.x, 1.0 - p.y);
+        o.uv = crop.xy + float2(p.x, 1.0 - p.y) * crop.zw;
         return o;
     }
 
