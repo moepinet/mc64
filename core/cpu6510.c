@@ -11,6 +11,15 @@
  * after the following instruction, RTI immediately. A taken branch without
  * page crossing does not poll again in the third cycle. An NMI edge up to
  * the vector fetch redirects BRK/IRQ to the NMI vector.
+ *
+ * Undocumented opcodes (NMOS) run with the cycle sequences of their
+ * addressing modes: SLO, RLA, SRE, RRA, DCP, ISC (read-modify-write, also
+ * abs,Y and (zp),Y), SAX, LAX, LAS, ANC, ALR, ARR, SBX, SBC #, the NOPs with
+ * operands, and the unstable ones: ANE and LXA with the constant $EE, SHA,
+ * SHX, SHY, TAS store "value AND (high byte + 1)" and on a page crossing
+ * use that value as the high byte of the address. If RDY was low in the
+ * cycle before the write (the VIC took the bus), the AND is dropped and
+ * the plain value is stored. The twelve JAM opcodes halt the CPU.
  */
 #include "cpu6510.h"
 
@@ -18,7 +27,7 @@
 
 /* Addressing modes and special sequences */
 enum {
-    M_JAM = 0,  /* unknown/illegal: halt for now */
+    M_JAM = 0,  /* JAM/KIL: the CPU halts */
     M_IMP, M_IMM, M_ZP, M_ZPX, M_ZPY, M_ABS, M_ABX, M_ABY, M_IZX, M_IZY,
     M_REL, M_BRK, M_JSR, M_RTS, M_RTI, M_JMP, M_JMPI, M_PUSH, M_PULL
 };
@@ -29,10 +38,13 @@ enum {
     /* read */
     O_LDA, O_LDX, O_LDY, O_ADC, O_SBC, O_AND, O_ORA, O_EOR,
     O_CMP, O_CPX, O_CPY, O_BIT,
+    O_LAX, O_LAS, O_ANC, O_ALR, O_ARR, O_SBX, O_ANE, O_LXA, O_NOPR,  /* undocumented */
     /* write */
     O_STA, O_STX, O_STY,
+    O_SAX, O_SHA, O_SHX, O_SHY, O_TAS,                              /* undocumented */
     /* read-modify-write (or accumulator for M_IMP) */
     O_ASL, O_LSR, O_ROL, O_ROR, O_INC, O_DEC,
+    O_SLO, O_RLA, O_SRE, O_RRA, O_DCP, O_ISC,                       /* undocumented */
     /* implied */
     O_TAX, O_TXA, O_TAY, O_TYA, O_TSX, O_TXS, O_INX, O_INY, O_DEX, O_DEY,
     O_CLC, O_SEC, O_CLI, O_SEI, O_CLD, O_SED, O_CLV, O_NOP,
@@ -104,13 +116,43 @@ static const opinfo optab[256] = {
     [0xF0] = E(REL, BEQ),  [0xF1] = E(IZY, SBC), [0xF5] = E(ZPX, SBC),
     [0xF6] = E(ZPX, INC),  [0xF8] = E(IMP, SED), [0xF9] = E(ABY, SBC),
     [0xFD] = E(ABX, SBC),  [0xFE] = E(ABX, INC),
+
+    /* ---- undocumented ---- */
+    [0x03] = E(IZX, SLO), [0x07] = E(ZP, SLO), [0x0F] = E(ABS, SLO), [0x13] = E(IZY, SLO),
+    [0x17] = E(ZPX, SLO), [0x1B] = E(ABY, SLO), [0x1F] = E(ABX, SLO),
+    [0x23] = E(IZX, RLA), [0x27] = E(ZP, RLA), [0x2F] = E(ABS, RLA), [0x33] = E(IZY, RLA),
+    [0x37] = E(ZPX, RLA), [0x3B] = E(ABY, RLA), [0x3F] = E(ABX, RLA),
+    [0x43] = E(IZX, SRE), [0x47] = E(ZP, SRE), [0x4F] = E(ABS, SRE), [0x53] = E(IZY, SRE),
+    [0x57] = E(ZPX, SRE), [0x5B] = E(ABY, SRE), [0x5F] = E(ABX, SRE),
+    [0x63] = E(IZX, RRA), [0x67] = E(ZP, RRA), [0x6F] = E(ABS, RRA), [0x73] = E(IZY, RRA),
+    [0x77] = E(ZPX, RRA), [0x7B] = E(ABY, RRA), [0x7F] = E(ABX, RRA),
+    [0xC3] = E(IZX, DCP), [0xC7] = E(ZP, DCP), [0xCF] = E(ABS, DCP), [0xD3] = E(IZY, DCP),
+    [0xD7] = E(ZPX, DCP), [0xDB] = E(ABY, DCP), [0xDF] = E(ABX, DCP),
+    [0xE3] = E(IZX, ISC), [0xE7] = E(ZP, ISC), [0xEF] = E(ABS, ISC), [0xF3] = E(IZY, ISC),
+    [0xF7] = E(ZPX, ISC), [0xFB] = E(ABY, ISC), [0xFF] = E(ABX, ISC),
+    [0x83] = E(IZX, SAX), [0x87] = E(ZP, SAX), [0x8F] = E(ABS, SAX), [0x97] = E(ZPY, SAX),
+    [0xA3] = E(IZX, LAX), [0xA7] = E(ZP, LAX), [0xAF] = E(ABS, LAX), [0xB3] = E(IZY, LAX),
+    [0xB7] = E(ZPY, LAX), [0xBF] = E(ABY, LAX),
+    [0x0B] = E(IMM, ANC), [0x2B] = E(IMM, ANC), [0x4B] = E(IMM, ALR), [0x6B] = E(IMM, ARR),
+    [0x8B] = E(IMM, ANE), [0xAB] = E(IMM, LXA), [0xCB] = E(IMM, SBX), [0xEB] = E(IMM, SBC),
+    [0x93] = E(IZY, SHA), [0x9F] = E(ABY, SHA), [0x9E] = E(ABY, SHX), [0x9C] = E(ABX, SHY),
+    [0x9B] = E(ABY, TAS), [0xBB] = E(ABY, LAS),
+    [0x1A] = E(IMP, NOP), [0x3A] = E(IMP, NOP), [0x5A] = E(IMP, NOP), [0x7A] = E(IMP, NOP),
+    [0xDA] = E(IMP, NOP), [0xFA] = E(IMP, NOP),
+    [0x80] = E(IMM, NOPR), [0x82] = E(IMM, NOPR), [0x89] = E(IMM, NOPR), [0xC2] = E(IMM, NOPR),
+    [0xE2] = E(IMM, NOPR),
+    [0x04] = E(ZP, NOPR), [0x44] = E(ZP, NOPR), [0x64] = E(ZP, NOPR), [0x0C] = E(ABS, NOPR),
+    [0x14] = E(ZPX, NOPR), [0x34] = E(ZPX, NOPR), [0x54] = E(ZPX, NOPR), [0x74] = E(ZPX, NOPR),
+    [0xD4] = E(ZPX, NOPR), [0xF4] = E(ZPX, NOPR),
+    [0x1C] = E(ABX, NOPR), [0x3C] = E(ABX, NOPR), [0x5C] = E(ABX, NOPR), [0x7C] = E(ABX, NOPR),
+    [0xDC] = E(ABX, NOPR), [0xFC] = E(ABX, NOPR),
 };
 #undef E
 
 static uint8_t kind_of(uint8_t op)
 {
-    if (op >= O_STA && op <= O_STY) return K_WRITE;
-    if (op >= O_ASL && op <= O_DEC) return K_RMW;
+    if (op >= O_STA && op <= O_TAS) return K_WRITE;
+    if (op >= O_ASL && op <= O_ISC) return K_RMW;
     return K_READ;
 }
 
@@ -206,6 +248,31 @@ static void op_cmp(cpu6510 *c, uint8_t reg, uint8_t v)
     set_nz(c, (uint8_t)t);
 }
 
+/* ARR: AND, then ROR A; flags from the rotation, in decimal mode the NMOS
+ * correction of both digits (after "64doc") */
+static void op_arr(cpu6510 *c, uint8_t v)
+{
+    uint8_t t = c->a & v, carry = c->p & CPU_FLAG_C;
+    uint8_t r = (uint8_t)((t >> 1) | (carry << 7));
+    if (c->p & CPU_FLAG_D) {
+        set_flag(c, CPU_FLAG_N, carry);
+        set_flag(c, CPU_FLAG_Z, r == 0);
+        set_flag(c, CPU_FLAG_V, (t ^ r) & 0x40);
+        if ((t & 0x0F) + (t & 0x01) > 0x05) r = (uint8_t)((r & 0xF0) | ((r + 0x06) & 0x0F));
+        if ((t & 0xF0) + (t & 0x10) > 0x50) {
+            r = (uint8_t)((r & 0x0F) | ((r + 0x60) & 0xF0));
+            c->p |= CPU_FLAG_C;
+        } else {
+            c->p &= (uint8_t)~CPU_FLAG_C;
+        }
+    } else {
+        set_nz(c, r);
+        set_flag(c, CPU_FLAG_C, r & 0x40);
+        set_flag(c, CPU_FLAG_V, ((r >> 6) ^ (r >> 5)) & 0x01);
+    }
+    c->a = r;
+}
+
 static void exec_read(cpu6510 *c, uint8_t op, uint8_t v)
 {
     switch (op) {
@@ -224,7 +291,27 @@ static void exec_read(cpu6510 *c, uint8_t op, uint8_t v)
         c->p = (uint8_t)((c->p & ~(CPU_FLAG_N | CPU_FLAG_V | CPU_FLAG_Z))
                          | (v & (CPU_FLAG_N | CPU_FLAG_V)) | ((c->a & v) ? 0 : CPU_FLAG_Z));
         break;
-    default: break;
+    /* undocumented */
+    case O_LAX: c->a = c->x = v; set_nz(c, v); break;
+    case O_LAS: c->a = c->x = c->s = v & c->s; set_nz(c, c->a); break;
+    case O_ANC: c->a &= v; set_nz(c, c->a); set_flag(c, CPU_FLAG_C, c->a & 0x80); break;
+    case O_ALR:
+        c->a &= v;
+        set_flag(c, CPU_FLAG_C, c->a & 0x01);
+        c->a >>= 1;
+        set_nz(c, c->a);
+        break;
+    case O_ARR: op_arr(c, v); break;
+    case O_SBX: {
+        uint8_t t = c->a & c->x;
+        set_flag(c, CPU_FLAG_C, t >= v);
+        c->x = (uint8_t)(t - v);
+        set_nz(c, c->x);
+        break;
+    }
+    case O_ANE: c->a = (uint8_t)((c->a | 0xEE) & c->x & v); set_nz(c, c->a); break;
+    case O_LXA: c->a = c->x = (uint8_t)((c->a | 0xEE) & v); set_nz(c, c->a); break;
+    default: break;  /* O_NOPR: read only */
     }
 }
 
@@ -232,8 +319,10 @@ static uint8_t store_value(const cpu6510 *c, uint8_t op)
 {
     switch (op) {
     case O_STA: return c->a;
-    case O_STX: return c->x;
-    default:    return c->y;
+    case O_STX: case O_SHX: return c->x;
+    case O_SAX: case O_SHA: return c->a & c->x;
+    case O_TAS: return c->s;
+    default:    return c->y;    /* O_STY, O_SHY */
     }
 }
 
@@ -241,6 +330,13 @@ static uint8_t exec_rmw(cpu6510 *c, uint8_t op, uint8_t v)
 {
     uint8_t r;
     switch (op) {
+    /* undocumented: shift or count, then combine with A (flags from that) */
+    case O_SLO: r = exec_rmw(c, O_ASL, v); c->a |= r; set_nz(c, c->a); return r;
+    case O_RLA: r = exec_rmw(c, O_ROL, v); c->a &= r; set_nz(c, c->a); return r;
+    case O_SRE: r = exec_rmw(c, O_LSR, v); c->a ^= r; set_nz(c, c->a); return r;
+    case O_RRA: r = exec_rmw(c, O_ROR, v); op_adc(c, r); return r;
+    case O_DCP: r = (uint8_t)(v - 1); op_cmp(c, c->a, r); return r;
+    case O_ISC: r = (uint8_t)(v + 1); op_sbc(c, r); return r;
     case O_ASL: set_flag(c, CPU_FLAG_C, v & 0x80); r = (uint8_t)(v << 1); break;
     case O_LSR: set_flag(c, CPU_FLAG_C, v & 0x01); r = v >> 1; break;
     case O_ROL: r = (uint8_t)((v << 1) | (c->p & CPU_FLAG_C));
@@ -430,13 +526,16 @@ static void step(cpu6510 *c)
 
     /* ---- indexed: read with unchecked high byte ---- */
     case S_FIX:
+        /* SHA/SHX/SHY/TAS: remember (bit 1 of crossed) that the CPU was
+         * halted in the cycle before the write */
+        if (!c->rdy && oi->op >= O_SHA && oi->op <= O_TAS) c->crossed |= 2;
         READ(v, c->ea);
-        if (kind_of(oi->op) == K_READ && !c->crossed) {
+        if (kind_of(oi->op) == K_READ && !(c->crossed & 1)) {
             exec_read(c, oi->op, v);
             DONE();
             return;
         }
-        if (c->crossed) c->ea = (uint16_t)(c->ea + 0x100);
+        if (c->crossed & 1) c->ea = (uint16_t)(c->ea + 0x100);
         to_data(c);
         return;
 
@@ -447,7 +546,19 @@ static void step(cpu6510 *c)
         DONE();
         return;
     case S_W:
-        WRITE(c->ea, store_value(c, oi->op));
+        if (oi->op >= O_SHA && oi->op <= O_TAS) {
+            /* value AND (high byte of the base address + 1); on a page
+             * crossing that value also becomes the high byte of the address */
+            int crossed = c->crossed & 1, halted = c->crossed & 2;
+            uint8_t h1 = (uint8_t)((c->ea >> 8) + 1 - crossed);
+            if (oi->op == O_TAS) c->s = c->a & c->x;
+            uint8_t val = store_value(c, oi->op);
+            if (!halted) val &= h1;
+            uint16_t addr = crossed ? (uint16_t)(val << 8 | (c->ea & 0xFF)) : c->ea;
+            WRITE(addr, val);
+        } else {
+            WRITE(c->ea, store_value(c, oi->op));
+        }
         DONE();
         return;
     case S_RMW1:
