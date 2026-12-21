@@ -47,7 +47,7 @@ MACOBJ   = $(B)/mac-obj
 MACAPP   = $(B)/moepC64.app
 SWIFTSRC = mac/main.swift mac/C64View.swift shared/Audio.swift shared/Joystick.swift \
            shared/Frame.swift shared/KeyMap.swift shared/SidTune.swift shared/ScreenRenderer.swift \
-           shared/SaveGames.swift
+           shared/SaveGames.swift mac/JoystickKeys.swift
 MACOBJS  = $(patsubst core/%.c,$(MACOBJ)/%.o,$(CORE))
 
 mac: $(MACAPP)

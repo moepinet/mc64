@@ -8,6 +8,9 @@
 // also appears on the C64 ("/" on the German keyboard is SHIFT+7).
 // Special keys: Esc = RUN/STOP, Tab = CTRL, ctrl = Commodore key,
 // Home = CLR/HOME, Page Up = RESTORE, F1–F8, arrows = cursor.
+// Joystick on keys (⌘J): the keys of a JoystickKeymap (JoystickKeys.swift)
+// steer the joystick instead of typing; a modifier key as fire loses its
+// SHIFT/CTRL meaning meanwhile.
 
 import AppKit
 
@@ -15,6 +18,8 @@ final class C64View: NSView {
     let host: OpaquePointer
     var onOpenFile: ((URL) -> Void)?
     var joystick: JoystickInput?
+    /// keys that steer the joystick while it is switched on (⌘J)
+    var joyKeys = JoystickKeymap.load()
 
     private let imageLayer = CALayer()
     private let metalLayer = CAMetalLayer()
@@ -160,13 +165,7 @@ final class C64View: NSView {
 
     private func joystickBit(_ code: UInt16) -> Int32? {
         guard let j = joystick, j.keyboardEnabled else { return nil }
-        switch code {
-        case 123: return JoystickInput.left
-        case 124: return JoystickInput.right
-        case 125: return JoystickInput.down
-        case 126: return JoystickInput.up
-        default: return nil
-        }
+        return joyKeys.bit(for: code)
     }
 
     override func keyDown(with event: NSEvent) {
@@ -196,9 +195,13 @@ final class C64View: NSView {
     }
 
     override func flagsChanged(with event: NSEvent) {
-        let flags = event.modifierFlags
-        if let j = joystick, j.keyboardEnabled {
-            j.setKey(JoystickInput.fire, flags.contains(.option))      // ⌥ = fire
+        var flags = event.modifierFlags
+        if let j = joystick, j.keyboardEnabled, let fire = JoystickKeymap.modifier(for: joyKeys.fire) {
+            // a modifier key as fire button: it no longer acts as SHIFT or CTRL
+            if JoystickKeymap.modifier(for: event.keyCode) == fire {
+                j.setKey(JoystickInput.fire, flags.contains(fire))
+            }
+            flags.remove(fire)
         }
         c64host_shift(host, flags.contains(.shift) ? 1 : 0)
         let control = flags.contains(.control)

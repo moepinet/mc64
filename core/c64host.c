@@ -580,6 +580,15 @@ void c64host_joystick(c64host *h, int port, int bits)
     pthread_mutex_unlock(&h->lock);
 }
 
+int c64host_joystick_bits(c64host *h, int port)
+{
+    if (port != 1 && port != 2) return 0;
+    pthread_mutex_lock(&h->lock);
+    int bits = h->joy[port - 1];
+    pthread_mutex_unlock(&h->lock);
+    return bits;
+}
+
 uint8_t *c64host_snapshot_save(c64host *h, size_t *len)
 {
     size_t n = c64_snapshot_size();

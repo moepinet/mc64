@@ -163,6 +163,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     private var tapeURL: URL?
     private var diskTimer: Timer?
     private var portItems: [NSMenuItem] = []
+    private var keymapItems: [NSMenuItem] = []
+    private var keysDialog: JoystickKeysDialog?
     private var sidItems: [NSMenuItem] = []
     private var filterItems: [NSMenuItem] = []
     private var tune: SidTune?
@@ -473,7 +475,39 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         view.releaseAll()
         joystick.keyboardEnabled.toggle()
         sender.state = joystick.keyboardEnabled ? .on : .off
-        note(joystick.keyboardEnabled ? "Pfeiltasten und ⌥ steuern den Joystick" : "Pfeiltasten wieder Cursor")
+        note(joystick.keyboardEnabled ? "Joystick: \(view.joyKeys.title)" : "Tasten wieder für den C64")
+    }
+
+    /// Keymap for the joystick: one of the presets (tag 0-2) or an own one (tag 3)
+    @objc func chooseKeymap(_ sender: NSMenuItem) {
+        if sender.tag < JoystickKeymap.presets.count {
+            setKeymap(JoystickKeymap.presets[sender.tag])
+            return
+        }
+        view.releaseAll()
+        keysDialog = JoystickKeysDialog { [weak self] map in
+            if let map { self?.setKeymap(map) }
+            self?.keysDialog = nil
+        }
+        keysDialog?.show(over: window)
+    }
+
+    private func setKeymap(_ map: JoystickKeymap) {
+        view.releaseAll()
+        view.joyKeys = map
+        map.save()
+        updateKeymapItems()
+        note("Joystick-Tasten: \(map.title)")
+    }
+
+    private func updateKeymapItems() {
+        let current = view?.joyKeys ?? JoystickKeymap.load()
+        for item in keymapItems {
+            let custom = item.tag >= JoystickKeymap.presets.count
+            item.state = (custom ? current.preset == "custom"
+                                 : JoystickKeymap.presets[item.tag].preset == current.preset) ? .on : .off
+            if custom { item.title = current.preset == "custom" ? current.title + " …" : "Eigene Tasten festlegen …" }
+        }
     }
 
     // ---------- SID chip ----------
@@ -585,10 +619,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         portItems = [item("Port 1", #selector(joystickPort(_:)), "1", tag: 1),
                      item("Port 2", #selector(joystickPort(_:)), "2", tag: 2)]
         portItems[1].state = .on
+        keymapItems = JoystickKeymap.presets.enumerated().map { n, map in
+            item("Tasten: \(map.title)", #selector(chooseKeymap(_:)), "", tag: n)
+        } + [item("Eigene Tasten festlegen …", #selector(chooseKeymap(_:)), "", tag: JoystickKeymap.presets.count)]
+        updateKeymapItems()
         submenu("Joystick", portItems + [
             .separator(),
-            item("Pfeiltasten und ⌥ als Joystick", #selector(toggleKeyJoystick(_:)), "j"),
-        ])
+            item("Tastatur als Joystick", #selector(toggleKeyJoystick(_:)), "j"),
+        ] + keymapItems)
         filterItems = ScreenFilter.allCases.map {
             item("Bildfilter: \($0.title)", #selector(screenFilter(_:)), "", tag: $0.rawValue)
         }
@@ -628,10 +666,13 @@ final class Selftest {
         ":": 41, "\r": 36, "$": 21,
     ]
 
+    private var joyOK = true
+
     func start() {
         Timer.scheduledTimer(withTimeInterval: 0.1, repeats: true) { [self] t in
             if c64host_ready(app.host) != 0 {
                 t.invalidate()
+                joyOK = joystickKeyCheck()
                 type()
             } else if Date().timeIntervalSince(started) > 15 {
                 t.invalidate()
@@ -663,6 +704,48 @@ final class Selftest {
             send(s.type, s.chars, s.code)
             step(steps.dropFirst())
         }
+    }
+
+    /// Keyboard as joystick: WASD + space, then arrows + ⌥ (a modifier as fire)
+    private func joystickKeyCheck() -> Bool {
+        let view = app.view!, js = app.joystick!
+        let saved = view.joyKeys
+        func bits() -> Int32 { c64host_joystick_bits(app.host, js.port) }
+        func key(_ type: NSEvent.EventType, _ code: UInt16, _ chars: String,
+                 _ flags: NSEvent.ModifierFlags = []) {
+            guard let e = NSEvent.keyEvent(with: type, location: .zero, modifierFlags: flags,
+                                           timestamp: ProcessInfo.processInfo.systemUptime,
+                                           windowNumber: app.window.windowNumber, context: nil,
+                                           characters: chars, charactersIgnoringModifiers: chars,
+                                           isARepeat: false, keyCode: code) else { return }
+            switch type {
+            case .keyDown: view.keyDown(with: e)
+            case .keyUp: view.keyUp(with: e)
+            default: view.flagsChanged(with: e)
+            }
+        }
+        js.keyboardEnabled = true
+        view.joyKeys = .wasd
+        key(.keyDown, 2, "d")
+        let right = bits() == JoystickInput.right
+        key(.keyDown, 49, " ")
+        let both = bits() == JoystickInput.right | JoystickInput.fire
+        key(.keyUp, 2, "d")
+        key(.keyUp, 49, " ")
+        let none = bits() == 0
+        view.joyKeys = .arrows
+        key(.keyDown, 126, "")
+        let up = bits() == JoystickInput.up
+        key(.keyUp, 126, "")
+        key(.flagsChanged, 58, "", .option)
+        let fire = bits() == JoystickInput.fire
+        key(.flagsChanged, 58, "", [])
+        let off = bits() == 0
+        js.keyboardEnabled = false
+        view.joyKeys = saved
+        let ok = right && both && none && up && fire && off
+        print("Joystick keys: \(ok ? "ok" : "FAILED")")
+        return ok
     }
 
     private func send(_ type: NSEvent.EventType, _ s: String, _ code: UInt16) {
@@ -711,8 +794,8 @@ final class Selftest {
         }
         let sid = info.sid_model == Int32(SID_8580) ? "8580" : info.sid_model == Int32(SID_6581) ? "6581" : "?"
         print("Settings: SID \(sid), filter \(app.view.filter.name)")
-        let ok = expect.allSatisfy { screen.contains($0) }
-        finish(ok: ok, reason: ok ? "output matches" : "output missing")
+        let ok = expect.allSatisfy { screen.contains($0) } && joyOK
+        finish(ok: ok, reason: ok ? "output matches" : joyOK ? "output missing" : "joystick keys wrong")
     }
 
     private func finish(ok: Bool, reason: String) {

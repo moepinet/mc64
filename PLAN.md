@@ -43,6 +43,11 @@ The core is portable C (C11) without dependencies; the app comes later in Swift/
   + 1)" and the page-crossing address. The twelve JAM opcodes halt the CPU. The cycle
   table checks all 256 opcodes (508 cases), plus 25 functional checks. If RDY was
   low in the cycle before the write (VIC DMA), SHA/SHX/SHY/TAS store without the AND.
+- Mac keyboard as joystick (2026-12-21, `mac/JoystickKeys.swift`): menu "Joystick" ›
+  "Tastatur als Joystick" (⌘J) with a keymap: presets arrow keys + ⌥, W A S D + space,
+  keypad 8 2 4 6 + 0, or own keys recorded one after the other in a small dialog
+  ("Eigene Tasten festlegen …"); fire may be a modifier key (it loses its SHIFT/CTRL
+  meaning meanwhile). Saved. The Mac self-test checks WASD + space and arrows + ⌥.
 - Reset (2026-12-21): besides "Reset (Aus und Ein)" (power on, RAM pattern) a reset
   button "Reset-Taster (Speicher bleibt)" (Mac ⌥⌘R, iPhone menu): CPU, CIAs and SID
   are reset, the RAM keeps its contents, the VIC keeps running (it has no reset pin).

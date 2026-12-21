@@ -98,6 +98,7 @@ int c64host_disk_event(c64host *h);
 
 /* Joystick in port 1 or 2: C64_JOY_UP | ... | C64_JOY_FIRE */
 void c64host_joystick(c64host *h, int port, int bits);
+int c64host_joystick_bits(c64host *h, int port);   /* current state (tests) */
 
 /* SID chip: 6581 (SID_6581, default) or 8580 (SID_8580); persists across
  * reset and snapshots */
