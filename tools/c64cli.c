@@ -6,6 +6,8 @@
  *
  *   -r  directory with basic, kernal, chargen (default: roms)
  *   -d  disk in drive 8 (LOAD/SAVE; the file itself stays unchanged)
+ *   -1  real 1541 instead of the fast image traps (DOS ROM from romdir,
+ *       e.g. 1541.rom or dos1541); loads at the original speed
  *   -T  tape in the datasette (.t64): LOAD on device 1, e.g. -t 'LOAD\nRUN\n'
  *   -S  play a SID music file (.sid), -n song number (default: start song);
  *       with -s seconds and -w save as WAV
@@ -25,6 +27,7 @@
 #include "c64.h"
 #include "c64keys.h"
 #include "d64.h"
+#include "drive1541.h"
 #include "psid.h"
 #include "png.h"
 #include "t64.h"
@@ -352,7 +355,8 @@ static int insert_disk_file(const char *path)
         fprintf(stderr, "%s: not a .d64 image (%zu bytes)\n", path, n);
         return -1;
     }
-    c64_attach_disk(&machine, &disk);
+    if (machine.drive) drive1541_insert(machine.drive, &disk);
+    else c64_attach_disk(&machine, &disk);
     return 0;
 }
 
@@ -426,9 +430,10 @@ int main(int argc, char **argv)
     const char *diskpath = NULL, *sidpath = NULL, *tapepath = NULL;
     int song = 0;
     double seconds = 0;
-    int inter = 0, opt, sid_model = SID_6581;
-    while ((opt = getopt(argc, argv, "r:d:T:p:t:s:o:w:S:n:m:ih")) != -1) {
+    int inter = 0, opt, sid_model = SID_6581, real_drive = 0;
+    while ((opt = getopt(argc, argv, "r:d:T:p:t:s:o:w:S:n:m:ih1")) != -1) {
         switch (opt) {
+        case '1': real_drive = 1; break;
         case 'r': romdir = optarg; break;
         case 'd': diskpath = optarg; break;
         case 'T': tapepath = optarg; break;
@@ -449,7 +454,7 @@ int main(int argc, char **argv)
             break;
         default:
             fprintf(stderr, "Usage: %s [-r romdir] [-d disk.d64] [-T tape.t64] [-p file.prg] [-t text] "
-                            "[-s seconds] [-o image.png] [-w sound.wav] [-S song.sid [-n nr]] [-m 6581|8580] [-i]\n", argv[0]);
+                            "[-s seconds] [-o image.png] [-w sound.wav] [-S song.sid [-n nr]] [-m 6581|8580] [-1] [-i]\n", argv[0]);
             return opt == 'h' ? 0 : 2;
         }
     }
@@ -463,6 +468,17 @@ int main(int argc, char **argv)
     if (rc != 0) {
         fprintf(stderr, "ROMs: %s\n", err);
         return 1;
+    }
+    if (real_drive) {
+        static drive1541 drive;
+        static uint8_t rom[16384];
+        drive1541_init(&drive);
+        if (drive1541_find_rom(romdir, rom) != 0) {
+            fprintf(stderr, "-1: no 1541 DOS ROM in %s (e.g. 1541.rom, 16 KB)\n", romdir);
+            return 1;
+        }
+        drive1541_load_rom(&drive, rom, sizeof rom);
+        c64_attach_drive(&machine, &drive);
     }
     c64_reset(&machine);
     if (diskpath && insert_disk_file(diskpath) != 0) return 1;

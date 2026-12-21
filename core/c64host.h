@@ -41,6 +41,17 @@ void c64host_destroy(c64host *h);
 /* Load ROMs and restart. 0 = ok, otherwise err says what is missing. */
 int c64host_load_roms(c64host *h, const char *dir, char *err, size_t errlen);
 
+/* Real 1541 (optional): its DOS ROM from dir (16 KB, e.g. 1541.rom or
+ * dos1541, the two chips 325302-01 + 901229-06, or any 16 KB 1541 DOS).
+ * 0 = found. Then the drive can replace the fast image traps: it loads at
+ * the original speed, and games' own fast loaders work. The disk stays
+ * inserted when switching. drive_status: bit 0 LED, bit 1 motor, bits 8+
+ * track (0 when the real drive is off). */
+int c64host_load_drive_rom(c64host *h, const char *dir);
+int c64host_set_true_drive(c64host *h, int on);     /* -1 = no ROM */
+int c64host_true_drive(c64host *h);
+int c64host_drive_status(c64host *h);
+
 /* Emulation thread: runs until n samples (44.1 kHz, mono, -1..1) are
  * done. out may be NULL (no audio output). Returns n. */
 int c64host_render(c64host *h, float *out, int n);
@@ -113,14 +124,17 @@ int c64host_snapshot_load(c64host *h, const uint8_t *data, size_t len);
  * flags. NOT_SNAPSHOT and INCOMPATIBLE cannot be loaded; the others are
  * warnings: other ROMs (the program may crash), its disk (name and ID) or its
  * tape (CRC32) is not inserted, it was saved with the other SID chip (the
- * setting stays). */
+ * setting stays), or with the real 1541 whose ROM is not loaded (it then
+ * continues with the fast drive). A snapshot taken with the real 1541 turns
+ * it on and restores its state. */
 enum {
     C64SNAP_NOT_SNAPSHOT = 1,
     C64SNAP_INCOMPATIBLE = 2,
     C64SNAP_OTHER_ROMS = 4,
     C64SNAP_DISK_MISSING = 8,
     C64SNAP_OTHER_SID = 16,
-    C64SNAP_TAPE_MISSING = 32
+    C64SNAP_TAPE_MISSING = 32,
+    C64SNAP_NEEDS_1541 = 64     /* saved with the real 1541, its ROM is missing here */
 };
 int c64host_snapshot_check(c64host *h, const uint8_t *data, size_t len, c64_snapinfo *info);
 

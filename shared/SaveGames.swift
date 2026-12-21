@@ -65,6 +65,10 @@ struct SnapshotCheck {
             w.append("Das Band „\(tapeLabel)“ ist nicht eingelegt. Das Spiel läuft meist trotzdem; "
                      + "lädt es etwas vom Band nach, findet es das nicht.")
         }
+        if has(C64SNAP_NEEDS_1541) {
+            w.append("Er wurde mit der echten 1541 gespeichert, ihr ROM fehlt hier. Er läuft mit dem "
+                     + "schnellen Laufwerk weiter; lädt das Spiel mit eigenem Schnelllader nach, hängt es.")
+        }
         return w
     }
 

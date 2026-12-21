@@ -77,6 +77,9 @@ typedef struct c64 {
 
     struct d64 *disk;      /* disk in drive 8 (owned by the caller) or NULL */
     int disk_result;       /* last SAVE: 1 = saved, -1 = full, -2 = invalid name */
+
+    /* everything from here on is not part of a snapshot */
+    struct drive1541 *drive;   /* real 1541 on the serial bus (owned by the caller) or NULL */
 } c64;
 
 void c64_init(c64 *m);
@@ -90,8 +93,10 @@ int c64_load_roms(c64 *m, const char *dir, char *err, size_t errlen,
 
 /* Kind of a ROM file by content (for arbitrary file names, e.g. on the
  * iPhone): 4 KB = character set, 8 KB with "CBMBASIC" = BASIC, 8 KB with
- * RESET vector from $E000 = KERNAL, 16 KB = BASIC and KERNAL back to back. */
-enum { C64_ROM_UNKNOWN, C64_ROM_BASIC, C64_ROM_KERNAL, C64_ROM_CHARGEN, C64_ROM_BASIC_KERNAL };
+ * RESET vector from $E000 = KERNAL, 16 KB = BASIC and KERNAL back to back,
+ * 16 KB with "CBM DOS V2" (C with bit 7) = the 1541's DOS. */
+enum { C64_ROM_UNKNOWN, C64_ROM_BASIC, C64_ROM_KERNAL, C64_ROM_CHARGEN, C64_ROM_BASIC_KERNAL,
+       C64_ROM_DRIVE1541 };
 int c64_rom_kind(const uint8_t *data, size_t len);
 
 void c64_tick(c64 *m);
@@ -113,6 +118,11 @@ int c64_load_prg(c64 *m, const uint8_t *data, size_t len, uint16_t *start, uint1
  * bus routines (OPEN, GET#, INPUT#, error channel 15) are answered from the
  * image as well, reading only. Games' own fast loaders still see no drive. */
 void c64_attach_disk(c64 *m, struct d64 *d);
+
+/* Connect a real 1541 to the serial bus (NULL = none). It then runs along
+ * at its own 1 MHz, gets reset with the C64 (the bus has a RESET line) and
+ * answers instead of the image traps; leave c64_attach_disk at NULL then. */
+void c64_attach_drive(c64 *m, struct drive1541 *d);
 
 /* Tape in the datasette (T64 image, owned by the caller). It is not part of
  * the machine state (snapshots stay the same): run with c64_run_tape, which

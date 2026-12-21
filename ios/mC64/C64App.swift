@@ -327,6 +327,7 @@ struct MainView: View {
                 Label("SID-Chip", systemImage: "waveform")
             }
             .pickerStyle(.menu)
+            Toggle("Real 1541 floppy (original speed)", systemImage: "externaldrive", isOn: $emu.trueDrive)
             Picker(selection: $emu.screenFilter) {
                 ForEach(ScreenFilter.allCases, id: \.self) { Text($0.title).tag($0) }
             } label: {

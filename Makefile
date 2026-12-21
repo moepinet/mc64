@@ -2,13 +2,13 @@ CC       = clang
 CFLAGS  ?= -std=c11 -O2 -Wall -Wextra -pedantic
 B        = build
 CORE     = core/cpu6510.c core/cia6526.c core/vic6569.c core/sid6581.c core/c64.c core/c64keys.c \
-           core/c64host.c core/d64.c core/psid.c core/t64.c
+           core/c64host.c core/d64.c core/psid.c core/t64.c core/via6522.c core/gcr.c core/drive1541.c
 HDRS     = core/cpu6510.h core/cia6526.h core/vic6569.h core/sid6581.h core/c64.h core/c64keys.h \
-           core/c64host.h core/d64.h core/psid.h core/t64.h
+           core/c64host.h core/d64.h core/psid.h core/t64.h core/via6522.h core/gcr.h core/drive1541.h
 LDLIBS   = -lm -lpthread
 
 all: $(B)/c64cli $(B)/test_timing $(B)/test_dormann $(B)/test_cia $(B)/test_vic $(B)/test_sid \
-     $(B)/test_host $(B)/test_d64 $(B)/test_t64
+     $(B)/test_host $(B)/test_d64 $(B)/test_t64 $(B)/test_via $(B)/test_gcr $(B)/test_drive
 
 $(B):
 	mkdir -p $(B)
@@ -39,6 +39,15 @@ $(B)/test_d64: tests/test_d64.c core/d64.c core/d64.h | $(B)
 
 $(B)/test_t64: tests/test_t64.c core/t64.c core/t64.h | $(B)
 	$(CC) $(CFLAGS) -Icore -o $@ tests/test_t64.c core/t64.c
+
+$(B)/test_via: tests/test_via.c core/via6522.c core/via6522.h | $(B)
+	$(CC) $(CFLAGS) -Icore -o $@ tests/test_via.c core/via6522.c
+
+$(B)/test_gcr: tests/test_gcr.c core/gcr.c core/gcr.h core/d64.c core/d64.h | $(B)
+	$(CC) $(CFLAGS) -Icore -o $@ tests/test_gcr.c core/gcr.c core/d64.c
+
+$(B)/test_drive: tests/test_drive.c $(CORE) $(HDRS) | $(B)
+	$(CC) $(CFLAGS) -Icore -o $@ tests/test_drive.c $(CORE) $(LDLIBS)
 
 # macOS window: Command Line Tools only (clang, swiftc), no Xcode
 MACMIN   = 14.0
@@ -87,9 +96,12 @@ test: all
 	$(B)/test_timing
 	$(B)/test_dormann tests/ext/6502_functional_test.bin
 	$(B)/test_cia
+	$(B)/test_via
 	$(B)/test_vic
 	$(B)/test_sid
 	$(B)/test_d64
+	$(B)/test_gcr
+	mkdir -p $(B)/test1541 && $(B)/test_drive
 	$(B)/test_t64
 	$(B)/test_host
 	tests/test_cli.sh

@@ -60,6 +60,13 @@ typedef struct d64_entry {
     uint8_t dir_index;
 } d64_entry;
 
+/* Sectors on a track (21, 19, 18 or 17) and a sector's 256 bytes (NULL
+ * outside the image). Error byte of a sector for images with error bytes
+ * (1 = ok, 20-29 = 1541 error codes); 1 for images without. */
+int d64_sectors_in(int track);
+uint8_t *d64_sector(const d64 *d, int track, int sector);
+int d64_error_code(const d64 *d, int track, int sector);
+
 /* Take over an image (it is copied). 0 = ok, -1 = unknown size. */
 int d64_open(d64 *d, const uint8_t *img, size_t len);
 

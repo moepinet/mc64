@@ -60,6 +60,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             NSApp.terminate(nil)
             return
         }
+        // the self-test always uses the fast drive: typed text would get lost during a real load
+        if options.selftestPNG == nil && UserDefaults.standard.bool(forKey: "trueDrive")
+            && c64host_set_true_drive(host, 1) == 0 {
+            driveItem.state = .on
+        }
         let size = NSSize(width: C64View.width * 2, height: C64View.height * 2)
         view = C64View(frame: NSRect(origin: .zero, size: size), host: host)
         view.onOpenFile = { [weak self] url in self?.openFile(url) }
@@ -84,6 +89,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         if let prg = options.prg { openFile(URL(fileURLWithPath: prg)) }
         diskTimer = Timer.scheduledTimer(withTimeInterval: 0.5, repeats: true) { [weak self] _ in
             self?.writeBackDisk()
+        }
+        titleTimer = Timer.scheduledTimer(withTimeInterval: 0.1, repeats: true) { [weak self] _ in
+            self?.updateTitle()
         }
         launched = true
         pendingFiles.forEach { openFile($0) }
@@ -114,7 +122,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
 
     private func tryROMs(_ dir: String, _ error: inout String) -> Bool {
         var err = [CChar](repeating: 0, count: 512)
-        if c64host_load_roms(host, dir, &err, err.count) == 0 { return true }
+        if c64host_load_roms(host, dir, &err, err.count) == 0 {
+            romDirUsed = dir
+            c64host_load_drive_rom(host, dir)       // optional: real 1541
+            return true
+        }
         error = String(cString: err)
         return false
     }
@@ -162,10 +174,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     private var pendingFiles: [URL] = []
     private var tapeURL: URL?
     private var diskTimer: Timer?
+    private var titleTimer: Timer?
     private var portItems: [NSMenuItem] = []
     private var keymapItems: [NSMenuItem] = []
     private var keysDialog: JoystickKeysDialog?
     private var sidItems: [NSMenuItem] = []
+    private var driveItem: NSMenuItem!
+    private var romDirUsed = "roms"
     private var filterItems: [NSMenuItem] = []
     private var tune: SidTune?
 
@@ -518,6 +533,33 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         sidItems.forEach { $0.state = $0.tag == sender.tag ? .on : .off }
     }
 
+    // ---------- Real 1541 ----------
+
+    @objc func toggleTrueDrive(_ sender: NSMenuItem) {
+        let on = sender.state != .on
+        if c64host_set_true_drive(host, on ? 1 : 0) != 0 {
+            showMessage("1541-ROM fehlt",
+                        "Für die echte 1541 brauchst du das DOS-ROM des Laufwerks (16 KB, z. B. "
+                        + "1541.rom oder dos1541) im ROM-Ordner:\n\(romDirUsed)")
+            return
+        }
+        sender.state = on ? .on : .off
+        UserDefaults.standard.set(on, forKey: "trueDrive")
+        updateTitle()
+    }
+
+    /// Window title: the real 1541 with its LED
+    func updateTitle() {
+        guard let window = window else { return }
+        let st = c64host_drive_status(host)
+        var title = appName
+        if c64host_true_drive(host) != 0 {
+            title += " – 1541" + ((st & 1) != 0 ? " ●" : "")
+        }
+        if window.title != title { window.title = title }
+        driveItem?.state = c64host_true_drive(host) != 0 ? .on : .off
+    }
+
     // ---------- Screen filter ----------
 
     @objc func screenFilter(_ sender: NSMenuItem) {
@@ -608,6 +650,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         sidItems = [item("SID 6581 (alter C64)", #selector(sidModel(_:)), "", tag: Int(SID_6581)),
                     item("SID 8580 (C64C)", #selector(sidModel(_:)), "", tag: Int(SID_8580))]
         sidItems.forEach { $0.state = $0.tag == model ? .on : .off }
+        driveItem = item("Real 1541 floppy (original speed)", #selector(toggleTrueDrive(_:)), "")
         submenu("Maschine", [
             item("RESTORE", #selector(restore(_:)), "r"),
             item("RUN/STOP + RESTORE", #selector(stopRestore(_:)), "."),
@@ -615,7 +658,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             item("Reset-Taster (Speicher bleibt)", #selector(resetButton(_:)), "r", [.command, .option]),
             item("Reset (Aus und Ein)", #selector(reset(_:)), "r", [.command, .shift]),
             .separator(),
-        ] + sidItems)
+        ] + sidItems + [
+            .separator(),
+            driveItem,
+        ])
         portItems = [item("Port 1", #selector(joystickPort(_:)), "1", tag: 1),
                      item("Port 2", #selector(joystickPort(_:)), "2", tag: 2)]
         portItems[1].state = .on

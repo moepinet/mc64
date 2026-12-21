@@ -852,6 +852,11 @@ void cpu_set_irq(cpu6510 *c, uint8_t source, int active)
     if (active) c->irq_lines |= source; else c->irq_lines &= (uint8_t)~source;
 }
 
+void cpu_set_overflow(cpu6510 *c)
+{
+    c->p |= CPU_FLAG_V;
+}
+
 void cpu_set_nmi(cpu6510 *c, uint8_t source, int active)
 {
     if (active) c->nmi_lines |= source; else c->nmi_lines &= (uint8_t)~source;

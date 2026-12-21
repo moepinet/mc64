@@ -22,6 +22,24 @@ static uint8_t *sector(const d64 *d, int t, int s)
     return d->data + (off + s) * 256;
 }
 
+int d64_sectors_in(int track)
+{
+    return sectors_in(track);
+}
+
+uint8_t *d64_sector(const d64 *d, int track, int s)
+{
+    return sector(d, track, s);
+}
+
+int d64_error_code(const d64 *d, int track, int s)
+{
+    uint8_t *p = sector(d, track, s);
+    size_t total = d->tracks == 40 ? 768 : 683;
+    if (!p || d->size != total * 257) return 1;
+    return d->data[total * 256 + (size_t)(p - d->data) / 256];
+}
+
 int d64_open(d64 *d, const uint8_t *img, size_t len)
 {
     int tracks;

@@ -82,4 +82,8 @@ int cpu_at_fetch(const cpu6510 *c);
 void cpu_set_irq(cpu6510 *c, uint8_t source, int active);
 void cpu_set_nmi(cpu6510 *c, uint8_t source, int active);
 
+/* SO pin (set overflow): a falling edge sets V. The 1541 wires its
+ * "byte ready" signal there, loaders wait for it with BVC. */
+void cpu_set_overflow(cpu6510 *c);
+
 #endif

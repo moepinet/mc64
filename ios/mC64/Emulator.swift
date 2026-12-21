@@ -59,6 +59,22 @@ final class Emulator: ObservableObject {
             c64host_sid_model(host, sidModel)
         }
     }
+    /// Real 1541 instead of the fast image traps (needs its DOS ROM), stored
+    @Published var trueDrive = false {
+        didSet {
+            guard trueDrive != oldValue, !settingDrive else { return }
+            if c64host_set_true_drive(host, trueDrive ? 1 : 0) != 0 {
+                settingDrive = true
+                trueDrive = false
+                settingDrive = false
+                alert("1541-ROM fehlt", "Für die echte 1541 brauchst du das DOS-ROM des Laufwerks "
+                      + "(16 KB, z. B. 1541.rom oder dos1541). Wähle es mit „ROM-Dateien neu wählen …“.")
+                return
+            }
+            UserDefaults.standard.set(trueDrive, forKey: "trueDrive")
+        }
+    }
+    private var settingDrive = false
     /// Screen filter for the picture (saved)
     @Published var screenFilter = ScreenFilter.saved {
         didSet {
@@ -175,6 +191,7 @@ final class Emulator: ObservableObject {
         case C64_ROM_BASIC_KERNAL:
             put(data.prefix(8192), "basic.rom")
             put(data.suffix(8192), "kernal.rom")
+        case C64_ROM_DRIVE1541: put(data, "1541.rom")
         default: return false
         }
         return true
@@ -188,6 +205,12 @@ final class Emulator: ObservableObject {
         var err = [CChar](repeating: 0, count: 512)
         if c64host_load_roms(host, Emulator.romDir.path, &err, err.count) == 0 {
             romsLoaded = true
+            if c64host_load_drive_rom(host, Emulator.romDir.path) == 0,
+               UserDefaults.standard.bool(forKey: "trueDrive"), c64host_set_true_drive(host, 1) == 0 {
+                settingDrive = true
+                trueDrive = true
+                settingDrive = false
+            }
             audio.start()
             UIApplication.shared.isIdleTimerDisabled = true
         } else {
@@ -524,6 +547,9 @@ final class Emulator: ObservableObject {
             c64host_snapshot_load(host, raw.bindMemory(to: UInt8.self).baseAddress, raw.count)
         }
         if rc == 0 {
+            settingDrive = true                 // a snapshot may switch the real 1541 on
+            trueDrive = c64host_true_drive(host) != 0
+            settingDrive = false
             flash(note.map { "Spielstand geladen (\($0))" } ?? "Spielstand geladen")
         } else {
             alert("Spielstand passt nicht", "Er stammt von einer anderen Version des Emulators.")

@@ -18,6 +18,7 @@
 #include <time.h>
 
 #include "d64.h"
+#include "drive1541.h"
 #include "t64.h"
 
 static void lightpen_update(c64 *m);
@@ -177,9 +178,12 @@ static uint8_t cia1_port(void *ctx, int port, uint8_t pa, uint8_t pb)
  * the C64 itself pulls the lines to 0. */
 static uint8_t cia2_port(void *ctx, int port, uint8_t pa, uint8_t pb)
 {
-    (void)ctx; (void)pb;
+    (void)pb;
     if (port == 1) return 0xFF;
-    return (uint8_t)(0x3F | ((pa & 0x10) ? 0 : 0x40) | ((pa & 0x20) ? 0 : 0x80));
+    c64 *m = ctx;
+    int clk_low = (pa & 0x10) || (m->drive && drive1541_clk_out(m->drive));
+    int data_low = (pa & 0x20) || (m->drive && drive1541_data_out(m->drive));
+    return (uint8_t)(0x3F | (clk_low ? 0 : 0x40) | (data_low ? 0 : 0x80));
 }
 
 /* ---------- Machine ---------- */
@@ -208,6 +212,7 @@ void c64_reset(c64 *m)
     port_update(m);
     m->cycle = 0;
     cpu_init(&m->cpu, bus_read, bus_write, m);
+    if (m->drive) drive1541_reset(m->drive);
 }
 
 /* Reset button (RESET line): CPU, CIAs and SID start again, the RAM keeps
@@ -223,6 +228,32 @@ void c64_reset_button(c64 *m)
     m->port_data = 0;
     port_update(m);
     cpu_reset(&m->cpu);
+    if (m->drive) drive1541_reset(m->drive);
+}
+
+/* ---------- Real 1541 on the serial bus ---------- */
+
+void c64_attach_drive(c64 *m, struct drive1541 *d)
+{
+    m->drive = d;
+}
+
+/* The drive sees what CIA 2 drives on PA3-5 (through inverters: 1 pulls
+ * the line low; an input pin floats high and pulls as well) and runs its
+ * share of 1 MHz against the C64's 985248 Hz. */
+static void drive_cycle(c64 *m)
+{
+    drive1541 *d = m->drive;
+    uint8_t pa = cia_pa_out(&m->cia2);
+    d->c64_atn = (pa >> 3) & 1;
+    d->c64_clk = (pa >> 4) & 1;
+    d->c64_data = (pa >> 5) & 1;
+    via_ca1(&d->via1, d->c64_atn);
+    d->clock_frac += DRIVE1541_HZ;
+    while (d->clock_frac >= C64_PAL_HZ) {
+        d->clock_frac -= C64_PAL_HZ;
+        drive1541_tick(d);
+    }
 }
 
 /* ---------- Drive 8: LOAD and SAVE via the KERNAL ---------- */
@@ -587,6 +618,7 @@ void c64_run_tape(c64 *m, uint64_t cycles, const uint8_t *img, size_t len)
  * Version 1: 16-byte header (magic, size, version). */
 #define SNAP_MAGIC     "C64SNAP\0"
 #define SNAP_VERSION   2u
+#define SNAP_STATE     offsetof(c64, drive)   /* the machine without host pointers */
 #define SNAP_HEADER_V1 16
 
 static uint32_t crc32(const uint8_t *p, size_t n);
@@ -616,7 +648,7 @@ uint32_t c64_snapshot_layout(void)
 {
     const uint32_t v[] = {
         SNAP_VERSION,
-        (uint32_t)sizeof(c64), (uint32_t)sizeof(cpu6510), (uint32_t)sizeof(vic6569),
+        (uint32_t)SNAP_STATE, (uint32_t)sizeof(cpu6510), (uint32_t)sizeof(vic6569),
         (uint32_t)sizeof(cia6526), (uint32_t)sizeof(sid6581), (uint32_t)sizeof(sid_voice),
         (uint32_t)offsetof(c64, ram), (uint32_t)offsetof(c64, basic),
         (uint32_t)offsetof(c64, kernal), (uint32_t)offsetof(c64, chargen),
@@ -636,7 +668,7 @@ uint32_t c64_snapshot_layout(void)
 
 size_t c64_snapshot_size(void)
 {
-    return C64_SNAPSHOT_HEADER + sizeof(c64);
+    return C64_SNAPSHOT_HEADER + SNAP_STATE;
 }
 
 int c64_snapshot_save(const c64 *m, uint8_t *out, size_t len)
@@ -644,7 +676,7 @@ int c64_snapshot_save(const c64 *m, uint8_t *out, size_t len)
     if (len < c64_snapshot_size()) return -1;
     memset(out, 0, C64_SNAPSHOT_HEADER);
     memcpy(out, SNAP_MAGIC, 8);
-    put32(out + 8, (uint32_t)sizeof(c64));
+    put32(out + 8, (uint32_t)SNAP_STATE);
     put32(out + 12, SNAP_VERSION);
     put32(out + 16, c64_snapshot_layout());
     for (int i = 0; i < 3; i++) put32(out + 20 + 4 * i, c64_rom_crc(m, i));
@@ -670,7 +702,7 @@ int c64_snapshot_save(const c64 *m, uint8_t *out, size_t len)
     copy->cia1.port_in = NULL; copy->cia1.ctx = NULL;
     copy->cia2.port_in = NULL; copy->cia2.ctx = NULL;
     copy->disk = NULL;
-    memcpy(out + C64_SNAPSHOT_HEADER, copy, sizeof *copy);
+    memcpy(out + C64_SNAPSHOT_HEADER, copy, SNAP_STATE);
     free(copy);
     return 0;
 }
@@ -707,7 +739,7 @@ int c64_snapshot_info(const uint8_t *in, size_t len, c64_snapinfo *info)
     uint32_t size = get32(in + 8);
     info->version = (int)get32(in + 12);
     if (info->version == 1) {
-        info->compatible = size == sizeof(c64) && len == SNAP_HEADER_V1 + sizeof(c64);
+        info->compatible = size == SNAP_STATE && len == SNAP_HEADER_V1 + SNAP_STATE;
         return 0;
     }
     if (len < C64_SNAPSHOT_HEADER) return 0;
@@ -726,7 +758,7 @@ int c64_snapshot_info(const uint8_t *in, size_t len, c64_snapinfo *info)
     info->tape_name[24] = 0;
     memcpy(info->tape_program, in + 96, 16);
     info->tape_program[16] = 0;
-    info->compatible = info->version == (int)SNAP_VERSION && size == sizeof(c64) &&
+    info->compatible = info->version == (int)SNAP_VERSION && size == SNAP_STATE &&
                        info->layout == c64_snapshot_layout() && len == c64_snapshot_size();
     return 0;
 }
@@ -738,11 +770,12 @@ int c64_snapshot_load(c64 *m, const uint8_t *in, size_t len)
     size_t off = info.version == 1 ? SNAP_HEADER_V1 : C64_SNAPSHOT_HEADER;
     c64 *s = (c64 *)malloc(sizeof *s);
     if (!s) return -1;
-    memcpy(s, in + off, sizeof *s);
+    memcpy(s, in + off, SNAP_STATE);
     memcpy(s->basic, m->basic, sizeof s->basic);
     memcpy(s->kernal, m->kernal, sizeof s->kernal);
     memcpy(s->chargen, m->chargen, sizeof s->chargen);
     s->disk = m->disk;
+    s->drive = m->drive;
     memcpy(m, s, sizeof *m);
     free(s);
     m->cpu.read = bus_read; m->cpu.write = bus_write; m->cpu.ctx = m;
@@ -770,6 +803,7 @@ void c64_tick(c64 *m)
         cia_tod_pulse(&m->cia1);
         cia_tod_pulse(&m->cia2);
     }
+    if (m->drive) drive_cycle(m);
     cpu_set_irq(&m->cpu, C64_IRQ_CIA1, m->cia1.irq);
     cpu_set_irq(&m->cpu, C64_IRQ_VIC, m->vic.irq);
     cpu_set_nmi(&m->cpu, C64_NMI_CIA2, m->cia2.irq);
@@ -890,6 +924,9 @@ int c64_rom_kind(const uint8_t *data, size_t len)
     }
     if (len == 16384 && memcmp(data + 4, "CBMBASIC", 8) == 0 && is_kernal(data + 8192))
         return C64_ROM_BASIC_KERNAL;
+    if (len == 16384)
+        for (size_t i = 0; i + 9 <= len; i++)
+            if (memcmp(data + i, "BM DOS V2", 9) == 0) return C64_ROM_DRIVE1541;
     return C64_ROM_UNKNOWN;
 }
 

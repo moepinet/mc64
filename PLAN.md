@@ -217,6 +217,33 @@ The core is portable C (C11) without dependencies; the app comes later in Swift/
   snapshot layout stays the same. The Last Ninja (4 disks): the loader reads the
   error channel after a failed LOAD, then the game asks "INSERT NINJA SIDE 2";
   with disk B inserted and fire pressed, level 2 loads and runs.
+- Real 1541 (optional, switch "Real 1541 floppy" in the menu, CLI `-1`): its own 6502 at
+  1 MHz, 2 KB RAM, the DOS ROM (16 KB, from the user like the C64 ROMs, never in the
+  repo), VIA 6522 ×2 (`core/via6522.[ch]`: timers N+2, interrupts, latching, CA2/CB2
+  outputs). The disk as GCR bit streams (`core/gcr.[ch]`): sectors with SYNC, header
+  and data block as the 1541 formats them, four speed zones (7692/7142/6666/6250
+  bytes), error bytes of a .d64 as real errors (20, 21, 22, 23, 27, 29). Head
+  (`core/drive1541.[ch]`): stepper motor in half tracks, one bit per bit cell of the
+  chosen density (3.25-4 µs), SYNC after ten one-bits, byte ready on CA1 (port A
+  latched) and on the CPU's SO pin (`cpu_set_overflow`, loaders wait with BVC),
+  writing via CB2 low, written tracks decoded back into the image. Serial bus:
+  wired-AND of CIA 2 PA3-5 and VIA 1 PB1/PB3, the XOR of ATN and ATNA pulls DATA;
+  clock 1,000,000 against 985,248 Hz; reset with the C64. Drive state in snapshots
+  as a block behind the machine ("1541", size, layout); the C64 layout stays
+  (393243f7, struct c64 saves up to its `drive` pointer). Tests: `test_via`,
+  `test_gcr`, `test_drive` (small 6502 programs in a test ROM read the header of
+  track 18, write bytes onto the track; bus lines; host switch and snapshots).
+  Stepper: each coil phase holds the head at half tracks h % 4 == phase (full
+  tracks at phases 0 and 2; the DOS sets phase 3, then 0 when it starts, so the
+  head lands on a full track); the opposite phase does not move it, track 1 is the
+  end stop. With the DOS ROM (325302-01 + 901229-05 from zimmers.net, only local in
+  roms/): it starts, LOAD"$", SAVE (written GCR decoded back into the image), LOAD,
+  VERIFY, error channel, ?FILE NOT FOUND (`test_drive`, skipped without ROMs). Speed
+  as the original: ~400 bytes/s (The Last Ninja, 175 blocks, 111 s), the Last Ninja
+  disk change (INSERT NINJA SIDE 2, disk B, level 2) works with the real drive too.
+  Emulation about 14x real time with the drive. Autostart types RUN only after the
+  LOAD is done (READY. above the cursor). Open: a game with its own fast loader
+  (none here), warp while the drive motor runs.
 
 ## Layout
 
@@ -227,6 +254,9 @@ The core is portable C (C11) without dependencies; the app comes later in Swift/
 - `core/c64.[ch]` – memory, banking, ROMs, keyboard, `.prg`.
 - `core/c64keys.[ch]` – translate text into key presses and type them at the frame rate.
 - `core/d64.[ch]` – 1541 disk image: directory, reading, saving, formatting.
+- `core/gcr.[ch]` – the disk as GCR bit streams per half track, and back into the image.
+- `core/via6522.[ch]` – VIA 6522, one cycle per `via_tick()`.
+- `core/drive1541.[ch]` – real 1541: CPU, RAM, DOS ROM, two VIAs, head, serial bus side.
 - `core/psid.[ch]` – load and play SID music files (PSID/RSID).
 - `core/t64.[ch]` – T64 tape images: directory, name search (LOAD on device 1 in `c64.c`).
 - `core/c64host.[ch]` – layer for host interfaces: clock via audio, keys, picture (RGBA),
@@ -242,7 +272,7 @@ The core is portable C (C11) without dependencies; the app comes later in Swift/
 ## Usage
 
     make                                # builds build/c64cli and the tests
-    make test                           # CPU, Dormann (tests/ext/), CIA, VIC, SID, d64, host layer, BASIC
+    make test                           # CPU, Dormann (tests/ext/), CIA, VIA, VIC, SID, d64, GCR, 1541, host layer, BASIC
     make mac                            # builds build/moepC64.app (macOS window)
     open build/moepC64.app              # starts the C64 in a window
     make mactest                        # window self-test: type, load/save disk, build/fenster*.png
@@ -252,6 +282,7 @@ The core is portable C (C11) without dependencies; the app comes later in Swift/
     build/c64cli -t 'PRINT 2+3\n'       # types text (\n = RETURN, \e = RUN/STOP, \w = wait 1 s)
     build/c64cli -p spiel.prg -t 'RUN\n' # loads a .prg and starts it
     build/c64cli -d spiel.d64 -t 'LOAD"$",8\nLIST\n'   # disk: show the directory
+    build/c64cli -1 -d spiel.d64 -t 'LOAD"$",8\nLIST\n' # the same with the real 1541 (DOS ROM in roms/)
     build/c64cli -S musik.sid -n 2 -s 60 -w lied2.wav     # SID music: song 2 as WAV
     build/c64cli -m 8580 -S musik.sid -w lied.wav         # with the SID 8580 instead of 6581
     build/c64cli -o bild.png            # saves the picture at the end (384 × 272)
