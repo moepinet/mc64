@@ -1,7 +1,8 @@
 /*
  * test_vic.c – VIC-II without ROMs: cycle stealing by badlines and sprites,
  * raster IRQ timing, pixels in text, bitmap and multicolor mode,
- * border, XSCROLL, sprites with expansion, priority and collisions.
+ * border, XSCROLL, sprites with expansion, priority and collisions, the
+ * "FLI bug" of a badline started in mid-line, sprite crunch, light pen.
  */
 #include "c64.h"
 
@@ -190,6 +191,67 @@ int main(void)
     vic_read(&m.vic, 0x1E);
     run_frames(2);
     check("Collision sprite-sprite: $D01E = %00000011", vic_peek(&m.vic, 0x1E) == 0x03);
+
+    /* Badline started in mid-line (YSCROLL written in cycle 20): the VIC gets
+     * the bus only 3 cycles after BA, the first 3 c accesses read $FF */
+    setup();
+    to_frame_start();
+    while (!(m.vic.raster == 0x3C && m.vic.cycle == 1)) c64_tick(&m);
+    int normal = 0;
+    for (int i = 0; i < 40; i++) normal += m.vic.matrix[i] == 0x0FFF;
+    while (!(m.vic.raster == 0x40 && m.vic.cycle == 20)) c64_tick(&m);
+    c64_poke(&m, 0xD011, 0x18);                          /* YSCROLL 0: line $40 becomes a badline */
+    while (!(m.vic.raster == 0x41 && m.vic.cycle == 1)) c64_tick(&m);
+    int ff = 0, first = -1;
+    for (int i = 0; i < 40; i++) if (m.vic.matrix[i] == 0x0FFF) { ff++; if (first < 0) first = i; }
+    check("Normal badline: no $FF in the video matrix", normal == 0);
+    check("Badline in mid-line: first 3 c accesses read $FF",
+          ff == 3 && m.vic.matrix[first + 1] == 0x0FFF && m.vic.matrix[first + 2] == 0x0FFF);
+
+    /* Sprite crunch: Y expansion off in cycle 15 of a line with the flip-flop
+     * clear; MCBASE 6, MC 9 -> ((9|6) & $15) | ((9&6) & $2A) = 5, not 7 */
+    setup();
+    m.ram[0x07F8] = 0x0D;
+    c64_poke(&m, 0xD000, 100);
+    c64_poke(&m, 0xD001, 100);
+    c64_poke(&m, 0xD017, 0x01);
+    c64_poke(&m, 0xD015, 0x01);
+    to_frame_start();
+    while (!(m.vic.raster == 105 && m.vic.cycle == 15)) c64_tick(&m);
+    int base_before = m.vic.mcbase[0], ff_before = m.vic.exp_ff & 1;
+    c64_poke(&m, 0xD017, 0x00);
+    while (!(m.vic.raster == 105 && m.vic.cycle == 17)) c64_tick(&m);
+    check("Sprite crunch: MCBASE = mix of MC and MCBASE",
+          base_before == 6 && ff_before == 0 && m.vic.mcbase[0] == 5);
+    setup();
+    m.ram[0x07F8] = 0x0D;
+    c64_poke(&m, 0xD000, 100);
+    c64_poke(&m, 0xD001, 100);
+    c64_poke(&m, 0xD017, 0x01);
+    c64_poke(&m, 0xD015, 0x01);
+    to_frame_start();
+    while (!(m.vic.raster == 105 && m.vic.cycle == 20)) c64_tick(&m);
+    c64_poke(&m, 0xD017, 0x00);
+    while (!(m.vic.raster == 106 && m.vic.cycle == 17)) c64_tick(&m);
+    check("Y expansion off outside cycle 15: no crunch", m.vic.mcbase[0] == 9);
+
+    /* Light pen: joystick 1 fire latches the beam position once per frame */
+    setup();
+    to_frame_start();
+    while (!(m.vic.raster == 100 && m.vic.cycle == 30)) c64_tick(&m);
+    c64_joystick(&m, 1, 0x10);
+    int lpx = vic_peek(&m.vic, 0x13), lpy = vic_peek(&m.vic, 0x14);
+    check("Light pen: $D013/$D014 = beam position, IRQ bit 3",
+          lpy == 100 && lpx == (0x194 + 8 * 29) % VIC_LINE_PIXELS / 2 && (vic_peek(&m.vic, 0x19) & 0x08));
+    c64_joystick(&m, 1, 0x00);
+    while (m.vic.raster != 150) c64_tick(&m);
+    c64_joystick(&m, 1, 0x10);
+    check("Light pen: only once per frame", vic_peek(&m.vic, 0x14) == 100);
+    c64_joystick(&m, 1, 0x00);
+    c64_poke(&m, 0xDC03, 0x10);                          /* PB4 as output ... */
+    c64_poke(&m, 0xDC01, 0x00);                          /* ... low */
+    run_frames(1);
+    check("Light pen via CIA1 PB4 output: latched at frame start", vic_peek(&m.vic, 0x14) == 0);
 
     printf("VIC: %d failed\n", fails);
     return fails ? 1 : 0;

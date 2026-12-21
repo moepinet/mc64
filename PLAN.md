@@ -15,7 +15,7 @@ The core is portable C (C11) without dependencies; the app comes later in Swift/
 
 1. **CPU and memory.** 6510 with all official instructions, cycle-exact: one call =
    one cycle = one bus access, including the dummy accesses; RDY and IRQ/NMI as on the
-   original. Illegal opcodes later. Memory with banking via `$00`/`$01`, loading ROMs.
+   original, including the undocumented opcodes. Memory with banking via `$00`/`$01`, loading ROMs.
    A command-line program on the Mac boots up to `READY.` and prints the
    screen memory (`$0400`) as text.
    Done when Dormann's "6502 functional test" passes and `READY.` appears.
@@ -37,6 +37,15 @@ The core is portable C (C11) without dependencies; the app comes later in Swift/
 
 - Stage 1 done (commit 0ad63d6): CPU with cycle table, interrupt/RDY tests and
   Dormann test; with the original ROMs `READY.` appears.
+  Undocumented opcodes (2026-12-21): SLO, RLA, SRE, RRA, DCP, ISC (also abs,Y and
+  (zp),Y), SAX, LAX, LAS, ANC, ALR, ARR (with decimal mode), SBX, SBC #$EB, NOPs with
+  operands; unstable ANE/LXA with constant $EE, SHA/SHX/SHY/TAS with "AND (high byte
+  + 1)" and the page-crossing address. The twelve JAM opcodes halt the CPU. The cycle
+  table checks all 256 opcodes (508 cases), plus 25 functional checks. If RDY was
+  low in the cycle before the write (VIC DMA), SHA/SHX/SHY/TAS store without the AND.
+- Reset (2026-12-21): besides "Reset (Aus und Ein)" (power on, RAM pattern) a reset
+  button "Reset-Taster (Speicher bleibt)" (Mac ⌥⌘R, iPhone menu): CPU, CIAs and SID
+  are reset, the RAM keeps its contents, the VIC keeps running (it has no reset pin).
 - Stage 2 done (commit 1f5820c): CIA 1/2 (timers, interrupts, TOD clock, ports),
   keyboard matrix, joystick lines, RESTORE (NMI). BASIC is usable from the
   command line, `.prg` is loaded directly into memory. Open: check fine
@@ -46,15 +55,38 @@ The core is portable C (C11) without dependencies; the app comes later in Swift/
   halt the CPU via BA, border flip-flops, all graphics modes, sprites with
   expansion, priority and collisions, raster IRQ. Output as PNG.
   Deviation from Bauer's rule 7: sprite display ends only in cycle 58.
-  Open: light pen, NTSC (6567), subtleties such as the first three c-accesses of a
-  badline forced in the middle of the line ($FF), pixel delay on
-  color register changes; border tricks (opening the border, FLI) still untested.
+  2026-12-21: the VIC gets the bus only after 3 cycles of BA low, so the first three
+  c accesses of a badline forced in mid-line read $FF (character $FF, colour $F, the
+  "FLI bug"); light pen ($D013/$D014, IRQ bit 3) on a falling edge of CIA1 PB4
+  (joystick 1 fire or PB4 as output), once per frame.
+  Sprite crunch: switching Y expansion off in cycle 15 while the flip-flop is clear
+  sets MCBASE to ((MC | MCBASE) & $15) | ((MC & MCBASE) & $2A) (after Linus Åkesson).
+  Open: NTSC (6567), pixel delay on color register and mode changes within a
+  cycle; border tricks (opening the border, FLI) still untested.
 - Stage 4 done: simple SID of our own (no reSID): three voices with triangle,
   sawtooth, pulse, noise, sync, ring modulation, ADSR with the datasheet
   timings (incl. the ADSR bug), filter (low/band/high pass, resonance),
   digis via the volume register; output 44.1 kHz, WAV via `c64cli -w`.
   Simplified: combined waveforms as AND, filter curve linear (more like the 8580),
   no distinction between 6581/8580, sound in `-i` not yet audible (but in the window).
+  2026-12-21, everything per cycle: besides oscillators and envelopes now also filter,
+  mixer, volume with DC offset and an output low-pass (~16 kHz, 2 poles) run every
+  cycle; a sample is the average of its cycles. So $D418 digis and filter sweeps
+  count in the cycle they happen (volume toggled every 8 cycles gives a steady level,
+  no aliasing). Noise combined with another waveform clears shift register bits
+  (lock-up until TEST); without a waveform the DAC holds its last value; write-only
+  registers read back the last value written, fading after ~8 ms (6581) / ~0.7 s
+  (8580), own estimates. These struct changes changed the snapshot layout: older
+  save games are refused as incompatible.
+  Own analog model (no reSID: GPL, decided 2026-12-21), after the public circuit
+  descriptions (two-integrator loop, NMOS inverters instead of op-amps, MOSFETs as
+  voltage-controlled resistors): 6581 cutoff from a non-ideal R-2R DAC (2R/R 2.2) as
+  gate voltage, VCR conductance over the overdrive EKV-like (exponential below the
+  threshold, linear above: ~220 Hz to ~14 kHz), the overdrive shrinks with the signal
+  at the integrator input (cutoff moves with the signal: distortion), stages saturate
+  softly near the rails (linear below 60 %), waveform DAC slightly uneven (2R/R 2.05).
+  8580: linear DACs and cutoff, saturation only at large levels. All parameters are
+  own estimates; combined waveforms still AND. Costs about 12 % speed.
 - Interim step macOS window (before stage 6, without Xcode): `core/c64host.[ch]` is
   the layer for every host interface, including the later iOS app. The audio callback
   (AVAudioEngine) drives the emulation, so picture and sound stay in sync (50 frames/s).

@@ -285,6 +285,7 @@ struct MainView: View {
             }
             .pickerStyle(.menu)
             Button("RUN/STOP + RESTORE", systemImage: "stop.circle") { emu.stopRestore() }
+            Button("Reset-Taster (Speicher bleibt)", systemImage: "arrow.counterclockwise") { emu.resetButton() }
             Button("Reset (Aus und Ein)", systemImage: "power") { emu.reset() }
             Divider()
             Button("ROM-Dateien neu wählen …", systemImage: "cpu") { start(.roms) }

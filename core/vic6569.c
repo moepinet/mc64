@@ -10,7 +10,9 @@
  *   3. Memory accesses: p/s (sprites), g (graphics, cycles 16-55),
  *      c (video matrix, cycles 15-54, badlines only)
  *   4. Compute BA (badline: cycles 12-54; sprite n: 3 cycles before its
- *      p access until the end of its s accesses)
+ *      p access until the end of its s accesses). The VIC owns the bus
+ *      only after 3 cycles of BA low: until then a c access reads $FF
+ *      (character $FF, colour $F; the "FLI bug" of a badline in mid-line).
  *   5. Output 8 pixels: border flip-flops, graphics, sprites, collisions
  *
  * The g accesses write their 8 pixels into a line buffer by X
@@ -157,9 +159,31 @@ static void g_access(vic6569 *v)
 
 static void c_access(vic6569 *v)
 {
+    if (v->ba_count < 3) {                      /* CPU still owns the bus: $FF */
+        v->matrix[v->vmli] = 0x0FFF;
+        return;
+    }
     uint16_t vm = (uint16_t)((v->reg[0x18] & 0xF0) << 6);
     uint8_t ch = v->mem(v->ctx, (uint16_t)(vm | v->vc));
     v->matrix[v->vmli] = (uint16_t)((v->color_ram[v->vc] & 0x0F) << 8 | ch);
+}
+
+/* ---------- Light pen ---------- */
+
+static void lightpen_latch(vic6569 *v)
+{
+    if (v->lp_done) return;
+    v->lp_done = 1;
+    v->lp_x = (uint8_t)(cycle_x(v->cycle) >> 1);
+    v->lp_y = (uint8_t)(v->raster & 0xFF);
+    v->irq_latch |= 0x08;
+    update_irq(v);
+}
+
+void vic_lightpen(vic6569 *v, int low)
+{
+    if (low && !v->lp_low) lightpen_latch(v);
+    v->lp_low = (uint8_t)(low != 0);
 }
 
 /* ---------- Output ---------- */
@@ -249,6 +273,8 @@ void vic_tick(vic6569 *v)
             v->frames++;
             v->den_latch = 0;
             v->vcbase = 0;                      /* Bauer: in line 0 */
+            v->lp_done = 0;                     /* light pen: again in this frame */
+            if (v->lp_low) lightpen_latch(v);
         }
         if (v->raster != 0) raster_compare(v);
     } else if (v->cycle == 2 && v->raster == 0) {
@@ -278,9 +304,17 @@ void vic_tick(vic6569 *v)
         for (int n = 0; n < 8; n++) {
             uint8_t bit = (uint8_t)(1 << n);
             if (!(v->dma & bit)) continue;
-            if (v->exp_ff & bit) v->mcbase[n] = (v->mcbase[n] + 1) & 0x3F;
+            if (v->crunch & bit) {
+                /* sprite crunch: the choice between MC and MCBASE gets mixed
+                 * up bit by bit, alternately AND and OR (Åkesson) */
+                uint8_t mc = v->mc[n], base = v->mcbase[n];
+                v->mcbase[n] = (uint8_t)(((mc | base) & 0x15) | ((mc & base) & 0x2A));
+            } else if (v->exp_ff & bit) {
+                v->mcbase[n] = (v->mcbase[n] + 1) & 0x3F;
+            }
             if (v->mcbase[n] == 63) v->dma &= (uint8_t)~bit;
         }
+        v->crunch = 0;
         break;
     case 55:
         v->exp_ff ^= v->reg[0x17];               /* rule 2 */
@@ -330,6 +364,7 @@ void vic_tick(vic6569 *v)
     if (v->badline && c >= 15 && c <= 54) c_access(v);
 
     v->ba = (v->badline && c >= 12 && c <= 54) || (v->dma & ba_sprite[c]);
+    v->ba_count = v->ba ? (uint8_t)(v->ba_count < 3 ? v->ba_count + 1 : 3) : 0;
 
     output_pixels(v);
 }
@@ -342,7 +377,8 @@ uint8_t vic_peek(const vic6569 *v, uint8_t r)
     switch (r) {
     case 0x11: return (uint8_t)((v->reg[0x11] & 0x7F) | ((v->raster & 0x100) >> 1));
     case 0x12: return (uint8_t)(v->raster & 0xFF);
-    case 0x13: case 0x14: return 0x00;          /* light pen: not connected */
+    case 0x13: return v->lp_x;                  /* light pen */
+    case 0x14: return v->lp_y;
     case 0x16: return (uint8_t)(v->reg[0x16] | 0xC0);
     case 0x18: return (uint8_t)(v->reg[0x18] | 0x01);
     case 0x19: return (uint8_t)(v->irq_latch | 0x70 | (v->irq ? 0x80 : 0));
@@ -386,6 +422,11 @@ void vic_write(vic6569 *v, uint8_t r, uint8_t val)
         v->reg[0x1A] = val & 0x0F;
         update_irq(v);
         break;
+    case 0x17:
+        /* Y expansion off in cycle 15 while the flip-flop is clear: crunch */
+        if (v->cycle == 15) v->crunch |= (uint8_t)(v->reg[0x17] & ~val & ~v->exp_ff & v->dma);
+        v->reg[0x17] = val;
+        break;
     case 0x1E: case 0x1F:
         break;
     default:
@@ -419,8 +460,11 @@ void vic_reset(vic6569 *v)
     v->rc = v->vmli = 0;
     v->display = v->badline = v->den_latch = 0;
     v->ba = 0;
+    v->ba_count = 0;
+    v->lp_x = v->lp_y = v->lp_low = v->lp_done = 0;
     v->main_ff = v->vert_ff = 1;
     v->exp_ff = 0xFF;
+    v->crunch = 0;
     v->dma = v->disp = 0;
     v->ss_coll = v->sb_coll = 0;
     for (int n = 0; n < 8; n++) {

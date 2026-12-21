@@ -20,6 +20,8 @@
 #include "d64.h"
 #include "t64.h"
 
+static void lightpen_update(c64 *m);
+
 /* ---------- Processor port ---------- */
 
 static void port_update(c64 *m)
@@ -79,6 +81,7 @@ static void io_write(c64 *m, uint16_t a, uint8_t v)
         break;
     case 0xC:
         cia_write(&m->cia1, a & 0x0F, v);
+        if ((a & 0x0F) == 0x01 || (a & 0x0F) == 0x03) lightpen_update(m);   /* PB4 = LP */
         break;
     case 0xD:
         cia_write(&m->cia2, a & 0x0F, v);
@@ -205,6 +208,21 @@ void c64_reset(c64 *m)
     port_update(m);
     m->cycle = 0;
     cpu_init(&m->cpu, bus_read, bus_write, m);
+}
+
+/* Reset button (RESET line): CPU, CIAs and SID start again, the RAM keeps
+ * its contents. The VIC has no reset pin, it keeps running; the KERNAL sets
+ * it up again and clears only zero page, pages 2 and 3 and the screen. */
+void c64_reset_button(c64 *m)
+{
+    cia_reset(&m->cia1);
+    cia_reset(&m->cia2);
+    sid_reset(&m->sid);
+    memset(m->keys, 0, sizeof m->keys);
+    m->port_ddr = 0;
+    m->port_data = 0;
+    port_update(m);
+    cpu_reset(&m->cpu);
 }
 
 /* ---------- Drive 8: LOAD and SAVE via the KERNAL ---------- */
@@ -560,9 +578,17 @@ void c64_restore(c64 *m, int down)
     cpu_set_nmi(&m->cpu, C64_NMI_RESTORE, down);
 }
 
+/* Light pen input = PB4 of CIA1 (joystick 1 fire, or PB4 as output low) */
+static void lightpen_update(c64 *m)
+{
+    uint8_t pb = (uint8_t)((m->cia1.prb | ~m->cia1.ddrb) & ~m->joy[0]);
+    vic_lightpen(&m->vic, !(pb & 0x10));
+}
+
 void c64_joystick(c64 *m, int port, uint8_t bits)
 {
     if (port == 1 || port == 2) m->joy[port - 1] = bits & 0x1F;
+    if (port == 1) lightpen_update(m);
 }
 
 int c64_load_prg(c64 *m, const uint8_t *data, size_t len, uint16_t *start, uint16_t *end)

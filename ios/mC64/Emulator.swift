@@ -567,6 +567,12 @@ final class Emulator: ObservableObject {
         c64host_reset(host)
     }
 
+    /// Reset button: the C64 starts again, the memory keeps its contents
+    func resetButton() {
+        tune = nil
+        c64host_reset_button(host)
+    }
+
     /// Switch the song of the SID file (delta = +1 or -1)
     func switchSong(_ delta: Int) {
         guard var t = tune else { return }

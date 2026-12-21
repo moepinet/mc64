@@ -266,6 +266,15 @@ int main(void)
     typed("load \"x\",8\n");
     check(on_screen("?DEVICE NOT PRESENT"), "without disk: ?DEVICE NOT PRESENT");
 
+    /* Reset button keeps the memory, power on does not */
+    typed("poke 49152,42\n");
+    c64host_reset_button(h);
+    run(3.0, NULL);
+    check(on_screen("READY.") && c64host_ram(h, 0xC000) == 42, "reset button: restarts, memory stays");
+    c64host_reset(h);
+    run(3.0, NULL);
+    check(on_screen("READY.") && c64host_ram(h, 0xC000) != 42, "power on: memory is new");
+
     /* Tape (T64) in the datasette: autostart with LOAD and RUN, LOAD "name",1 */
     {
         static uint8_t tape[64 + 32 + sizeof prg - 2];
@@ -403,7 +412,7 @@ int main(void)
      * after such a change, that is intended: enter the new value here and say
      * in the commit that older snapshots no longer load. */
     {
-        const uint32_t expected = 0x599a928au;
+        const uint32_t expected = 0x393243f7u;
         char what[160];
         snprintf(what, sizeof what, "Snapshot layout unchanged (%08x%s)", c64_snapshot_layout(),
                  c64_snapshot_layout() == expected ? "" : ": CHANGED, old snapshots no longer load");

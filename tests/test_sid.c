@@ -1,7 +1,8 @@
 /*
  * test_sid.c – tests the SID: pitch, envelope times, pulse width,
- * test bit, sync, OSC3/ENV3, noise, filter, digi via the volume,
- * differences 6581/8580.
+ * test bit, sync, OSC3/ENV3, noise, filter, digi via the volume (also
+ * faster than the sample rate), differences 6581/8580, reading back the
+ * last written value, noise lock-up, DAC hold.
  */
 #include "sid6581.h"
 
@@ -76,6 +77,20 @@ static double lowpass_rms(int model, unsigned fc)
     sid_write(&s, 0x16, (uint8_t)(fc >> 3));
     note(0, 0x8509, 0x41, 0x00, 0xF0);
     sid_write(&s, 0x03, 0x08);
+    run(CLOCK / 2);
+    return rms(RATE / 4, nsmp);
+}
+
+/* 440 Hz triangle through the low-pass near its cutoff: RMS at a sustain level */
+static double filtered_rms(int model, unsigned fc, uint8_t sustain)
+{
+    setup();
+    sid_set_model(&s, model);
+    sid_write(&s, 0x18, 0x1F);
+    sid_write(&s, 0x17, 0x01);
+    sid_write(&s, 0x15, fc & 7);
+    sid_write(&s, 0x16, (uint8_t)(fc >> 3));
+    note(0, 0x1D45, 0x11, 0x00, (uint8_t)(sustain << 4));
     run(CLOCK / 2);
     return rms(RATE / 4, nsmp);
 }
@@ -210,6 +225,48 @@ int main(void)
     }
     check("Volume changes alone produce sound (digi)", rms(RATE / 10, nsmp) > 500);
 
+    /* Volume changes faster than the sample rate count per cycle: toggling
+     * every 8 cycles averages out to a steady level, no aliasing noise */
+    setup();
+    for (int i = 0; i < 60000; i++) {
+        sid_write(&s, 0x18, (i & 1) ? 0x0F : 0x00);
+        run(8);
+    }
+    double fast = rms(RATE / 10, nsmp);
+    printf("  (Volume toggled every 8 cycles: RMS %.0f)\n", fast);
+    check("Digi faster than the sample rate: averaged per cycle", fast < 50);
+
+    /* write-only registers read back the last written value, which fades */
+    setup();
+    sid_write(&s, 0x05, 0x5A);
+    int now = sid_read(&s, 0x05) == 0x5A && sid_read(&s, 0x12) == 0x5A;
+    run(9000);
+    check("Write-only register: last value, fades on the 6581", now && sid_read(&s, 0x05) == 0x00);
+
+    /* noise together with sawtooth clears the shift register: noise alone stays silent */
+    setup();
+    sid_write(&s, 0x0E, 0x00); sid_write(&s, 0x0F, 0x40);
+    sid_write(&s, 0x12, 0xA0);
+    run(200000);
+    sid_write(&s, 0x12, 0x80);
+    int locked = 1;
+    for (int i = 0; i < 2000; i++) { run(50); if (sid_read(&s, 0x1B)) locked = 0; }
+    sid_write(&s, 0x12, 0x88);
+    sid_write(&s, 0x12, 0x80);
+    int alive = 0;
+    for (int i = 0; i < 2000; i++) { run(50); if (sid_read(&s, 0x1B)) alive = 1; }
+    check("Noise + sawtooth locks the noise up, TEST frees it", locked && alive);
+
+    /* without a waveform the DAC keeps its last value */
+    setup();
+    sid_write(&s, 0x0E, 0x34); sid_write(&s, 0x0F, 0x12);
+    sid_write(&s, 0x12, 0x20);
+    run(12345);
+    uint8_t held = sid_read(&s, 0x1B);
+    sid_write(&s, 0x12, 0x00);
+    run(5000);
+    check("No waveform: DAC holds the last value", held != 0 && sid_read(&s, 0x1B) == held);
+
     /* 6581 and 8580 */
     setup();
     check("Default is the 6581, reset keeps the model",
@@ -222,6 +279,18 @@ int main(void)
     check("8580: digi via volume nearly silent", d81 > 500 && d85 < d81 * 0.15);
     check("Filter stable at highest cutoff and resonance",
           filter_stable(SID_6581) && filter_stable(SID_8580));
+
+    /* analog model: on the 6581 the cutoff moves with the signal (distortion),
+     * the 8580 stays linear. Sustain $F vs $4: linear ratio 255/68 = 3.75 */
+    double r81 = filtered_rms(SID_6581, 0x380, 0xF) / filtered_rms(SID_6581, 0x380, 0x4);
+    double r85 = filtered_rms(SID_8580, 0x05C, 0xF) / filtered_rms(SID_8580, 0x05C, 0x4);
+    printf("  (Loud/soft through the filter: 6581 %.2f, 8580 %.2f, linear 3.75)\n", r81, r85);
+    check("6581 filter non-linear, 8580 linear",
+          fabs(r81 - 3.75) / 3.75 > 0.05 && fabs(r85 - 3.75) / 3.75 < 0.03);
+    double c1 = lowpass_rms(SID_6581, 0x100), c2 = lowpass_rms(SID_6581, 0x400),
+           c3 = lowpass_rms(SID_6581, 0x7FF);
+    printf("  (6581 low-pass, 2 kHz pulse: fc $100 %.0f, $400 %.0f, $7FF %.0f)\n", c1, c2, c3);
+    check("6581 cutoff rises with the register (S curve)", c1 < c2 && c2 < c3 && c1 < c3 * 0.1);
 
     printf("SID: %d failed\n", fails);
     return fails ? 1 : 0;

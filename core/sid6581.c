@@ -2,9 +2,10 @@
  * sid6581.c – simple custom SID.
  *
  * Per cycle: oscillators (phase + frequency), noise generator, sync,
- * envelopes, mixing of the three voices (waveform - $800) × envelope.
- * Per sample (average over the cycles since the last sample): filter,
- * volume, high-pass against DC offset, 16 bit into the ring buffer.
+ * envelopes, mixing of the three voices (waveform - $800) × envelope,
+ * filter, volume with DC offset. Per sample: average of those cycles,
+ * high-pass against DC offset, 16 bit into the ring buffer. So register
+ * writes (filter sweeps, volume digis) take effect in the cycle they happen.
  */
 #include "sid6581.h"
 
@@ -62,7 +63,7 @@ uint16_t sid_wave(const sid6581 *s, int n)
                           | ((r << 3) & 0x020) | ((r << 4) & 0x010));
         any = 1;
     }
-    return any ? out : 0;
+    return any ? out : v->dac;                               /* no waveform: DAC holds */
 }
 
 static void env_tick(sid6581 *s, int n)
@@ -94,15 +95,82 @@ static void env_tick(sid6581 *s, int n)
     v->exp_period = exp_period_for(v->env);
 }
 
-/* Cutoff of a typical 6581: almost flat for a long stretch at the bottom
- * (~220 Hz), steep in the middle, up to about 14 kHz at the top. Own
- * approximation as an S curve; real chips vary a lot. */
-static float cutoff_6581(unsigned fc)
+/* ---------- Analog model (own, after the public circuit descriptions) ----------
+ *
+ * The filter is a two-integrator loop (state variable). On the 6581 each
+ * integrator's resistor is a MOSFET in triode, a voltage-controlled resistor
+ * whose gate voltage comes from the cutoff DAC. Its conductance follows a
+ * smooth curve of the gate overdrive (exponential below the threshold,
+ * linear above, EKV-like), and the overdrive shrinks with the signal at the
+ * transistor: the cutoff moves with the signal, which is the 6581's
+ * distortion. The amplifiers are NMOS inverters, not op-amps: their outputs
+ * saturate softly. The DACs are R-2R ladders whose 2R/R ratio is not exactly
+ * 2 on the 6581 (uneven steps). The 8580 is close to ideal: linear DACs,
+ * linear cutoff, saturation only at large levels. All values are own
+ * estimates, fitted to the known curves (cutoff ~220 Hz to ~14 kHz on the
+ * 6581, 30 Hz to 12 kHz on the 8580); no reSID code or tables. */
+
+#define VCR_N     2048
+#define VCR_LO    -1.5f      /* gate overdrive range of the table */
+#define VCR_SPAN  3.0f
+#define VT_6581   0.5f       /* threshold in DAC units (0..1) */
+#define SIG_6581  0.08f      /* overdrive lost per unit of signal */
+
+static float vcr_hz[VCR_N + 1];          /* 6581: cutoff over the gate overdrive */
+static float wave_dac[2][4096];          /* waveform DAC per model, -1..1 */
+static float cut_dac_6581[2048];         /* 6581 cutoff DAC, 0..1 */
+static int tables_ready;
+
+/* Output of an n-bit R-2R ladder with 2R/R ratio r, 0..1 */
+static void ladder(float *out, int bits, float r)
 {
-    const float s0 = 1.0f / (1.0f + expf(6.0f)), s1 = 1.0f / (1.0f + expf(-4.0f));
-    float x = (float)fc / 2047.0f;
-    float sg = 1.0f / (1.0f + expf(-10.0f * (x - 0.6f)));
-    return 220.0f + 13800.0f * (sg - s0) / (s1 - s0);
+    float w[12], sum = 0;
+    for (int i = 0; i < bits; i++) { w[i] = powf(r, (float)(i - (bits - 1))); sum += w[i]; }
+    for (int code = 0; code < (1 << bits); code++) {
+        float v = 0;
+        for (int i = 0; i < bits; i++) if (code & (1 << i)) v += w[i];
+        out[code] = v / sum;
+    }
+}
+
+static void build_tables(void)
+{
+    if (tables_ready) return;
+    const float slope = 0.06f, floor_hz = 220.0f, k = 27600.0f;
+    for (int i = 0; i <= VCR_N; i++) {
+        float x = VCR_LO + VCR_SPAN * (float)i / VCR_N;
+        vcr_hz[i] = floor_hz + k * slope * log1pf(expf(x / slope));
+    }
+    static float tmp[4096];
+    ladder(tmp, 12, 2.05f);                               /* 6581: slightly uneven */
+    for (int c = 0; c < 4096; c++) wave_dac[SID_6581][c] = 2.0f * tmp[c] - 1.0f;
+    ladder(tmp, 12, 2.0f);                                /* 8580: linear */
+    for (int c = 0; c < 4096; c++) wave_dac[SID_8580][c] = 2.0f * tmp[c] - 1.0f;
+    ladder(cut_dac_6581, 11, 2.2f);
+    tables_ready = 1;
+}
+
+/* 6581: cutoff in Hz for a gate overdrive (table, linear interpolation) */
+static inline float cutoff_vcr(float x)
+{
+    float p = (x - VCR_LO) * ((float)VCR_N / VCR_SPAN);
+    if (p <= 0) return vcr_hz[0];
+    if (p >= (float)VCR_N) return vcr_hz[VCR_N];
+    int i = (int)p;
+    float t = p - (float)i;
+    return vcr_hz[i] + t * (vcr_hz[i + 1] - vcr_hz[i]);
+}
+
+/* Soft saturation of an amplifier stage near its rails: exactly linear up
+ * to 60 % of the limit (it acts on the integrator states every cycle, so it
+ * must not leak at normal levels), then a rational tanh shape up to lim */
+static inline float soft_clip(float x, float lim)
+{
+    float knee = 0.6f * lim, a = x < 0 ? -x : x;
+    if (a <= knee) return x;
+    float r = lim - knee, t = (a - knee) / r;
+    float y = t >= 3.0f ? 1.0f : t * (27.0f + t * t) / (27.0f + 9.0f * t * t);
+    return x < 0 ? -(knee + r * y) : knee + r * y;
 }
 
 static void push_sample(sid6581 *s, int16_t x)
@@ -112,36 +180,55 @@ static void push_sample(sid6581 *s, int16_t x)
     if (s->head == s->tail) s->tail = (s->tail + 1) % SID_BUF;   /* drop the oldest */
 }
 
-static void make_sample(sid6581 *s)
+/* Filter parameters for the cutoff and resonance registers: on the 8580 the
+ * coefficient at the system clock, on the 6581 the cutoff DAC voltage (the
+ * coefficient follows from it and the signal every cycle) */
+static void update_filter(sid6581 *s)
 {
-    float n = s->acc_n ? (float)s->acc_n : 1.0f;
-    float in_f = (float)s->acc_filt / n / 524288.0f;      /* 1.0 = one voice at full scale */
-    float in_d = (float)s->acc_direct / n / 524288.0f;
-    s->acc_filt = s->acc_direct = 0;
-    s->acc_n = 0;
-
-    uint8_t mode = s->reg[0x18];
     unsigned fc = (unsigned)((s->reg[0x15] & 0x07) | s->reg[0x16] << 3);
     int is8580 = s->model == SID_8580;
-    float hz = is8580 ? 30.0f + (float)fc * 5.8f           /* 8580: straight, 30 Hz .. 12 kHz */
-                      : cutoff_6581(fc);
-    float f = 2.0f * sinf(3.14159265f * hz / (2.0f * (float)s->sample_rate));
-    if (f > 0.95f) f = 0.95f;                              /* otherwise the filter becomes unstable */
+    if (is8580) s->fc_f = 2.0f * sinf(3.14159265f * (30.0f + (float)fc * 5.8f) / (float)s->clock_hz);
+    else        s->fc_f = cut_dac_6581[fc];
     float res = (float)(s->reg[0x17] >> 4) / 15.0f;
-    float q = 1.4f - res * (is8580 ? 1.2f : 0.8f);         /* 6581: weaker resonance */
-    float hp = 0;
-    for (int k = 0; k < 2; k++) {                          /* 2× oversampled */
-        s->lp += f * s->bp;
-        hp = in_f - s->lp - q * s->bp;
-        s->bp += f * hp;
+    s->fc_q = 1.4f - res * (is8580 ? 1.2f : 0.8f);         /* 6581: weaker resonance */
+}
+
+/* One cycle of the analog part: filter, mixer with DC offset, volume */
+static void analog_cycle(sid6581 *s, float in_f, float in_d)
+{
+    uint8_t mode = s->reg[0x18];
+    float hp;
+    if (s->model == SID_8580) {
+        const float lim = 3.0f;
+        s->lp = soft_clip(s->lp + s->fc_f * s->bp, lim);
+        hp = soft_clip(in_f - s->lp - s->fc_q * s->bp, lim);
+        s->bp = soft_clip(s->bp + s->fc_f * hp, lim);
+    } else {
+        /* each integrator's resistor sees the signal at its input */
+        const float lim = 1.5f, w = 6.2831853f / (float)s->clock_hz;
+        float f2 = w * cutoff_vcr(s->fc_f - VT_6581 - SIG_6581 * s->bp);
+        s->lp = soft_clip(s->lp + f2 * s->bp, lim);
+        hp = soft_clip(in_f - s->lp - s->fc_q * s->bp, lim);
+        float f1 = w * cutoff_vcr(s->fc_f - VT_6581 - SIG_6581 * hp);
+        s->bp = soft_clip(s->bp + f1 * hp, lim);
     }
     float out_f = ((mode & 0x10) ? s->lp : 0) + ((mode & 0x20) ? s->bp : 0)
                   + ((mode & 0x40) ? hp : 0);
-
     /* DC offset of the mixer: volume changes alone are audible,
      * on the 8580 only very faintly */
-    float dc = is8580 ? -0.02f : -0.25f;
-    float mix = (out_f + in_d + dc) * (float)(mode & 0x0F) / 15.0f;
+    float dc = s->model == SID_8580 ? -0.02f : -0.25f;
+    float y = (out_f + in_d + dc) * (float)(mode & 0x0F) * (1.0f / 15.0f);
+    s->out_lp1 += s->out_a * (y - s->out_lp1);              /* output low-pass, 2 poles */
+    s->out_lp2 += s->out_a * (s->out_lp1 - s->out_lp2);
+    s->acc_out += s->out_lp2;
+    s->acc_n++;
+}
+
+static void make_sample(sid6581 *s)
+{
+    float mix = s->acc_n ? s->acc_out / (float)s->acc_n : 0.0f;
+    s->acc_out = 0;
+    s->acc_n = 0;
     float y = mix - s->dc_x + 0.995f * s->dc_y;
     s->dc_x = mix;
     s->dc_y = y;
@@ -174,17 +261,28 @@ void sid_tick(sid6581 *s)
         if ((VREG(s, n, 4) & 0x02) && s->v[(n + 2) % 3].msb_rise) s->v[n].acc = 0;
     }
 
-    int32_t filt = 0, direct = 0;
+    float filt = 0, direct = 0;
     uint8_t route = s->reg[0x17], mode = s->reg[0x18];
+    const float *dac = wave_dac[s->model == SID_8580 ? SID_8580 : SID_6581];
     for (int n = 0; n < 3; n++) {
+        sid_voice *v = &s->v[n];
+        uint8_t ctrl = VREG(s, n, 4);
         env_tick(s, n);
-        int32_t o = ((int32_t)sid_wave(s, n) - 0x800) * s->v[n].env;
+        uint16_t w = sid_wave(s, n);
+        if (ctrl & 0xF0) v->dac = w;
+        if ((ctrl & 0x80) && (ctrl & 0x70)) {
+            /* noise combined with another waveform: the bits the AND pulled
+             * low are cleared in the shift register too */
+            static const uint8_t tap[8] = { 0, 2, 5, 9, 11, 14, 18, 20 };
+            for (int b = 0; b < 8; b++)
+                if (!(w & (0x010 << b))) v->lfsr &= ~(1u << tap[b]);
+        }
+        float o = dac[w] * (float)v->env * (1.0f / 255.0f);   /* 1.0 = one voice at full scale */
         if (route & (1 << n)) filt += o;
         else if (!(n == 2 && (mode & 0x80))) direct += o;   /* 3OFF */
     }
-    s->acc_filt += filt;
-    s->acc_direct += direct;
-    s->acc_n++;
+    analog_cycle(s, filt, direct);
+    if (s->bus_ttl && --s->bus_ttl == 0) s->bus = 0;
 
     s->phase += s->sample_rate;
     if (s->phase >= s->clock_hz) {
@@ -199,16 +297,19 @@ uint8_t sid_read(const sid6581 *s, uint8_t reg)
     case 0x19: case 0x1A: return 0xFF;                      /* no paddles */
     case 0x1B: return (uint8_t)(sid_wave(s, 2) >> 4);       /* OSC3 */
     case 0x1C: return s->v[2].env;                          /* ENV3 */
-    default:   return 0x00;                                 /* write-only */
+    default:   return s->bus;                               /* write-only: last value written */
     }
 }
 
 void sid_write(sid6581 *s, uint8_t reg, uint8_t val)
 {
     reg &= 0x1F;
+    s->bus = val;
+    s->bus_ttl = s->model == SID_8580 ? 700000 : 8000;
     if (reg > 0x18) return;
     uint8_t old = s->reg[reg];
     s->reg[reg] = val;
+    if (reg >= 0x15 && reg <= 0x17) update_filter(s);
     if (reg >= 21) return;
     int n = reg / 7;
     sid_voice *v = &s->v[n];
@@ -247,9 +348,11 @@ int sid_read_samples(sid6581 *s, int16_t *out, int max)
 
 void sid_init(sid6581 *s, uint32_t clock_hz, uint32_t sample_rate)
 {
+    build_tables();
     memset(s, 0, sizeof *s);
     s->clock_hz = clock_hz;
     s->sample_rate = sample_rate;
+    s->out_a = 1.0f - expf(-2.0f * 3.14159265f * 16000.0f / (float)clock_hz);
     sid_reset(s);
 }
 
@@ -266,13 +369,18 @@ void sid_reset(sid6581 *s)
     }
     s->lp = s->bp = 0;
     s->dc_x = s->dc_y = 0;
+    s->out_lp1 = s->out_lp2 = 0;
+    s->bus = 0;
+    s->bus_ttl = 0;
     s->phase = 0;
-    s->acc_filt = s->acc_direct = 0;
+    s->acc_out = 0;
     s->acc_n = 0;
     s->head = s->tail = 0;
+    update_filter(s);
 }
 
 void sid_set_model(sid6581 *s, int model)
 {
     s->model = model == SID_8580 ? SID_8580 : SID_6581;
+    update_filter(s);
 }

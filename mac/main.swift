@@ -85,6 +85,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         diskTimer = Timer.scheduledTimer(withTimeInterval: 0.5, repeats: true) { [weak self] _ in
             self?.writeBackDisk()
         }
+        launched = true
+        pendingFiles.forEach { openFile($0) }
+        pendingFiles = []
         if let png = options.selftestPNG {
             window.orderFrontRegardless()       // don't steal focus
             Selftest(app: self, png: png, text: options.selftestText,
@@ -155,6 +158,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     // ---------- Files: programs, disks, snapshots ----------
 
     private var diskURL: URL?
+    private var launched = false
+    private var pendingFiles: [URL] = []
     private var tapeURL: URL?
     private var diskTimer: Timer?
     private var portItems: [NSMenuItem] = []
@@ -282,8 +287,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         }
     }
 
+    /// Files from the Finder or "open -a" can arrive before the launch is
+    /// finished (ROMs, window): then they wait until it is
     func application(_ sender: NSApplication, openFile filename: String) -> Bool {
-        openFile(URL(fileURLWithPath: filename))
+        let url = URL(fileURLWithPath: filename)
+        if launched { openFile(url) } else { pendingFiles.append(url) }
         return true
     }
 
@@ -511,6 +519,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         if let url = diskURL { updateTitle(url.lastPathComponent) } else { window?.title = appName }
     }
 
+    /// Reset button: the C64 starts again, the memory keeps its contents
+    @objc func resetButton(_ sender: Any?) {
+        tune = nil
+        c64host_reset_button(host)
+        if let url = diskURL { updateTitle(url.lastPathComponent) } else { window?.title = appName }
+    }
+
     // ---------- Menu bar ----------
 
     private func buildMenu() {
@@ -563,6 +578,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             item("RESTORE", #selector(restore(_:)), "r"),
             item("RUN/STOP + RESTORE", #selector(stopRestore(_:)), "."),
             .separator(),
+            item("Reset-Taster (Speicher bleibt)", #selector(resetButton(_:)), "r", [.command, .option]),
             item("Reset (Aus und Ein)", #selector(reset(_:)), "r", [.command, .shift]),
             .separator(),
         ] + sidItems)

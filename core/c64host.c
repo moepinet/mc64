@@ -346,12 +346,13 @@ void c64host_destroy(c64host *h)
     free(h);
 }
 
-static void reset_locked(c64host *h)
+static void reset_locked_how(c64host *h, int keep_ram)
 {
     release_all_locked(h);
     memset(h->key_free, 0, sizeof h->key_free);
     memset(h->matrix, 0, sizeof h->matrix);
-    c64_reset(&h->m);
+    if (keep_ram) c64_reset_button(&h->m);
+    else c64_reset(&h->m);
     typer_init(&h->typer);
     h->vic_frames = h->m.vic.frames;
     h->ready_seen = 0;
@@ -359,6 +360,11 @@ static void reset_locked(c64host *h)
     h->sid_pending = h->sid_playing = 0;
     c64_joystick(&h->m, 1, (uint8_t)h->joy[0]);
     c64_joystick(&h->m, 2, (uint8_t)h->joy[1]);
+}
+
+static void reset_locked(c64host *h)
+{
+    reset_locked_how(h, 0);
 }
 
 int c64host_load_roms(c64host *h, const char *dir, char *err, size_t errlen)
@@ -375,6 +381,15 @@ void c64host_reset(c64host *h)
 {
     pthread_mutex_lock(&h->lock);
     reset_locked(h);
+    free(h->prg);
+    h->prg = NULL;
+    pthread_mutex_unlock(&h->lock);
+}
+
+void c64host_reset_button(c64host *h)
+{
+    pthread_mutex_lock(&h->lock);
+    reset_locked_how(h, 1);
     free(h->prg);
     h->prg = NULL;
     pthread_mutex_unlock(&h->lock);

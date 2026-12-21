@@ -5,7 +5,12 @@
  * its application in the Commodore 64": 63 cycles × 312 lines, 8 pixels per
  * cycle. Badlines, border flip-flops, all graphics modes, sprites with DMA
  * following Bauer's rules, collisions, raster IRQ. BA (= halt the CPU) is
- * computed every cycle.
+ * computed every cycle; the VIC gets the bus only 3 cycles after BA went
+ * low, so a badline started in mid-line reads $FF in its first three
+ * c accesses (the "FLI bug"). Light pen: a falling edge on LP (joystick 1
+ * fire, CIA1 PB4) latches the beam position once per frame. Sprite crunch:
+ * switching Y expansion off in cycle 15 while the flip-flop is clear makes
+ * MCBASE a bitwise mix of MC and MCBASE (after Linus Åkesson).
  *
  * Frame buffer: 312 lines × 504 pixels in cycle order (column 0 =
  * cycle 1 = X coordinate $194). Visible area: VIC_VIEW_*.
@@ -46,6 +51,12 @@ typedef struct vic6569 {
     uint8_t den_latch;      /* DEN was set in line $30 */
     uint16_t matrix[40];    /* video matrix line: colour << 8 | character */
     uint8_t ba;             /* 1 = BA low, CPU halts on read accesses */
+    uint8_t ba_count;       /* cycles BA has been low before this one (max. 3) */
+
+    /* light pen */
+    uint8_t lp_x, lp_y;     /* $D013, $D014 */
+    uint8_t lp_low;         /* LP input is low */
+    uint8_t lp_done;        /* already latched in this frame */
 
     /* border */
     uint8_t main_ff, vert_ff;
@@ -53,6 +64,7 @@ typedef struct vic6569 {
     /* Sprites */
     uint8_t mc[8], mcbase[8], ptr[8];
     uint8_t exp_ff;         /* bit masks, one bit per sprite */
+    uint8_t crunch;         /* Y expansion switched off in cycle 15: sprite crunch */
     uint8_t dma;
     uint8_t disp;
     uint32_t sdata[8];      /* 24 bits from the s accesses */
@@ -81,6 +93,10 @@ void vic_tick(vic6569 *v);  /* one cycle (phase 1: accesses, logic, 8 pixels) */
 uint8_t vic_read(vic6569 *v, uint8_t reg);         /* with side effects */
 uint8_t vic_peek(const vic6569 *v, uint8_t reg);
 void vic_write(vic6569 *v, uint8_t reg, uint8_t val);
+
+/* Light pen input (LP), low = 1 when pulled low: a falling edge latches
+ * the beam position (once per frame) and sets IRQ bit 3 */
+void vic_lightpen(vic6569 *v, int low);
 
 /* most recently completed frame (VIC_LINES × VIC_LINE_PIXELS colour numbers) */
 const uint8_t *vic_frame(const vic6569 *v);
