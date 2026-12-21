@@ -21,12 +21,12 @@ enum ScreenFilter: Int, CaseIterable {
     // raw values are saved; 2 and 3 were trilinear and Hanning
     case none = 0, bilinear = 1, bicubic = 4, lanczos = 5
 
-    /// Menu title (the app UI is German)
+    /// Menu title
     var title: String {
         switch self {
-        case .none: return "Ohne (scharfe Pixel)"
+        case .none: return "None (Sharp Pixels)"
         case .bilinear: return "Bilinear"
-        case .bicubic: return "Bikubisch"
+        case .bicubic: return "Bicubic"
         case .lanczos: return "Lanczos"
         }
     }
@@ -42,19 +42,19 @@ enum ScreenFilter: Int, CaseIterable {
 }
 
 /// How much of the border around the 320 × 200 text area is shown (saved,
-/// iOS menu "Rahmen"). The text area starts at (32, 35) in the 384 × 272 frame.
+/// iOS menu "Border"). The text area starts at (32, 35) in the 384 × 272 frame.
 /// auto starts without border and widens (none → narrow → full) as soon as
 /// the game draws into the border; it only shrinks again on reset or a new game.
 enum ScreenBorder: Int, CaseIterable {
     case auto = 3, none = 2, narrow = 1, full = 0
 
-    /// Menu title (the app UI is German)
+    /// Menu title
     var title: String {
         switch self {
-        case .auto: return "Automatisch"
-        case .full: return "Ganzer Rahmen"
-        case .narrow: return "Schmaler Rahmen"
-        case .none: return "Ohne Rahmen"
+        case .auto: return "Automatic"
+        case .full: return "Full Border"
+        case .narrow: return "Narrow Border"
+        case .none: return "No Border"
         }
     }
 

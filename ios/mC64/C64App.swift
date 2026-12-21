@@ -67,25 +67,25 @@ struct MainView: View {
             case .roms: emu.importROMs(urls)
             }
         }
-        .alert("Leere Diskette", isPresented: $askDiskName) {
+        .alert("Blank Disk", isPresented: $askDiskName) {
             TextField("Name", text: $diskName)
-            Button("Anlegen") { emu.newDisk(named: diskName) }
-            Button("Abbrechen", role: .cancel) {}
+            Button("Create") { emu.newDisk(named: diskName) }
+            Button("Cancel", role: .cancel) {}
         } message: {
-            Text("SAVE \"NAME\",8 speichert dann darauf.")
+            Text("SAVE \"NAME\",8 then saves onto it.")
         }
-        .alert("Spiel speichern", isPresented: $askSaveName) {
+        .alert("Save Game", isPresented: $askSaveName) {
             TextField("Name", text: $saveName)
-            Button("Speichern") { emu.saveGame(named: saveName) }
-            Button("Abbrechen", role: .cancel) {}
+            Button("Save") { emu.saveGame(named: saveName) }
+            Button("Cancel", role: .cancel) {}
         } message: {
-            Text("Der ganze Rechner wird gespeichert, mit einem Bild des Bildschirms.")
+            Text("Saves the whole machine, with a picture of the screen.")
         }
         .alert(emu.confirmation?.title ?? "", isPresented: Binding(
             get: { emu.confirmation != nil }, set: { if !$0 { emu.confirmation = nil } }),
                presenting: emu.confirmation) { c in
             Button(c.button) { c.action() }
-            Button("Abbrechen", role: .cancel) {}
+            Button("Cancel", role: .cancel) {}
         } message: { c in
             Text(c.text)
         }
@@ -282,74 +282,74 @@ struct MainView: View {
     private var menu: some View {
         Menu {
             Section(emu.title.isEmpty ? "C64" : emu.title) {
-                Button(emu.keyboardShown ? "Tastatur ausblenden" : "Tastatur zeigen",
+                Button(emu.keyboardShown ? "Hide Keyboard" : "Show Keyboard",
                        systemImage: "keyboard") { emu.toggleKeyboard() }
                 Button("RESTORE", systemImage: "arrow.uturn.backward.circle") {
                     emu.restore(true)
                     emu.restore(false)
                 }
             }
-            Button("Spiele …", systemImage: "square.grid.2x2") { showGames = true }
-            Button("Öffnen und starten …", systemImage: "play.circle") { start(.start) }
-            Button("Diskette einlegen …", systemImage: "opticaldisc") { start(.insert) }
-            Button("Leere Diskette anlegen …", systemImage: "plus.circle") {
+            Button("Games …", systemImage: "square.grid.2x2") { showGames = true }
+            Button("Open and Start …", systemImage: "play.circle") { start(.start) }
+            Button("Insert Disk …", systemImage: "opticaldisc") { start(.insert) }
+            Button("New Blank Disk …", systemImage: "plus.circle") {
                 diskName = ""
                 askDiskName = true
             }
-            Button("Diskette auswerfen", systemImage: "eject") { emu.ejectDisk() }
+            Button("Eject Disk", systemImage: "eject") { emu.ejectDisk() }
             if emu.tune != nil {
                 Divider()
-                Button("Nächstes Lied", systemImage: "forward") { emu.switchSong(1) }
-                Button("Voriges Lied", systemImage: "backward") { emu.switchSong(-1) }
+                Button("Next Tune", systemImage: "forward") { emu.switchSong(1) }
+                Button("Previous Tune", systemImage: "backward") { emu.switchSong(-1) }
             }
             Divider()
-            Button("Spiel speichern …", systemImage: "square.and.arrow.down.on.square") {
+            Button("Save Game …", systemImage: "square.and.arrow.down.on.square") {
                 saveName = emu.saveName
                 askSaveName = true
             }
-            Button("Spiel laden …", systemImage: "list.bullet.rectangle") { showSaveGames = true }
-            Button("Schnell speichern", systemImage: "square.and.arrow.down") { emu.quickSave() }
-            Button("Schnell laden", systemImage: "square.and.arrow.up") { emu.quickLoad() }
+            Button("Load Game …", systemImage: "list.bullet.rectangle") { showSaveGames = true }
+            Button("Quick Save", systemImage: "square.and.arrow.down") { emu.quickSave() }
+            Button("Quick Load", systemImage: "square.and.arrow.up") { emu.quickLoad() }
             Divider()
-            Button("Text einsetzen (tippen)", systemImage: "doc.on.clipboard") { emu.paste() }
-            Toggle("Joystick am Bildschirm", systemImage: "gamecontroller", isOn: $emu.joystickMode)
-            Toggle("Bild maximieren (Joystick darüber)", systemImage: "arrow.up.left.and.arrow.down.right",
+            Button("Paste Text (Typed)", systemImage: "doc.on.clipboard") { emu.paste() }
+            Toggle("On-Screen Joystick", systemImage: "gamecontroller", isOn: $emu.joystickMode)
+            Toggle("Maximize Picture (Joystick on Top)", systemImage: "arrow.up.left.and.arrow.down.right",
                    isOn: $emu.bigPicture)
-            Toggle("Linkshänder (Feuer rechts)", systemImage: "hand.raised", isOn: $emu.leftHanded)
+            Toggle("Left-Handed (Fire on the Right)", systemImage: "hand.raised", isOn: $emu.leftHanded)
             Picker("Joystick", selection: $emu.joystickPort) {
-                Text("Joystick an Port 1").tag(Int32(1))
-                Text("Joystick an Port 2").tag(Int32(2))
+                Text("Joystick in Port 1").tag(Int32(1))
+                Text("Joystick in Port 2").tag(Int32(2))
             }
             Picker(selection: $emu.sidModel) {
-                Text("SID 6581 (alter C64)").tag(Int32(SID_6581))
+                Text("SID 6581 (Old C64)").tag(Int32(SID_6581))
                 Text("SID 8580 (C64C)").tag(Int32(SID_8580))
             } label: {
-                Label("SID-Chip", systemImage: "waveform")
+                Label("SID Chip", systemImage: "waveform")
             }
             .pickerStyle(.menu)
             Toggle("Real 1541 floppy (original speed)", systemImage: "externaldrive", isOn: $emu.trueDrive)
             Picker(selection: $emu.screenFilter) {
                 ForEach(ScreenFilter.allCases, id: \.self) { Text($0.title).tag($0) }
             } label: {
-                Label("Bildfilter", systemImage: "camera.filters")
+                Label("Screen Filter", systemImage: "camera.filters")
             }
             .pickerStyle(.menu)
             Picker(selection: $emu.screenBorder) {
                 ForEach(ScreenBorder.allCases, id: \.self) { Text($0.title).tag($0) }
             } label: {
-                Label("Rahmen", systemImage: "rectangle.dashed")
+                Label("Border", systemImage: "rectangle.dashed")
             }
             .pickerStyle(.menu)
             Button("RUN/STOP + RESTORE", systemImage: "stop.circle") { emu.stopRestore() }
-            Button("Reset-Taster (Speicher bleibt)", systemImage: "arrow.counterclockwise") { emu.resetButton() }
-            Button("Reset (Aus und Ein)", systemImage: "power") { emu.reset() }
+            Button("Reset Button (Memory Kept)", systemImage: "arrow.counterclockwise") { emu.resetButton() }
+            Button("Reset (Power Cycle)", systemImage: "power") { emu.reset() }
             Divider()
-            Button("ROM-Dateien neu wählen …", systemImage: "cpu") { start(.roms) }
+            Button("Change ROM Files …", systemImage: "cpu") { start(.roms) }
         } label: {
             MenuCapLabel()
         }
         .menuIndicator(.hidden)
-        .accessibilityLabel("Menü")
+        .accessibilityLabel("Menu")
     }
 
     private func start(_ mode: ImportMode) {
@@ -368,17 +368,17 @@ struct RomSetupView: View {
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 16) {
-                Text("ROM-Dateien fehlen")
+                Text("ROM Files Missing")
                     .font(.title2.bold())
                 Text("""
-                    Der C64 braucht drei ROM-Dateien. Sie sind urheberrechtlich geschützt \
-                    und deshalb nicht in der App. Wähle deine eigenen Dateien; die Namen \
-                    sind egal, die App erkennt sie am Inhalt.
+                    The C64 needs three ROM files. They are protected by copyright \
+                    and therefore not part of the app. Choose your own files; the names \
+                    don't matter, the app recognizes them by their content.
                     """)
                 VStack(alignment: .leading, spacing: 8) {
                     ForEach(emu.romStatus) { rom in
                         Label {
-                            Text(rom.title) + Text(rom.ok ? "  vorhanden" : "  fehlt").foregroundStyle(.secondary)
+                            Text(rom.title) + Text(rom.ok ? "  found" : "  missing").foregroundStyle(.secondary)
                         } icon: {
                             Image(systemName: rom.ok ? "checkmark.circle.fill" : "xmark.circle.fill")
                                 .foregroundStyle(rom.ok ? .green : .red)
@@ -391,24 +391,24 @@ struct RomSetupView: View {
                 Button {
                     importing = true
                 } label: {
-                    Label("ROM-Dateien wählen …", systemImage: "doc.badge.plus")
+                    Label("Choose ROM Files …", systemImage: "doc.badge.plus")
                         .frame(maxWidth: .infinity)
                 }
                 .buttonStyle(.borderedProminent)
                 Button {
                     choosingFolder = true
                 } label: {
-                    Label("Ordner wählen (iCloud Drive, Dateien) …", systemImage: "folder")
+                    Label("Choose Folder (iCloud Drive, Files) …", systemImage: "folder")
                         .frame(maxWidth: .infinity)
                 }
                 .buttonStyle(.bordered)
                 Text("""
-                    Oder in der Dateien-App unter „Auf meinem iPhone › moepC64“ ablegen. \
-                    Ein gewählter Ordner wird gemerkt; Spiele darin erscheinen später unter „Spiele …“.
+                    Or put them in the Files app under “On My iPhone › moepC64”. \
+                    A chosen folder is remembered; games in it show up later under “Games …”.
                     """)
                     .font(.footnote)
                     .foregroundStyle(.secondary)
-                Button("Erneut prüfen") { emu.loadROMs() }
+                Button("Check Again") { emu.loadROMs() }
                     .frame(maxWidth: .infinity)
             }
             .padding(24)

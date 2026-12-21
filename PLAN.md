@@ -45,13 +45,18 @@ The core is portable C (C11) without dependencies; the app comes later in Swift/
   + 1)" and the page-crossing address. The twelve JAM opcodes halt the CPU. The cycle
   table checks all 256 opcodes (508 cases), plus 25 functional checks. If RDY was
   low in the cycle before the write (VIC DMA), SHA/SHX/SHY/TAS store without the AND.
+- English UI (2026-12-21): all texts of the Mac and iPhone apps are English, the
+  development language is en. The iPhone folders Disketten, Spielstände, Spiele, Bänder
+  and Schnellspeicher.c64snap become Disks, Saves, Games, Tapes and Quicksave.c64snap,
+  on the Mac Spielstände and Schnellspeicher.c64snap in Application Support; old
+  folders are moved on start (`LegacyNames` in `shared/SaveGames.swift`), nothing is lost.
 - Mac keyboard as joystick (2026-12-21, `mac/JoystickKeys.swift`): menu "Joystick" ›
-  "Tastatur als Joystick" (⌘J) with a keymap: presets arrow keys + ⌥, W A S D + space,
+  "Keyboard as Joystick" (⌘J) with a keymap: presets arrow keys + ⌥, W A S D + space,
   keypad 8 2 4 6 + 0, or own keys recorded one after the other in a small dialog
-  ("Eigene Tasten festlegen …"); fire may be a modifier key (it loses its SHIFT/CTRL
+  ("Set Custom Keys …"); fire may be a modifier key (it loses its SHIFT/CTRL
   meaning meanwhile). Saved. The Mac self-test checks WASD + space and arrows + ⌥.
-- Reset (2026-12-21): besides "Reset (Aus und Ein)" (power on, RAM pattern) a reset
-  button "Reset-Taster (Speicher bleibt)" (Mac ⌥⌘R, iPhone menu): CPU, CIAs and SID
+- Reset (2026-12-21): besides "Reset (Power Cycle)" (power on, RAM pattern) a reset
+  button "Reset Button (Memory Kept)" (Mac ⌥⌘R, iPhone menu): CPU, CIAs and SID
   are reset, the RAM keeps its contents, the VIC keeps running (it has no reset pin).
 - Stage 2 done (commit 1f5820c): CIA 1/2 (timers, interrupts, TOD clock, ports),
   keyboard matrix, joystick lines, RESTORE (NMI). BASIC is usable from the
@@ -121,15 +126,15 @@ The core is portable C (C11) without dependencies; the app comes later in Swift/
   CLR/HOME, F keys, cursor, latching SHIFT, C= and CTRL), Bluetooth keyboard with
   real press/release, gamepad, menu (open with autostart, insert disk, create,
   eject, snapshot, paste, joystick port, reset). ROMs: own
-  files via "ROM-Dateien wählen" (choose ROM files) or the Files app, recognized by content
-  (`c64_rom_kind`). Disks from outside are copied to "Disketten/", SAVE writes back
+  files via "Choose ROM Files …" or the Files app, recognized by content
+  (`c64_rom_kind`). Disks from outside are copied to "Disks/", SAVE writes back
   there. In the background the emulation pauses.
-  Files app and iCloud Drive: "Ordner wählen …" keeps a folder (e.g. in iCloud Drive) as a
+  Files app and iCloud Drive: "Choose Folder …" keeps a folder (e.g. in iCloud Drive) as a
   security-scoped bookmark; ROMs in it (and one level of subfolders) are taken over at start,
   files are read coordinated, so iCloud items are downloaded first. Without ROMs the start
-  screen lists BASIC, KERNAL and the character set with "vorhanden"/"fehlt". "Spiele …"
-  lists .d64/.prg/.sid on the iPhone (Documents, "Spiele/"), in the chosen folder and in
-  "Disketten/"; tapping one loads and starts it. Our document types are registered as owner,
+  screen lists BASIC, KERNAL and the character set with "found"/"missing". "Games …"
+  lists .d64/.prg/.sid on the iPhone (Documents, "Games/"), in the chosen folder and in
+  "Disks/"; tapping one loads and starts it. Our document types are registered as owner,
   so tapping such a file in the Files app opens the app. An own iCloud container would need
   a paid developer account; cartridges (.crt) are not supported yet.
   Checked in the simulator (Duo): missing KERNAL shown, KERNAL with another name in
@@ -145,13 +150,13 @@ The core is portable C (C11) without dependencies; the app comes later in Swift/
   key height depends on the space down to the keyboard). Closed and fully open:
   the layout with the larger picture. Key bar in one row with 12 keys (RUN/STOP,
   F1–F8 as a menu, SHIFT, C=, CTRL, CLR/HOME, cursor, joystick toggle, app menu);
-  RESTORE and "Tastatur zeigen" (show keyboard) in the app menu, tapping the picture opens the keyboard.
+  RESTORE and "Show Keyboard" in the app menu, tapping the picture opens the keyboard.
   On-screen joystick (`ios/mC64/JoystickPad.swift`): stick with 8 directions, two
-  gray fire buttons on top of each other (bottom FEUER (fire), top smaller DAUER for autofire, about
+  gray fire buttons on top of each other (bottom FIRE, top smaller AUTO for autofire, about
   8 times per second), in between SPACE, RETURN, F1–F8, RUN/STOP; stick and buttons
   each centered in their side; key bar and joystick at the bottom across the full width
   (also below the strip with the clock and camera). Default right-handed: fire on the left, stick on the right;
-  "Linkshänder (Feuer rechts)" (left-handed, fire on the right) in the menu, saved. In landscape left and right
+  "Left-Handed (Fire on the Right)" in the menu, saved. In landscape left and right
   of the picture in narrow columns (at least 120 pt, 100 pt on small screens such as the closed Duo
   turned sideways) with the key bar below, which then starts with
   SPACE and RETURN (14 keys); where hiding the bar makes the picture larger (normal iPhones, not the
@@ -171,9 +176,9 @@ The core is portable C (C11) without dependencies; the app comes later in Swift/
   Save games with a tape: the host layer notes it in the snapshot header (byte 64 on:
   inserted, CRC32 of the image, tape name, first program; older files have zeros there).
   The check before loading warns with C64SNAP_TAPE_MISSING if it is not in the datasette;
-  the apps look for it by CRC32 (iPhone: "Bänder/", where tapes from outside are copied,
-  "Spiele/", Documents, the chosen folder; Mac: recent files, folder of the snapshot and of
-  the last tape) and insert it. The save game list shows "Band „NAME“". Checked in the
+  the apps look for it by CRC32 (iPhone: "Tapes/", where tapes from outside are copied,
+  "Games/", Documents, the chosen folder; Mac: recent files, folder of the snapshot and of
+  the last tape) and insert it. The save game list shows "Tape “NAME”". Checked in the
   simulator: Wizard of Wor saved, app restarted, save game loaded, tape back in.
   SID music files (`.sid`, PSID/RSID, `core/psid.[ch]`): data into RAM (also under
   the ROMs), a small driver calls init with the song number and play 50 times per
@@ -186,17 +191,17 @@ The core is portable C (C11) without dependencies; the app comes later in Swift/
   6581 (old C64, default) with a crooked filter curve (own S-curve, ~220 Hz to
   14 kHz), weaker resonance and loud digis via $D418; 8580 (C64C) with a straight
   filter curve (30 Hz to 12 kHz), strong resonance and almost silent digis. Menu
-  "SID-Chip" (iPhone), "Maschine" (Mac), command line `-m 6581|8580`; saved,
+  "SID Chip" (iPhone), "Machine" (Mac), command line `-m 6581|8580`; saved,
   persists across reset and snapshots. Krakout sounds almost the same on both (no filter).
   Typing fix: SHIFT changes get a frame of their own (a key released and a shifted
   one pressed in the same instant could arrive without SHIFT, "2" instead of '"').
   Screen filters (`shared/ScreenRenderer.swift`, Metal, shader compiled at runtime):
   none (sharp pixels, default), bilinear, bicubic (Catmull-Rom), Lanczos-3. Menu
-  "Bildfilter" (iPhone) and "Fenster" (Mac), saved. Mac self-test `--filters prefix`
+  "Screen Filter" (iPhone) and "Window" (Mac), saved. Mac self-test `--filters prefix`
   writes one picture per filter at 3x size.
-  Save games (`shared/SaveGames.swift`): "Spiel speichern …" stores the snapshot with a
-  name and a picture of the screen (iPhone: Documents/Spielstände, list with pictures,
-  swipe to delete; Mac: ~/Library/Application Support/C64/Spielstände); quick save
+  Save games (`shared/SaveGames.swift`): "Save Game …" stores the snapshot with a
+  name and a picture of the screen (iPhone: Documents/Saves, list with pictures,
+  swipe to delete; Mac: ~/Library/Application Support/moepC64/Saves); quick save
   and quick load stay. Snapshot format 2: 128-byte header with layout fingerprint,
   ROM CRCs, SID chip, disk name and ID, time; format 1 files still load. Before
   loading: another program version is refused, other ROMs or a missing disk ask
@@ -217,7 +222,7 @@ The core is portable C (C11) without dependencies; the app comes later in Swift/
   snapshot layout stays the same. The Last Ninja (4 disks): the loader reads the
   error channel after a failed LOAD, then the game asks "INSERT NINJA SIDE 2";
   with disk B inserted and fire pressed, level 2 loads and runs.
-- Real 1541 (optional, switch "Real 1541 floppy" in the menu, CLI `-1`): its own 6502 at
+- Real 1541 (optional, switch "Real 1541 floppy (original speed)" in the menu, CLI `-1`): its own 6502 at
   1 MHz, 2 KB RAM, the DOS ROM (16 KB, from the user like the C64 ROMs, never in the
   repo), VIA 6522 ×2 (`core/via6522.[ch]`: timers N+2, interrupts, latching, CA2/CB2
   outputs). The disk as GCR bit streams (`core/gcr.[ch]`): sectors with SYNC, header
@@ -318,8 +323,8 @@ Keys apply by character: whatever your own keyboard produces appears on the C64
 | ⌘J                      | Arrow keys + ⌥ (fire) as joystick     |
 | ⌘1 / ⌘2                 | Joystick on port 1 / port 2           |
 | ⌃⌘F                     | Full screen                           |
-| Fenster › Bildfilter    | screen filter (none, bilinear, bicubic, Lanczos) |
+| Window › Screen Filter | screen filter (none, bilinear, bicubic, Lanczos) |
 
 After SAVE the app immediately writes the changed image back to its `.d64` file.
-The quick save lives in `~/Library/Application Support/C64/`, save games in its
-`Spielstände/` folder.
+The quick save lives in `~/Library/Application Support/moepC64/Quicksave.c64snap`,
+save games in its `Saves/` folder.

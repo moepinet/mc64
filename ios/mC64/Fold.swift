@@ -43,7 +43,7 @@ final class FoldProbeView: UIView {
     }
 
     required init?(coder: NSCoder) {
-        fatalError("init(coder:) wird nicht verwendet")
+        fatalError("init(coder:) is not used")
     }
 
     override func layoutSubviews() {

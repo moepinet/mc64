@@ -80,8 +80,8 @@ struct FireButtons: View {
 
     var body: some View {
         VStack(spacing: size * 0.12) {
-            RoundFireButton(label: "DAUER", size: size * 0.78, autofire: true)
-            RoundFireButton(label: "FEUER", size: size, autofire: false)
+            RoundFireButton(label: "AUTO", size: size * 0.78, autofire: true)
+            RoundFireButton(label: "FIRE", size: size, autofire: false)
         }
     }
 }
@@ -129,7 +129,7 @@ struct RoundFireButton: View {
                     down = false
                     release()
                 })
-            .accessibilityLabel(autofire ? "Dauerfeuer" : "Feuer")
+            .accessibilityLabel(autofire ? "Autofire" : "Fire")
             .accessibilityAddTraits(.isButton)
     }
 }

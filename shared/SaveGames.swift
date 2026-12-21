@@ -13,7 +13,7 @@ import Foundation
 import ImageIO
 
 /// Result of the check before loading, with the texts for the dialogs
-/// (the app UI is German)
+/// (the app UI is English)
 struct SnapshotCheck {
     let flags: Int32
     let info: c64_snapinfo
@@ -41,12 +41,12 @@ struct SnapshotCheck {
     /// Title and text if the snapshot cannot be loaded at all
     var refusal: (title: String, text: String)? {
         if has(C64SNAP_NOT_SNAPSHOT) {
-            return ("Kein Spielstand", "Die Datei ist kein Spielstand dieses Emulators.")
+            return ("Not a Save Game", "The file is not a save game of this emulator.")
         }
         if has(C64SNAP_INCOMPATIBLE) {
-            return ("Spielstand passt nicht",
-                    "Er stammt von einer anderen Version des Emulators (Format \(info.version)) "
-                    + "und lässt sich mit dieser Version nicht mehr laden.")
+            return ("Save Game Doesn't Fit",
+                    "It comes from a different version of the emulator (format \(info.version)) "
+                    + "and can no longer be loaded with this version.")
         }
         return nil
     }
@@ -55,19 +55,19 @@ struct SnapshotCheck {
     var warnings: [String] {
         var w: [String] = []
         if has(C64SNAP_OTHER_ROMS) {
-            w.append("Er wurde mit anderen ROM-Dateien gespeichert. Das Programm kann abstürzen.")
+            w.append("It was saved with different ROM files. The program may crash.")
         }
         if diskMissing {
-            w.append("Die Diskette „\(diskName)“ ist nicht eingelegt. Lädt das Spiel etwas nach, "
-                     + "findet es sie nicht.")
+            w.append("The disk “\(diskName)” is not inserted. If the game loads more data, "
+                     + "it won't find it.")
         }
         if tapeMissing {
-            w.append("Das Band „\(tapeLabel)“ ist nicht eingelegt. Das Spiel läuft meist trotzdem; "
-                     + "lädt es etwas vom Band nach, findet es das nicht.")
+            w.append("The tape “\(tapeLabel)” is not inserted. The game usually runs anyway; "
+                     + "if it loads more from the tape, it won't find it.")
         }
         if has(C64SNAP_NEEDS_1541) {
-            w.append("Er wurde mit der echten 1541 gespeichert, ihr ROM fehlt hier. Er läuft mit dem "
-                     + "schnellen Laufwerk weiter; lädt das Spiel mit eigenem Schnelllader nach, hängt es.")
+            w.append("It was saved with the real 1541, whose ROM is missing here. It goes on with the "
+                     + "fast drive; if the game loads more with its own fast loader, it hangs.")
         }
         return w
     }
@@ -75,16 +75,16 @@ struct SnapshotCheck {
     /// Note after loading (the SID setting stays as it is)
     var note: String? {
         guard has(C64SNAP_OTHER_SID) else { return nil }
-        return info.sid_model == SID_8580 ? "gespeichert mit SID 8580" : "gespeichert mit SID 6581"
+        return info.sid_model == SID_8580 ? "saved with SID 8580" : "saved with SID 6581"
     }
 
     /// Short description for lists: SID chip and disk
     var summary: String {
-        if refusal != nil { return "passt nicht zu dieser Version" }
+        if refusal != nil { return "doesn't fit this version" }
         var parts: [String] = []
         if info.sid_model >= 0 { parts.append(info.sid_model == SID_8580 ? "SID 8580" : "SID 6581") }
-        if info.has_disk != 0 { parts.append("Diskette „\(diskName)“") }
-        if info.has_tape != 0 { parts.append("Band „\(tapeLabel)“") }
+        if info.has_disk != 0 { parts.append("Disk “\(diskName)”") }
+        if info.has_tape != 0 { parts.append("Tape “\(tapeLabel)”") }
         return parts.joined(separator: " · ")
     }
 
@@ -157,7 +157,7 @@ enum SaveGames {
     static func fileName(_ raw: String) -> String {
         let cleaned = raw.trimmingCharacters(in: .whitespacesAndNewlines)
             .filter { !"/\\:*?\"<>|".contains($0) && !$0.isNewline }
-        return cleaned.isEmpty ? "Spielstand" : String(cleaned.prefix(60))
+        return cleaned.isEmpty ? "Saved game" : String(cleaned.prefix(60))
     }
 
     /// Unused file name in the folder (name, name 2, name 3, …)
@@ -193,5 +193,28 @@ enum SaveGames {
     static func delete(_ game: SaveGame) {
         try? FileManager.default.removeItem(at: game.url)
         try? FileManager.default.removeItem(at: game.pictureURL)
+    }
+}
+
+/// Before 1.02 the app's folders and files had German names (Disketten,
+/// Spielstände, Spiele, Bänder, Schnellspeicher.c64snap). On start they are
+/// moved to the English names. If both exist, the old folder's contents are
+/// moved over; an item whose name is taken stays where it is, so nothing is lost.
+enum LegacyNames {
+    static func migrate(_ old: URL, to new: URL) {
+        let fm = FileManager.default
+        var oldIsDir: ObjCBool = false
+        guard fm.fileExists(atPath: old.path, isDirectory: &oldIsDir) else { return }
+        guard fm.fileExists(atPath: new.path) else {
+            try? fm.moveItem(at: old, to: new)
+            return
+        }
+        guard oldIsDir.boolValue else { return }
+        for item in (try? fm.contentsOfDirectory(at: old, includingPropertiesForKeys: nil)) ?? [] {
+            let target = new.appendingPathComponent(item.lastPathComponent)
+            if !fm.fileExists(atPath: target.path) { try? fm.moveItem(at: item, to: target) }
+        }
+        let rest = (try? fm.contentsOfDirectory(atPath: old.path))?.filter { $0 != ".DS_Store" }
+        if rest?.isEmpty == true { try? fm.removeItem(at: old) }
     }
 }

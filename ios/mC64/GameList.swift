@@ -15,9 +15,9 @@ struct GameList: View {
             List {
                 if sections.allSatisfy({ $0.games.isEmpty }) {
                     Text("""
-                        Noch keine Spiele. Lege .d64-, .t64-, .prg- oder .sid-Dateien in der Dateien-App \
-                        unter „Auf meinem iPhone › moepC64 › Spiele“ ab oder wähle oben einen Ordner, \
-                        zum Beispiel in iCloud Drive.
+                        No games yet. Put .d64, .t64, .prg or .sid files in the Files app \
+                        under “On My iPhone › moepC64 › Games” or choose a folder above, \
+                        for example in iCloud Drive.
                         """)
                         .foregroundStyle(.secondary)
                 }
@@ -32,14 +32,14 @@ struct GameList: View {
                     }
                 }
             }
-            .navigationTitle("Spiele")
+            .navigationTitle("Games")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
-                    Button("Fertig") { dismiss() }
+                    Button("Done") { dismiss() }
                 }
                 ToolbarItem(placement: .primaryAction) {
-                    Button("Ordner wählen …", systemImage: "folder.badge.plus") { choosingFolder = true }
+                    Button("Choose Folder …", systemImage: "folder.badge.plus") { choosingFolder = true }
                 }
             }
             .fileImporter(isPresented: $choosingFolder, allowedContentTypes: [.folder]) { result in
@@ -61,7 +61,7 @@ struct GameList: View {
                 .foregroundStyle(.secondary)
             VStack(alignment: .leading, spacing: 2) {
                 Text(url.deletingPathExtension().lastPathComponent)
-                Text(ext == "d64" ? "Diskette" : ext == "t64" ? "Band" : ext == "sid" ? "Musik" : "Programm")
+                Text(ext == "d64" ? "Disk" : ext == "t64" ? "Tape" : ext == "sid" ? "Music" : "Program")
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }

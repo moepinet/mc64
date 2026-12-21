@@ -12,12 +12,12 @@ struct JoystickKeymap: Codable, Equatable {
     var names: [String]
     var preset: String                  // "arrows", "wasd", "keypad" or "custom"
 
-    static let directions = ["oben", "unten", "links", "rechts", "Feuer"]
+    static let directions = ["up", "down", "left", "right", "fire"]
 
     static let arrows = JoystickKeymap(codes: [126, 125, 123, 124, 58],
                                        names: ["↑", "↓", "←", "→", "⌥"], preset: "arrows")
     static let wasd = JoystickKeymap(codes: [13, 1, 0, 2, 49],
-                                     names: ["W", "S", "A", "D", "Leertaste"], preset: "wasd")
+                                     names: ["W", "S", "A", "D", "Space"], preset: "wasd")
     static let keypad = JoystickKeymap(codes: [91, 84, 86, 88, 82],
                                        names: ["8", "2", "4", "6", "0"], preset: "keypad")
     static let presets = [arrows, wasd, keypad]
@@ -31,10 +31,10 @@ struct JoystickKeymap: Codable, Equatable {
     /// Menu title of a preset or the own assignment
     var title: String {
         switch preset {
-        case "arrows": return "Pfeiltasten und ⌥"
-        case "wasd": return "W A S D und Leertaste"
-        case "keypad": return "Ziffernblock 8 2 4 6 und 0"
-        default: return "Eigene: " + names.joined(separator: " ")
+        case "arrows": return "Arrow Keys and ⌥"
+        case "wasd": return "W A S D and Space"
+        case "keypad": return "Keypad 8 2 4 6 and 0"
+        default: return "Custom: " + names.joined(separator: " ")
         }
     }
 
@@ -68,7 +68,7 @@ struct JoystickKeymap: Codable, Equatable {
         case 124: return "→"
         case 125: return "↓"
         case 126: return "↑"
-        case 49: return "Leertaste"
+        case 49: return "Space"
         case 36: return "Return"
         case 48: return "Tab"
         case 56, 60: return "⇧"
@@ -76,10 +76,10 @@ struct JoystickKeymap: Codable, Equatable {
         case 58, 61: return "⌥"
         case 55, 54: return "⌘"
         case 82, 83, 84, 85, 86, 87, 88, 89, 91, 92:
-            return "Ziffernblock " + (event.charactersIgnoringModifiers ?? "?")
+            return "Keypad " + (event.charactersIgnoringModifiers ?? "?")
         default:
             let c = event.charactersIgnoringModifiers?.uppercased() ?? ""
-            return c.isEmpty ? "Taste \(event.keyCode)" : c
+            return c.isEmpty ? "Key \(event.keyCode)" : c
         }
     }
 
@@ -87,7 +87,8 @@ struct JoystickKeymap: Codable, Equatable {
         guard let data = UserDefaults.standard.data(forKey: "joystickKeymap"),
               let map = try? JSONDecoder().decode(JoystickKeymap.self, from: data),
               map.codes.count == 5, map.names.count == 5 else { return .arrows }
-        return map
+        // presets come from the code, so their key names follow the app's language
+        return presets.first { $0.preset == map.preset } ?? map
     }
 
     func save() {
@@ -111,14 +112,14 @@ final class JoystickKeysDialog: NSObject, NSWindowDelegate {
         panel = NSPanel(contentRect: NSRect(x: 0, y: 0, width: 360, height: 150),
                         styleMask: [.titled, .closable], backing: .buffered, defer: false)
         super.init()
-        panel.title = "Joystick-Tasten festlegen"
+        panel.title = "Set Joystick Keys"
         panel.delegate = self
         let capture = KeyCaptureView(frame: panel.contentRect(forFrameRect: panel.frame))
         capture.onKey = { [weak self] event in self?.record(event) }
         label.font = .systemFont(ofSize: 15, weight: .semibold)
         captured.textColor = .secondaryLabelColor
-        let cancel = NSButton(title: "Abbrechen", target: self, action: #selector(cancel(_:)))
-        let restart = NSButton(title: "Neu beginnen", target: self, action: #selector(restart(_:)))
+        let cancel = NSButton(title: "Cancel", target: self, action: #selector(cancel(_:)))
+        let restart = NSButton(title: "Start Over", target: self, action: #selector(restart(_:)))
         for v in [label, captured, cancel, restart] {
             v.translatesAutoresizingMaskIntoConstraints = false
             capture.addSubview(v)
@@ -148,8 +149,8 @@ final class JoystickKeysDialog: NSObject, NSWindowDelegate {
 
     private func update() {
         let n = codes.count
-        label.stringValue = n < 5 ? "Taste für \(JoystickKeymap.directions[n]) drücken" : "Fertig"
-        captured.stringValue = names.isEmpty ? "Für Feuer gehen auch ⌥, ⇧, ⌃ oder ⌘."
+        label.stringValue = n < 5 ? "Press the key for \(JoystickKeymap.directions[n])" : "Done"
+        captured.stringValue = names.isEmpty ? "For fire, ⌥, ⇧, ⌃ or ⌘ work too."
             : zip(JoystickKeymap.directions, names).map { "\($0): \($1)" }.joined(separator: "  ")
     }
 

@@ -102,10 +102,10 @@
 				};
 			};
 			buildConfigurationList = C64000000000000000000070 /* Build configuration list for PBXProject "mC64" */;
-			developmentRegion = de;
+			developmentRegion = en;
 			hasScannedForEncodings = 0;
 			knownRegions = (
-				de,
+				en,
 				Base,
 			);
 			mainGroup = C64000000000000000000030;

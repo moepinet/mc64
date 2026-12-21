@@ -10,7 +10,7 @@
 	<array>
 		<dict>
 			<key>CFBundleTypeName</key>
-			<string>C64-Datei</string>
+			<string>C64 File</string>
 			<key>CFBundleTypeRole</key>
 			<string>Viewer</string>
 			<key>LSHandlerRank</key>
@@ -31,7 +31,7 @@
 			<key>UTTypeIdentifier</key>
 			<string>local.mc64.t64</string>
 			<key>UTTypeDescription</key>
-			<string>C64-Band</string>
+			<string>C64 Tape</string>
 			<key>UTTypeConformsTo</key>
 			<array>
 				<string>public.data</string>
@@ -48,7 +48,7 @@
 			<key>UTTypeIdentifier</key>
 			<string>local.mc64.d64</string>
 			<key>UTTypeDescription</key>
-			<string>C64-Diskette</string>
+			<string>C64 Disk</string>
 			<key>UTTypeConformsTo</key>
 			<array>
 				<string>public.data</string>
@@ -102,7 +102,7 @@
 			<key>UTTypeIdentifier</key>
 			<string>local.mc64.snapshot</string>
 			<key>UTTypeDescription</key>
-			<string>C64-Spielstand</string>
+			<string>C64 Save Game</string>
 			<key>UTTypeConformsTo</key>
 			<array>
 				<string>public.data</string>

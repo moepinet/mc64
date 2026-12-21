@@ -5,7 +5,7 @@
 // CLR/HOME, four cursor keys, switch to the joystick and at the end
 // the app menu. With the joystick beside the picture, SPACE and RETURN
 // come first (14 keys). Keys can be
-// held down (cursor repeats). RESTORE and "Tastatur zeigen" (show keyboard) are
+// held down (cursor repeats). RESTORE and "Show Keyboard" (show keyboard) are
 // in the app menu; tapping the picture also opens the keyboard.
 
 import SwiftUI
@@ -100,7 +100,7 @@ struct KeyBarToggle: View {
                 .background(RoundedRectangle(cornerRadius: 6).fill(Color(white: 0.28)))
         }
         .buttonStyle(.plain)
-        .accessibilityLabel(emu.keyBarHidden ? "Tastenleiste zeigen" : "Tastenleiste ausblenden")
+        .accessibilityLabel(emu.keyBarHidden ? "Show Key Bar" : "Hide Key Bar")
     }
 }
 
@@ -156,7 +156,7 @@ struct FunctionKeysCap: View {
             keyFace("F1–\nF8", height: height)
         }
         .menuIndicator(.hidden)
-        .accessibilityLabel("Funktionstasten F1 bis F8")
+        .accessibilityLabel("Function keys F1 to F8")
     }
 }
 
@@ -194,7 +194,7 @@ struct ModeToggleCap: View {
                 .foregroundStyle(.white)
         }
         .buttonStyle(.plain)
-        .accessibilityLabel(emu.joystickMode ? "Zur Tastenleiste" : "Zum Joystick")
+        .accessibilityLabel(emu.joystickMode ? "Switch to Key Bar" : "Switch to Joystick")
     }
 }
 

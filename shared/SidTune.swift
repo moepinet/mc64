@@ -26,9 +26,9 @@ struct SidTune {
         }
     }
 
-    /// "Krakout – Ben Daglish, Lied 1/22"
+    /// "Krakout – Ben Daglish, tune 1/22"
     var title: String {
-        "\(SidTune.string(info.name)) – \(SidTune.string(info.author)), Lied \(song)/\(songs)"
+        "\(SidTune.string(info.name)) – \(SidTune.string(info.author)), tune \(song)/\(songs)"
     }
 
     /// Start the song on the C64

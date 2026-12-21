@@ -55,6 +55,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
+        let dir = AppDelegate.supportDir
+        LegacyNames.migrate(dir.appendingPathComponent("Spielstände"), to: dir.appendingPathComponent("Saves"))
+        LegacyNames.migrate(dir.appendingPathComponent("Schnellspeicher.c64snap"),
+                            to: dir.appendingPathComponent("Quicksave.c64snap"))
         buildMenu()
         guard loadROMs() else {
             NSApp.terminate(nil)
@@ -140,7 +144,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         dirs.append(besideApp.deletingLastPathComponent().appendingPathComponent("roms").path)
         dirs.append(FileManager.default.currentDirectoryPath + "/roms")
 
-        var error = "kein ROM-Ordner gefunden"
+        var error = "no ROM folder found"
         for d in dirs where tryROMs(d, &error) { return true }
         if options.selftestPNG != nil {
             print("ROMs: \(error)")
@@ -148,17 +152,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         }
         while true {
             let alert = NSAlert()
-            alert.messageText = "ROMs fehlen"
-            alert.informativeText = "\(error)\n\nBitte den Ordner mit BASIC, KERNAL und "
-                + "Zeichensatz wählen (eigene ROM-Dateien)."
-            alert.addButton(withTitle: "Ordner wählen …")
-            alert.addButton(withTitle: "Beenden")
+            alert.messageText = "ROMs Missing"
+            alert.informativeText = "\(error)\n\nPlease choose the folder with BASIC, KERNAL and "
+                + "character set (your own ROM files)."
+            alert.addButton(withTitle: "Choose Folder …")
+            alert.addButton(withTitle: "Quit")
             NSApp.activate()
             guard alert.runModal() == .alertFirstButtonReturn else { return false }
             let panel = NSOpenPanel()
             panel.canChooseDirectories = true
             panel.canChooseFiles = false
-            panel.prompt = "ROMs laden"
+            panel.prompt = "Load ROMs"
             guard panel.runModal() == .OK, let url = panel.url else { return false }
             if tryROMs(url.path, &error) {
                 UserDefaults.standard.set(url.path, forKey: "romDir")
@@ -186,7 +190,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
 
     private func openSid(_ url: URL) {
         guard let data = readFile(url), var t = SidTune(data: data) else {
-            showMessage("\(url.lastPathComponent) ist keine abspielbare SID-Datei", "")
+            showMessage("\(url.lastPathComponent) is not a playable SID file", "")
             return
         }
         t.song = t.info.start_song > 0 ? Int(t.info.start_song) : 1
@@ -198,7 +202,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
 
     private func switchSong(_ delta: Int) {
         guard var t = tune else {
-            note("Erst eine .sid-Datei öffnen")
+            note("Open a .sid file first")
             return
         }
         t.song = (t.song - 1 + delta + t.songs) % t.songs + 1
@@ -214,7 +218,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         do {
             return try Data(contentsOf: url)
         } catch {
-            showMessage("Kann \(url.lastPathComponent) nicht lesen", error.localizedDescription)
+            showMessage("Can't read \(url.lastPathComponent)", error.localizedDescription)
             return nil
         }
     }
@@ -228,7 +232,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         case "c64snap": loadSnapshot(from: url)
         case "sid": openSid(url)
         default:
-            showMessage("Unbekannte Datei", "Der C64 öffnet .prg, .d64, .t64, .sid und Spielstände (.c64snap).")
+            showMessage("Unknown File", "The C64 opens .prg, .d64, .t64, .sid and save games (.c64snap).")
         }
     }
 
@@ -238,7 +242,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             c64host_load_prg(host, raw.bindMemory(to: UInt8.self).baseAddress, raw.count, 1)
         }
         guard rc == 0 else {
-            showMessage("Kann \(url.lastPathComponent) nicht laden", "Die Datei ist leer oder zu kurz.")
+            showMessage("Can't load \(url.lastPathComponent)", "The file is empty or too short.")
             return
         }
         window?.title = "\(appName) – \(url.lastPathComponent)"
@@ -253,8 +257,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
                                 autostart ? 1 : 0)
         }
         guard rc == 0 else {
-            showMessage("\(url.lastPathComponent) ist kein .d64-Abbild",
-                        "Erwartet werden 174 848 Byte (35 Spuren) oder 196 608 Byte (40 Spuren).")
+            showMessage("\(url.lastPathComponent) is not a .d64 image",
+                        "Expected are 174,848 bytes (35 tracks) or 196,608 bytes (40 tracks).")
             return
         }
         diskURL = url
@@ -270,8 +274,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
                                 autostart ? 1 : 0)
         }
         guard rc == 0 else {
-            showMessage("\(url.lastPathComponent) ist kein .t64-Band",
-                        "Die Datei hat keinen T64-Kopf oder enthält kein Programm.")
+            showMessage("\(url.lastPathComponent) is not a .t64 tape",
+                        "The file has no T64 header or contains no program.")
             return
         }
         tapeURL = url
@@ -288,8 +292,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     /// After SAVE: write the image back to its file, report errors
     func writeBackDisk() {
         switch c64host_disk_event(host) {
-        case -1: showMessage("Diskette voll", "Das Programm wurde nicht gespeichert.")
-        case -2: showMessage("Ungültiger Dateiname", "Der Name darf nicht leer sein und kein * ? : enthalten.")
+        case -1: showMessage("Disk Full", "The program was not saved.")
+        case -2: showMessage("Invalid File Name", "The name must not be empty or contain * ? :")
         default: break
         }
         var len = 0
@@ -300,7 +304,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         do {
             try data.write(to: url, options: .atomic)
         } catch {
-            showMessage("Kann \(url.lastPathComponent) nicht schreiben", error.localizedDescription)
+            showMessage("Can't write \(url.lastPathComponent)", error.localizedDescription)
         }
     }
 
@@ -329,20 +333,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
 
     @objc func openDocument(_ sender: Any?) {
         let panel = NSOpenPanel()
-        panel.message = "Programm (.prg), Diskette (.d64), Band (.t64) oder Spielstand öffnen und starten"
+        panel.message = "Open and start a program (.prg), disk (.d64), tape (.t64) or save game"
         if panel.runModal() == .OK, let url = panel.url { openFile(url) }
     }
 
     @objc func insertDiskMenu(_ sender: Any?) {
         let panel = NSOpenPanel()
-        panel.message = "Diskette (.d64) einlegen, ohne zu starten"
+        panel.message = "Insert a disk (.d64) without starting it"
         if panel.runModal() == .OK, let url = panel.url { insertDisk(url, autostart: false) }
     }
 
     @objc func newDisk(_ sender: Any?) {
         let panel = NSSavePanel()
-        panel.nameFieldStringValue = "Neue Diskette.d64"
-        panel.message = "Leere Diskette anlegen (SAVE \"NAME\",8 speichert darauf)"
+        panel.nameFieldStringValue = "New Disk.d64"
+        panel.message = "New blank disk (SAVE \"NAME\",8 saves onto it)"
         guard panel.runModal() == .OK, let url = panel.url else { return }
         writeBackDisk()
         let name = url.deletingPathExtension().lastPathComponent.uppercased()
@@ -366,12 +370,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
 
     private var quickSaveURL: URL {
         try? FileManager.default.createDirectory(at: AppDelegate.supportDir, withIntermediateDirectories: true)
-        return AppDelegate.supportDir.appendingPathComponent("Schnellspeicher.c64snap")
+        return AppDelegate.supportDir.appendingPathComponent("Quicksave.c64snap")
     }
 
-    /// Save games: ~/Library/Application Support/moepC64/Spielstände
+    /// Save games: ~/Library/Application Support/moepC64/Saves
     private var saveDir: URL {
-        let dir = AppDelegate.supportDir.appendingPathComponent("Spielstände", isDirectory: true)
+        let dir = AppDelegate.supportDir.appendingPathComponent("Saves", isDirectory: true)
         try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         return dir
     }
@@ -383,7 +387,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             try SaveGames.save(host: host, to: url, picture: picture)
             return true
         } catch {
-            showMessage("Kann den Spielstand nicht speichern", error.localizedDescription)
+            showMessage("Can't Save the Game", error.localizedDescription)
             return false
         }
     }
@@ -422,29 +426,29 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         }
         if !check.warnings.isEmpty {
             let alert = NSAlert()
-            alert.messageText = "Spielstand trotzdem laden?"
+            alert.messageText = "Load the Save Game Anyway?"
             alert.informativeText = check.warnings.joined(separator: "\n\n")
-            alert.addButton(withTitle: "Trotzdem laden")
-            alert.addButton(withTitle: "Abbrechen")
+            alert.addButton(withTitle: "Load Anyway")
+            alert.addButton(withTitle: "Cancel")
             guard alert.runModal() == .alertFirstButtonReturn else { return }
         }
         let rc = data.withUnsafeBytes { raw in
             c64host_snapshot_load(host, raw.bindMemory(to: UInt8.self).baseAddress, raw.count)
         }
         if rc == 0 {
-            note(check.note.map { "Spielstand geladen (\($0))" } ?? "Spielstand geladen")
+            note(check.note.map { "Save game loaded (\($0))" } ?? "Save game loaded")
         } else {
-            showMessage("Spielstand passt nicht", "Er stammt von einer anderen Version des Emulators.")
+            showMessage("Save Game Doesn't Fit", "It comes from a different version of the emulator.")
         }
     }
 
     @objc func quickSave(_ sender: Any?) {
-        if saveSnapshot(to: quickSaveURL, picture: false) { note("Schnell gespeichert") }
+        if saveSnapshot(to: quickSaveURL, picture: false) { note("Quick saved") }
     }
 
     @objc func quickLoad(_ sender: Any?) {
         guard FileManager.default.fileExists(atPath: quickSaveURL.path) else {
-            showMessage("Noch nichts schnell gespeichert", "Mit ⌘S speichern, mit ⌘L laden.")
+            showMessage("Nothing quick saved yet", "Save with ⌘S, load with ⌘L.")
             return
         }
         loadSnapshot(from: quickSaveURL)
@@ -457,7 +461,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         if t.hasPrefix("\(appName) – "), let file = t.dropFirst(appName.count + 3).split(separator: " ").first {
             return (String(file) as NSString).deletingPathExtension
         }
-        return "Spielstand"
+        return "Saved game"
     }
 
     @objc func saveGame(_ sender: Any?) {
@@ -465,9 +469,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         panel.directoryURL = saveDir
         panel.nameFieldStringValue = SaveGames.fileName(saveName) + ".c64snap"
         panel.allowedContentTypes = [AppDelegate.snapshotType]
-        panel.message = "Spiel speichern (der ganze Rechner, mit einem Bild des Bildschirms)"
+        panel.message = "Save game (the whole machine, with a picture of the screen)"
         if panel.runModal() == .OK, let url = panel.url, saveSnapshot(to: url, picture: true) {
-            note("Gespeichert: \(url.deletingPathExtension().lastPathComponent)")
+            note("Saved: \(url.deletingPathExtension().lastPathComponent)")
         }
     }
 
@@ -475,7 +479,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         let panel = NSOpenPanel()
         panel.directoryURL = saveDir
         panel.allowedContentTypes = [AppDelegate.snapshotType]
-        panel.message = "Spiel laden"
+        panel.message = "Load Game"
         if panel.runModal() == .OK, let url = panel.url { loadSnapshot(from: url) }
     }
 
@@ -490,7 +494,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         view.releaseAll()
         joystick.keyboardEnabled.toggle()
         sender.state = joystick.keyboardEnabled ? .on : .off
-        note(joystick.keyboardEnabled ? "Joystick: \(view.joyKeys.title)" : "Tasten wieder für den C64")
+        note(joystick.keyboardEnabled ? "Joystick: \(view.joyKeys.title)" : "Keys back to the C64")
     }
 
     /// Keymap for the joystick: one of the presets (tag 0-2) or an own one (tag 3)
@@ -512,7 +516,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         view.joyKeys = map
         map.save()
         updateKeymapItems()
-        note("Joystick-Tasten: \(map.title)")
+        note("Joystick keys: \(map.title)")
     }
 
     private func updateKeymapItems() {
@@ -521,7 +525,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             let custom = item.tag >= JoystickKeymap.presets.count
             item.state = (custom ? current.preset == "custom"
                                  : JoystickKeymap.presets[item.tag].preset == current.preset) ? .on : .off
-            if custom { item.title = current.preset == "custom" ? current.title + " …" : "Eigene Tasten festlegen …" }
+            if custom { item.title = current.preset == "custom" ? current.title + " …" : "Set Custom Keys …" }
         }
     }
 
@@ -538,9 +542,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     @objc func toggleTrueDrive(_ sender: NSMenuItem) {
         let on = sender.state != .on
         if c64host_set_true_drive(host, on ? 1 : 0) != 0 {
-            showMessage("1541-ROM fehlt",
-                        "Für die echte 1541 brauchst du das DOS-ROM des Laufwerks (16 KB, z. B. "
-                        + "1541.rom oder dos1541) im ROM-Ordner:\n\(romDirUsed)")
+            showMessage("1541 ROM Missing",
+                        "The real 1541 needs the DOS ROM of the drive (16 KB, e.g. "
+                        + "1541.rom or dos1541) in the ROM folder:\n\(romDirUsed)")
             return
         }
         sender.state = on ? .on : .off
@@ -621,42 +625,42 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             return i
         }
         submenu(appName, [
-            item("Über \(appName)", #selector(NSApplication.orderFrontStandardAboutPanel(_:)), ""),
+            item("About \(appName)", #selector(NSApplication.orderFrontStandardAboutPanel(_:)), ""),
             .separator(),
-            item("\(appName) ausblenden", #selector(NSApplication.hide(_:)), "h"),
-            item("\(appName) beenden", #selector(NSApplication.terminate(_:)), "q"),
+            item("Hide \(appName)", #selector(NSApplication.hide(_:)), "h"),
+            item("Quit \(appName)", #selector(NSApplication.terminate(_:)), "q"),
         ])
-        submenu("Ablage", [
-            item("Öffnen und starten …", #selector(openDocument(_:)), "o"),
-            item("Diskette einlegen …", #selector(insertDiskMenu(_:)), "d"),
-            item("Leere Diskette anlegen …", #selector(newDisk(_:)), "n"),
-            item("Diskette auswerfen", #selector(ejectDisk(_:)), "e"),
+        submenu("File", [
+            item("Open and Start …", #selector(openDocument(_:)), "o"),
+            item("Insert Disk …", #selector(insertDiskMenu(_:)), "d"),
+            item("New Blank Disk …", #selector(newDisk(_:)), "n"),
+            item("Eject Disk", #selector(ejectDisk(_:)), "e"),
             .separator(),
-            item("Nächstes Lied (.sid)", #selector(nextSong(_:)), "]"),
-            item("Voriges Lied (.sid)", #selector(previousSong(_:)), "["),
+            item("Next Tune (.sid)", #selector(nextSong(_:)), "]"),
+            item("Previous Tune (.sid)", #selector(previousSong(_:)), "["),
             .separator(),
-            item("Spiel speichern …", #selector(saveGame(_:)), "s", [.command, .shift]),
-            item("Spiel laden …", #selector(loadGame(_:)), "l", [.command, .shift]),
-            item("Schnell speichern", #selector(quickSave(_:)), "s"),
-            item("Schnell laden", #selector(quickLoad(_:)), "l"),
+            item("Save Game …", #selector(saveGame(_:)), "s", [.command, .shift]),
+            item("Load Game …", #selector(loadGame(_:)), "l", [.command, .shift]),
+            item("Quick Save", #selector(quickSave(_:)), "s"),
+            item("Quick Load", #selector(quickLoad(_:)), "l"),
             .separator(),
-            item("Fenster schließen", #selector(NSWindow.performClose(_:)), "w"),
+            item("Close Window", #selector(NSWindow.performClose(_:)), "w"),
         ])
-        submenu("Bearbeiten", [
-            item("Einsetzen (tippen)", #selector(C64View.paste(_:)), "v"),
+        submenu("Edit", [
+            item("Paste (Typed)", #selector(C64View.paste(_:)), "v"),
         ])
         let model = UserDefaults.standard.integer(forKey: "sidModel") == Int(SID_8580) ? SID_8580 : SID_6581
         c64host_sid_model(host, Int32(model))
-        sidItems = [item("SID 6581 (alter C64)", #selector(sidModel(_:)), "", tag: Int(SID_6581)),
+        sidItems = [item("SID 6581 (Old C64)", #selector(sidModel(_:)), "", tag: Int(SID_6581)),
                     item("SID 8580 (C64C)", #selector(sidModel(_:)), "", tag: Int(SID_8580))]
         sidItems.forEach { $0.state = $0.tag == model ? .on : .off }
         driveItem = item("Real 1541 floppy (original speed)", #selector(toggleTrueDrive(_:)), "")
-        submenu("Maschine", [
+        submenu("Machine", [
             item("RESTORE", #selector(restore(_:)), "r"),
             item("RUN/STOP + RESTORE", #selector(stopRestore(_:)), "."),
             .separator(),
-            item("Reset-Taster (Speicher bleibt)", #selector(resetButton(_:)), "r", [.command, .option]),
-            item("Reset (Aus und Ein)", #selector(reset(_:)), "r", [.command, .shift]),
+            item("Reset Button (Memory Kept)", #selector(resetButton(_:)), "r", [.command, .option]),
+            item("Reset (Power Cycle)", #selector(reset(_:)), "r", [.command, .shift]),
             .separator(),
         ] + sidItems + [
             .separator(),
@@ -666,20 +670,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
                      item("Port 2", #selector(joystickPort(_:)), "2", tag: 2)]
         portItems[1].state = .on
         keymapItems = JoystickKeymap.presets.enumerated().map { n, map in
-            item("Tasten: \(map.title)", #selector(chooseKeymap(_:)), "", tag: n)
-        } + [item("Eigene Tasten festlegen …", #selector(chooseKeymap(_:)), "", tag: JoystickKeymap.presets.count)]
+            item("Keys: \(map.title)", #selector(chooseKeymap(_:)), "", tag: n)
+        } + [item("Set Custom Keys …", #selector(chooseKeymap(_:)), "", tag: JoystickKeymap.presets.count)]
         updateKeymapItems()
         submenu("Joystick", portItems + [
             .separator(),
-            item("Tastatur als Joystick", #selector(toggleKeyJoystick(_:)), "j"),
+            item("Keyboard as Joystick", #selector(toggleKeyJoystick(_:)), "j"),
         ] + keymapItems)
         filterItems = ScreenFilter.allCases.map {
-            item("Bildfilter: \($0.title)", #selector(screenFilter(_:)), "", tag: $0.rawValue)
+            item("Screen Filter: \($0.title)", #selector(screenFilter(_:)), "", tag: $0.rawValue)
         }
         filterItems.forEach { $0.state = $0.tag == ScreenFilter.saved.rawValue ? .on : .off }
-        submenu("Fenster", [
-            item("Im Dock ablegen", #selector(NSWindow.performMiniaturize(_:)), "m"),
-            item("Vollbild", #selector(NSWindow.toggleFullScreen(_:)), "f", [.command, .control]),
+        submenu("Window", [
+            item("Minimize", #selector(NSWindow.performMiniaturize(_:)), "m"),
+            item("Full Screen", #selector(NSWindow.toggleFullScreen(_:)), "f", [.command, .control]),
             .separator(),
         ] + filterItems)
         NSApp.mainMenu = bar

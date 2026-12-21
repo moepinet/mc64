@@ -12,7 +12,7 @@ struct SaveGameList: View {
         NavigationStack {
             List {
                 if games.isEmpty {
-                    Text("Noch keine Spielstände. „Spiel speichern …“ im Menü legt einen an.")
+                    Text("No save games yet. “Save Game …” in the menu creates one.")
                         .foregroundStyle(.secondary)
                 }
                 ForEach(games) { game in
@@ -31,11 +31,11 @@ struct SaveGameList: View {
                     games = emu.savedGames()
                 }
             }
-            .navigationTitle("Spiel laden")
+            .navigationTitle("Load Game")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
-                    Button("Fertig") { dismiss() }
+                    Button("Done") { dismiss() }
                 }
             }
         }

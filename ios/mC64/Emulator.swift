@@ -3,9 +3,10 @@
 // emulation itself is driven by the audio callback (EmulatorAudio).
 //
 // Storage in the app's Documents folder (in the Files app under
-// "On My iPhone › C64"): roms/ (own ROM files, never in the app),
-// Disketten/ (copies of opened .d64 files, SAVE writes into them),
-// Spielstände/ (save games with a picture each), Schnellspeicher.c64snap.
+// "On My iPhone › moepC64"): roms/ (own ROM files, never in the app),
+// Disks/ (copies of opened .d64 files, SAVE writes into them), Tapes/,
+// Games/, Saves/ (save games with a picture each), Quicksave.c64snap.
+// Before 1.02 these folders had German names; they are moved on start.
 
 import SwiftUI
 import UIKit
@@ -67,8 +68,8 @@ final class Emulator: ObservableObject {
                 settingDrive = true
                 trueDrive = false
                 settingDrive = false
-                alert("1541-ROM fehlt", "Für die echte 1541 brauchst du das DOS-ROM des Laufwerks "
-                      + "(16 KB, z. B. 1541.rom oder dos1541). Wähle es mit „ROM-Dateien neu wählen …“.")
+                alert("1541 ROM Missing", "The real 1541 needs the DOS ROM of the drive "
+                      + "(16 KB, e.g. 1541.rom or dos1541). Choose it with “Change ROM Files …”.")
                 return
             }
             UserDefaults.standard.set(trueDrive, forKey: "trueDrive")
@@ -107,11 +108,11 @@ final class Emulator: ObservableObject {
 
     static let documents = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
     static let romDir = documents.appendingPathComponent("roms", isDirectory: true)
-    static let diskDir = documents.appendingPathComponent("Disketten", isDirectory: true)
-    static let quickSave = documents.appendingPathComponent("Schnellspeicher.c64snap")
-    static let saveDir = documents.appendingPathComponent("Spielstände", isDirectory: true)
-    static let gameDir = documents.appendingPathComponent("Spiele", isDirectory: true)
-    static let tapeDir = documents.appendingPathComponent("Bänder", isDirectory: true)
+    static let diskDir = documents.appendingPathComponent("Disks", isDirectory: true)
+    static let quickSave = documents.appendingPathComponent("Quicksave.c64snap")
+    static let saveDir = documents.appendingPathComponent("Saves", isDirectory: true)
+    static let gameDir = documents.appendingPathComponent("Games", isDirectory: true)
+    static let tapeDir = documents.appendingPathComponent("Tapes", isDirectory: true)
     /// Files the C64 starts from the game list
     static let gameTypes: Set<String> = ["d64", "t64", "prg", "sid"]
 
@@ -129,6 +130,11 @@ final class Emulator: ObservableObject {
         audio = EmulatorAudio(host: host)
         joystick = JoystickInput(host: host)
         c64host_sid_model(host, sidModel)
+        for (old, new) in [("Disketten", Emulator.diskDir), ("Spielstände", Emulator.saveDir),
+                           ("Spiele", Emulator.gameDir), ("Bänder", Emulator.tapeDir),
+                           ("Schnellspeicher.c64snap", Emulator.quickSave)] {
+            LegacyNames.migrate(Emulator.documents.appendingPathComponent(old), to: new)
+        }
         for dir in [Emulator.romDir, Emulator.diskDir, Emulator.saveDir, Emulator.gameDir, Emulator.tapeDir] {
             try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         }
@@ -228,7 +234,7 @@ final class Emulator: ObservableObject {
         loadROMs()
         if !romsLoaded {
             let missing = romStatus.filter { !$0.ok }.map(\.title).joined(separator: ", ")
-            alert("ROMs noch unvollständig", missing.isEmpty ? romError : "Es fehlt noch: \(missing)")
+            alert("ROMs Incomplete", missing.isEmpty ? romError : "Still missing: \(missing)")
         }
     }
 
@@ -251,14 +257,14 @@ final class Emulator: ObservableObject {
         libraryFolder?.stopAccessingSecurityScopedResource()
         _ = url.startAccessingSecurityScopedResource()
         guard let data = try? url.bookmarkData() else {
-            alert("Kann mir den Ordner \(url.lastPathComponent) nicht merken")
+            alert("Can't remember the folder \(url.lastPathComponent)")
             return
         }
         UserDefaults.standard.set(data, forKey: "libraryBookmark")
         libraryFolder = url
         let wasLoaded = romsLoaded
         loadROMs()
-        if !wasLoaded && romsLoaded { flash("ROMs aus \(url.lastPathComponent) übernommen") }
+        if !wasLoaded && romsLoaded { flash("ROMs taken from \(url.lastPathComponent)") }
     }
 
     /// Files in a folder and, up to depth, in its subfolders; iCloud items
@@ -301,21 +307,21 @@ final class Emulator: ObservableObject {
         let games: [URL]
     }
 
-    /// Games for the list: on the iPhone (Documents, Spiele/), in the chosen
-    /// folder and the disks the app keeps (Disketten/)
+    /// Games for the list: on the iPhone (Documents, Games/), in the chosen
+    /// folder and the disks the app keeps (Disks/)
     func games() -> [GameSection] {
         func list(_ dir: URL, depth: Int) -> [URL] {
             Emulator.files(in: dir, depth: depth)
                 .filter { Emulator.gameTypes.contains($0.pathExtension.lowercased()) }
                 .sorted { $0.lastPathComponent.localizedStandardCompare($1.lastPathComponent) == .orderedAscending }
         }
-        var sections = [GameSection(id: "phone", title: "Auf dem iPhone",
+        var sections = [GameSection(id: "phone", title: "On This iPhone",
                                     games: list(Emulator.documents, depth: 1) + list(Emulator.gameDir, depth: 2))]
         if let f = libraryFolder {
             sections.append(GameSection(id: "folder", title: f.lastPathComponent, games: list(f, depth: 2)))
         }
-        sections.append(GameSection(id: "disks", title: "Disketten", games: list(Emulator.diskDir, depth: 1)))
-        sections.append(GameSection(id: "tapes", title: "Bänder", games: list(Emulator.tapeDir, depth: 1)))
+        sections.append(GameSection(id: "disks", title: "Disks", games: list(Emulator.diskDir, depth: 1)))
+        sections.append(GameSection(id: "tapes", title: "Tapes", games: list(Emulator.tapeDir, depth: 1)))
         return sections
     }
 
@@ -327,7 +333,7 @@ final class Emulator: ObservableObject {
         let access = url.startAccessingSecurityScopedResource()
         defer { if access { url.stopAccessingSecurityScopedResource() } }
         guard let data = Emulator.read(url) else {
-            alert("Kann \(url.lastPathComponent) nicht lesen")
+            alert("Can't read \(url.lastPathComponent)")
             return
         }
         // autostart waits for READY.: if a game is running, switch off and on first
@@ -341,7 +347,7 @@ final class Emulator: ObservableObject {
             let rc = data.withUnsafeBytes { raw in
                 c64host_load_prg(host, raw.bindMemory(to: UInt8.self).baseAddress, raw.count, 1)
             }
-            if rc == 0 { title = url.lastPathComponent } else { alert("\(url.lastPathComponent) ist zu kurz") }
+            if rc == 0 { title = url.lastPathComponent } else { alert("\(url.lastPathComponent) is too short") }
         case "d64":
             writeBackDisk()
             let rc = data.withUnsafeBytes { raw in
@@ -349,8 +355,8 @@ final class Emulator: ObservableObject {
                                     autostart ? 1 : 0)
             }
             guard rc == 0 else {
-                alert("\(url.lastPathComponent) ist kein .d64-Abbild",
-                      "Erwartet werden 174 848 Byte (35 Spuren) oder 196 608 Byte (40 Spuren).")
+                alert("\(url.lastPathComponent) is not a .d64 image",
+                      "Expected are 174,848 bytes (35 tracks) or 196,608 bytes (40 tracks).")
                 return
             }
             diskURL = localCopy(of: url, data: data, in: Emulator.diskDir)
@@ -361,8 +367,8 @@ final class Emulator: ObservableObject {
                                     autostart ? 1 : 0)
             }
             guard rc == 0 else {
-                alert("\(url.lastPathComponent) ist kein .t64-Band",
-                      "Die Datei hat keinen T64-Kopf oder enthält kein Programm.")
+                alert("\(url.lastPathComponent) is not a .t64 tape",
+                      "The file has no T64 header or contains no program.")
                 return
             }
             _ = localCopy(of: url, data: data, in: Emulator.tapeDir)      // found again for save games
@@ -371,19 +377,19 @@ final class Emulator: ObservableObject {
             loadChecked(data)
         case "sid":
             guard let t = SidTune(data: data) else {
-                alert("\(url.lastPathComponent) ist keine abspielbare SID-Datei")
+                alert("\(url.lastPathComponent) is not a playable SID file")
                 return
             }
             t.play(on: host)
             tune = t
             title = t.title
         default:
-            alert("Unbekannte Datei", "Der C64 öffnet .prg, .d64, .t64, .sid und Spielstände (.c64snap).")
+            alert("Unknown File", "The C64 opens .prg, .d64, .t64, .sid and save games (.c64snap).")
         }
     }
 
-    /// Disks and tapes from outside are copied into the app (Disketten/,
-    /// Bänder/): SAVE ends up there, and save games find them again
+    /// Disks and tapes from outside are copied into the app (Disks/,
+    /// Tapes/): SAVE ends up there, and save games find them again
     private func localCopy(of url: URL, data: Data, in dir: URL) -> URL {
         let docs = Emulator.documents.resolvingSymlinksInPath().path
         if url.resolvingSymlinksInPath().path.hasPrefix(docs) { return url }
@@ -408,8 +414,8 @@ final class Emulator: ObservableObject {
     /// After SAVE write the image back to its file, report errors
     func writeBackDisk() {
         switch c64host_disk_event(host) {
-        case -1: alert("Diskette voll", "Das Programm wurde nicht gespeichert.")
-        case -2: alert("Ungültiger Dateiname", "Der Name darf nicht leer sein und kein * ? : enthalten.")
+        case -1: alert("Disk Full", "The program was not saved.")
+        case -2: alert("Invalid File Name", "The name must not be empty or contain * ? :")
         default: break
         }
         var len = 0
@@ -420,13 +426,13 @@ final class Emulator: ObservableObject {
         do {
             try data.write(to: url, options: .atomic)
         } catch {
-            alert("Kann \(url.lastPathComponent) nicht schreiben", error.localizedDescription)
+            alert("Can't write \(url.lastPathComponent)", error.localizedDescription)
         }
     }
 
     func newDisk(named raw: String) {
         let name = raw.uppercased().filter { $0.isASCII && ($0.isLetter || $0.isNumber || " -.".contains($0)) }
-        let label = name.isEmpty ? "NEU" : String(name.prefix(16))
+        let label = name.isEmpty ? "NEW" : String(name.prefix(16))
         writeBackDisk()
         var url = Emulator.diskDir.appendingPathComponent("\(label).d64")
         var n = 2
@@ -438,7 +444,7 @@ final class Emulator: ObservableObject {
         diskURL = url
         writeBackDisk()
         updateTitle(url.lastPathComponent)
-        flash("Leere Diskette eingelegt")
+        flash("Blank disk inserted")
     }
 
     func ejectDisk() {
@@ -453,38 +459,38 @@ final class Emulator: ObservableObject {
     func quickSave() {
         do {
             try SaveGames.save(host: host, to: Emulator.quickSave, picture: false)
-            flash("Schnell gespeichert")
+            flash("Quick saved")
         } catch {
-            alert("Kann den Spielstand nicht speichern", error.localizedDescription)
+            alert("Can't Save the Game", error.localizedDescription)
         }
     }
 
     func quickLoad() {
         guard let data = try? Data(contentsOf: Emulator.quickSave) else {
-            alert("Noch nichts schnell gespeichert", "Erst „Schnell speichern“ wählen.")
+            alert("Nothing quick saved yet", "Choose “Quick Save” first.")
             return
         }
         loadChecked(data)
     }
 
-    /// Suggested name for "Spiel speichern": song, disk file or program
+    /// Suggested name for "Save Game": song, disk file or program
     var saveName: String {
         if let t = tune { return t.title }
         if let d = diskURL { return d.deletingPathExtension().lastPathComponent }
         if let file = title.split(separator: " ").first, !title.isEmpty {
             return (String(file) as NSString).deletingPathExtension
         }
-        return "Spielstand"
+        return "Saved game"
     }
 
-    /// Save game with name and screen picture in Spielstände/
+    /// Save game with name and screen picture in Saves/
     func saveGame(named name: String) {
         let url = SaveGames.newURL(for: name, in: Emulator.saveDir)
         do {
             try SaveGames.save(host: host, to: url, picture: true)
-            flash("Gespeichert: \(url.deletingPathExtension().lastPathComponent)")
+            flash("Saved: \(url.deletingPathExtension().lastPathComponent)")
         } catch {
-            alert("Kann den Spielstand nicht speichern", error.localizedDescription)
+            alert("Can't Save the Game", error.localizedDescription)
         }
     }
 
@@ -494,7 +500,7 @@ final class Emulator: ObservableObject {
 
     func loadGame(_ game: SaveGame) {
         guard let data = try? Data(contentsOf: game.url) else {
-            alert("Kann \(game.name) nicht lesen")
+            alert("Can't read \(game.name)")
             return
         }
         loadChecked(data)
@@ -505,7 +511,7 @@ final class Emulator: ObservableObject {
     }
 
     /// Check before loading: refuse unloadable snapshots, insert a missing
-    /// disk if it is among Disketten/ and a missing tape if it is on the
+    /// disk if it is among Disks/ and a missing tape if it is on the
     /// iPhone or in the chosen folder, ask before loading despite warnings
     func loadChecked(_ data: Data) {
         var check = SnapshotCheck(host: host, data: data)
@@ -535,9 +541,9 @@ final class Emulator: ObservableObject {
         if check.warnings.isEmpty {
             load()
         } else {
-            confirmation = Confirmation(title: "Spielstand trotzdem laden?",
+            confirmation = Confirmation(title: "Load the Save Game Anyway?",
                                         text: check.warnings.joined(separator: "\n\n"),
-                                        button: "Trotzdem laden", action: load)
+                                        button: "Load Anyway", action: load)
         }
     }
 
@@ -550,9 +556,9 @@ final class Emulator: ObservableObject {
             settingDrive = true                 // a snapshot may switch the real 1541 on
             trueDrive = c64host_true_drive(host) != 0
             settingDrive = false
-            flash(note.map { "Spielstand geladen (\($0))" } ?? "Spielstand geladen")
+            flash(note.map { "Save game loaded (\($0))" } ?? "Save game loaded")
         } else {
-            alert("Spielstand passt nicht", "Er stammt von einer anderen Version des Emulators.")
+            alert("Save Game Doesn't Fit", "It comes from a different version of the emulator.")
         }
     }
 
@@ -662,6 +668,6 @@ struct RomStatus: Identifiable {
         }
         return [RomStatus(id: "basic.rom", title: "BASIC", ok: ok("basic.rom", 8192)),
                 RomStatus(id: "kernal.rom", title: "KERNAL", ok: ok("kernal.rom", 8192)),
-                RomStatus(id: "chargen.rom", title: "Zeichensatz (CHARGEN)", ok: ok("chargen.rom", 4096))]
+                RomStatus(id: "chargen.rom", title: "Character set (CHARGEN)", ok: ok("chargen.rom", 4096))]
     }
 }
