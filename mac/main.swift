@@ -1,7 +1,7 @@
-// main.swift – the C64 in a macOS window.
+// main.swift – the C64 in a macOS window (app moepC64).
 //
-//   open build/C64.app
-//   build/C64.app/Contents/MacOS/C64 [-r romdir] [-d disk.d64] [-p file.prg] [--selftest image.png]
+//   open build/moepC64.app
+//   build/moepC64.app/Contents/MacOS/moepC64 [-r romdir] [-d disk.d64] [-p file.prg] [--selftest image.png]
 //     [--filters prefix]   (with --selftest: also one picture per screen filter, 3x size)
 //
 // ROMs: -r, else the last chosen folder, else roms/ in the project
@@ -68,7 +68,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         window = NSWindow(contentRect: view.frame,
                           styleMask: [.titled, .closable, .miniaturizable, .resizable],
                           backing: .buffered, defer: false)
-        window.title = "C64"
+        window.title = appName
         window.contentView = view
         window.contentAspectRatio = size
         window.contentMinSize = NSSize(width: C64View.width, height: C64View.height)
@@ -169,7 +169,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         t.song = t.info.start_song > 0 ? Int(t.info.start_song) : 1
         t.play(on: host)
         tune = t
-        window?.title = "C64 – \(t.title)"
+        window?.title = "\(appName) – \(t.title)"
         NSDocumentController.shared.noteNewRecentDocumentURL(url)
     }
 
@@ -181,7 +181,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         t.song = (t.song - 1 + delta + t.songs) % t.songs + 1
         t.play(on: host)
         tune = t
-        window?.title = "C64 – \(t.title)"
+        window?.title = "\(appName) – \(t.title)"
     }
 
     @objc func nextSong(_ sender: Any?) { switchSong(1) }
@@ -217,7 +217,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             showMessage("Kann \(url.lastPathComponent) nicht laden", "Die Datei ist leer oder zu kurz.")
             return
         }
-        window?.title = "C64 – \(url.lastPathComponent)"
+        window?.title = "\(appName) – \(url.lastPathComponent)"
         NSDocumentController.shared.noteNewRecentDocumentURL(url)
     }
 
@@ -241,7 +241,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     private func updateTitle(_ file: String) {
         var buf = [CChar](repeating: 0, count: 20)
         let disk = c64host_disk_name(host, &buf, buf.count) != 0 ? String(cString: buf) : ""
-        window?.title = disk.isEmpty ? "C64 – \(file)" : "C64 – \(file) („\(disk)“)"
+        window?.title = disk.isEmpty ? "\(appName) – \(file)" : "\(appName) – \(file) („\(disk)“)"
     }
 
     /// After SAVE: write the image back to its file, report errors
@@ -313,19 +313,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         writeBackDisk()
         c64host_eject_disk(host)
         diskURL = nil
-        window?.title = "C64"
+        window?.title = appName
     }
 
     private static let supportDir = FileManager.default.urls(for: .applicationSupportDirectory,
                                                               in: .userDomainMask)[0]
-        .appendingPathComponent("C64")
+        .appendingPathComponent(appName)
 
     private var quickSaveURL: URL {
         try? FileManager.default.createDirectory(at: AppDelegate.supportDir, withIntermediateDirectories: true)
         return AppDelegate.supportDir.appendingPathComponent("Schnellspeicher.c64snap")
     }
 
-    /// Save games: ~/Library/Application Support/C64/Spielstände
+    /// Save games: ~/Library/Application Support/moepC64/Spielstände
     private var saveDir: URL {
         let dir = AppDelegate.supportDir.appendingPathComponent("Spielstände", isDirectory: true)
         try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
@@ -399,7 +399,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     private var saveName: String {
         if let d = diskURL { return d.deletingPathExtension().lastPathComponent }
         let t = window?.title ?? ""
-        if t.hasPrefix("C64 – "), let file = t.dropFirst(6).split(separator: " ").first {
+        if t.hasPrefix("\(appName) – "), let file = t.dropFirst(appName.count + 3).split(separator: " ").first {
             return (String(file) as NSString).deletingPathExtension
         }
         return "Spielstand"
@@ -478,7 +478,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     @objc func reset(_ sender: Any?) {
         tune = nil
         c64host_reset(host)
-        if let url = diskURL { updateTitle(url.lastPathComponent) } else { window?.title = "C64" }
+        if let url = diskURL { updateTitle(url.lastPathComponent) } else { window?.title = appName }
     }
 
     // ---------- Menu bar ----------
@@ -499,11 +499,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             i.tag = tag
             return i
         }
-        submenu("C64", [
-            item("Über C64", #selector(NSApplication.orderFrontStandardAboutPanel(_:)), ""),
+        submenu(appName, [
+            item("Über \(appName)", #selector(NSApplication.orderFrontStandardAboutPanel(_:)), ""),
             .separator(),
-            item("C64 ausblenden", #selector(NSApplication.hide(_:)), "h"),
-            item("C64 beenden", #selector(NSApplication.terminate(_:)), "q"),
+            item("\(appName) ausblenden", #selector(NSApplication.hide(_:)), "h"),
+            item("\(appName) beenden", #selector(NSApplication.terminate(_:)), "q"),
         ])
         submenu("Ablage", [
             item("Öffnen und starten …", #selector(openDocument(_:)), "o"),
@@ -681,6 +681,8 @@ final class Selftest {
     }
 }
 
+/// Name of the app in menus, window titles and the support folder
+let appName = "moepC64"
 let app = NSApplication.shared
 let delegate = AppDelegate(options: Options(CommandLine.arguments))
 app.delegate = delegate

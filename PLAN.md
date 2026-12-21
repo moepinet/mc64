@@ -1,4 +1,4 @@
-# C64 emulator for the iPhone – plan
+# mC64 (moepC64) – C64 emulator for the iPhone – plan
 
 Goal: a C64 emulator (PAL) of our own for the iPhone, free of charge and without ads.
 The core is portable C (C11) without dependencies; the app comes later in Swift/SwiftUI.
@@ -59,7 +59,7 @@ The core is portable C (C11) without dependencies; the app comes later in Swift/
   the layer for every host interface, including the later iOS app. The audio callback
   (AVAudioEngine) drives the emulation, so picture and sound stay in sync (50 frames/s).
   Keys stay pressed for at least 2 frames so the KERNAL also sees fast typing.
-  The app `build/C64.app` (Swift, AppKit, built with swiftc from the Command
+  The app `build/moepC64.app` (Swift, AppKit, built with swiftc from the Command
   Line Tools) shows the picture without smoothing, takes keyboard input by character,
   plays the sound and loads `.prg` (menu, drag onto the window). Without audio output
   a timer drives the clock. (Commit 9c3683f, together with stage 4.)
@@ -76,8 +76,8 @@ The core is portable C (C11) without dependencies; the app comes later in Swift/
   existing file of the same name (the real 1541 only with `@0:`); snapshots are
   readable only with the same program version; gamepad untested (none available).
   (Commit 2012b07.)
-- Stage 6 begun: Xcode project `ios/C64.xcodeproj` (folders are picked up
-  automatically: `ios/C64`, `core`, `shared`). Shared Swift code for Mac and iPhone
+- Stage 6 begun: Xcode project `ios/mC64.xcodeproj` (folders are picked up
+  automatically: `ios/mC64`, `core`, `shared`). Shared Swift code for Mac and iPhone
   in `shared/` (sound and clock, joystick/gamepad, picture, key mapping). App: picture without
   smoothing, on-screen keyboard (iPhone keyboard plus a bar with RUN/STOP, RESTORE,
   CLR/HOME, F keys, cursor, latching SHIFT, C= and CTRL), Bluetooth keyboard with
@@ -90,14 +90,14 @@ The core is portable C (C11) without dependencies; the app comes later in Swift/
   16 KB file BASIC+KERNAL) recognized, BASIC starts, typing via Bluetooth/Mac keyboard
   and on-screen keyboard, key bar (SHIFT + CLR/HOME), portrait and landscape.
   iPhone Duo (foldable): the fold comes as a "reserved region" (`.division`) from
-  UIKit (`ios/C64/Fold.swift`). Half open like a book: picture on the left, large
+  UIKit (`ios/mC64/Fold.swift`). Half open like a book: picture on the left, large
   keys on the right; like a laptop (rotated): the whole picture on top, below it directly under the fold
   the key bar and below that the iPhone keyboard, which opens by itself (the
   key height depends on the space down to the keyboard). Closed and fully open:
   the layout with the larger picture. Key bar in one row with 12 keys (RUN/STOP,
   F1–F8 as a menu, SHIFT, C=, CTRL, CLR/HOME, cursor, joystick toggle, app menu);
   RESTORE and "Tastatur zeigen" (show keyboard) in the app menu, tapping the picture opens the keyboard.
-  On-screen joystick (`ios/C64/JoystickPad.swift`): stick with 8 directions, two
+  On-screen joystick (`ios/mC64/JoystickPad.swift`): stick with 8 directions, two
   gray fire buttons on top of each other (bottom FEUER (fire), top smaller DAUER for autofire, about
   8 times per second), in between SPACE, RETURN, F1–F8, RUN/STOP; stick and buttons
   each centered in their side; key bar and joystick at the bottom across the full width
@@ -158,7 +158,7 @@ The core is portable C (C11) without dependencies; the app comes later in Swift/
 - `shared/` – Swift for Mac and iPhone: `Audio.swift` (sound, clock), `Joystick.swift`,
   `Frame.swift` (picture), `KeyMap.swift` (character -> C64 key), `SidTune.swift`.
 - `mac/` – macOS window (`main.swift`, `C64View.swift`).
-- `ios/` – iOS app: `C64.xcodeproj`, `C64/` (`C64App.swift`, `Emulator.swift`,
+- `ios/` – iOS app: `mC64.xcodeproj`, `mC64/` (`C64App.swift`, `Emulator.swift`,
   `ScreenView.swift`, `KeyBar.swift`, `Fold.swift` for the iPhone Duo).
 - `tools/c64cli.c` – command-line program; `tools/png.c` – PNG without libraries.
 - `tests/` – our own tests; `tests/ext/` – third-party test files (not in the repo).
@@ -167,8 +167,8 @@ The core is portable C (C11) without dependencies; the app comes later in Swift/
 
     make                                # builds build/c64cli and the tests
     make test                           # CPU, Dormann (tests/ext/), CIA, VIC, SID, d64, host layer, BASIC
-    make mac                            # builds build/C64.app (macOS window)
-    open build/C64.app                  # starts the C64 in a window
+    make mac                            # builds build/moepC64.app (macOS window)
+    open build/moepC64.app              # starts the C64 in a window
     make mactest                        # window self-test: type, load/save disk, build/fenster*.png
     make ios                            # build the iOS app for the simulator (build/ios)
     make ios-device                     # build the iOS app for the iPhone (unsigned)

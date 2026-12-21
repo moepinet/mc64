@@ -17,10 +17,10 @@
 			<string>Alternate</string>
 			<key>LSItemContentTypes</key>
 			<array>
-				<string>local.c64ios.d64</string>
-				<string>local.c64ios.prg</string>
-				<string>local.c64ios.snapshot</string>
-				<string>local.c64ios.sid</string>
+				<string>local.mc64.d64</string>
+				<string>local.mc64.prg</string>
+				<string>local.mc64.snapshot</string>
+				<string>local.mc64.sid</string>
 			</array>
 		</dict>
 	</array>
@@ -28,7 +28,7 @@
 	<array>
 		<dict>
 			<key>UTTypeIdentifier</key>
-			<string>local.c64ios.d64</string>
+			<string>local.mc64.d64</string>
 			<key>UTTypeDescription</key>
 			<string>C64-Diskette</string>
 			<key>UTTypeConformsTo</key>
@@ -45,7 +45,7 @@
 		</dict>
 		<dict>
 			<key>UTTypeIdentifier</key>
-			<string>local.c64ios.sid</string>
+			<string>local.mc64.sid</string>
 			<key>UTTypeDescription</key>
 			<string>C64-Musik (SID)</string>
 			<key>UTTypeConformsTo</key>
@@ -62,7 +62,7 @@
 		</dict>
 		<dict>
 			<key>UTTypeIdentifier</key>
-			<string>local.c64ios.prg</string>
+			<string>local.mc64.prg</string>
 			<key>UTTypeDescription</key>
 			<string>C64-Programm</string>
 			<key>UTTypeConformsTo</key>
@@ -82,7 +82,7 @@
 	<array>
 		<dict>
 			<key>UTTypeIdentifier</key>
-			<string>local.c64ios.snapshot</string>
+			<string>local.mc64.snapshot</string>
 			<key>UTTypeDescription</key>
 			<string>C64-Spielstand</string>
 			<key>UTTypeConformsTo</key>

@@ -41,7 +41,7 @@ $(B)/test_d64: tests/test_d64.c core/d64.c core/d64.h | $(B)
 MACMIN   = 14.0
 ARCH    := $(shell uname -m)
 MACOBJ   = $(B)/mac-obj
-MACAPP   = $(B)/C64.app
+MACAPP   = $(B)/moepC64.app
 SWIFTSRC = mac/main.swift mac/C64View.swift shared/Audio.swift shared/Joystick.swift \
            shared/Frame.swift shared/KeyMap.swift shared/SidTune.swift shared/ScreenRenderer.swift \
            shared/SaveGames.swift
@@ -56,23 +56,23 @@ $(MACOBJ)/%.o: core/%.c $(HDRS)
 $(MACAPP): $(SWIFTSRC) mac/bridge.h mac/Info.plist $(MACOBJS)
 	mkdir -p $@/Contents/MacOS
 	swiftc -O -swift-version 5 -target $(ARCH)-apple-macos$(MACMIN) -Icore \
-	  -import-objc-header mac/bridge.h $(SWIFTSRC) $(MACOBJS) -o $@/Contents/MacOS/C64
+	  -import-objc-header mac/bridge.h $(SWIFTSRC) $(MACOBJS) -o $@/Contents/MacOS/moepC64
 	cp mac/Info.plist $@/Contents/Info.plist
 	codesign --force --sign - $@
 
 # briefly opens a window, types via key events and checks the output;
 # then loads from a test disk, runs, saves and checks the write-back
 mactest: mac $(B)/test_d64 $(B)/c64cli
-	$(MACAPP)/Contents/MacOS/C64 --selftest $(B)/fenster.png
+	$(MACAPP)/Contents/MacOS/moepC64 --selftest $(B)/fenster.png
 	$(B)/test_d64 $(B)/test.d64
-	$(MACAPP)/Contents/MacOS/C64 -d $(B)/test.d64 --selftest $(B)/fenster-disk.png \
+	$(MACAPP)/Contents/MacOS/moepC64 -d $(B)/test.d64 --selftest $(B)/fenster-disk.png \
 	  -t 'load"hallo",8\nrun\nsave"neu",8\n' --expect 'LOADING|HALLO VON DISKETTE|SAVING NEU'
 	$(B)/c64cli -d $(B)/test.d64 -t 'LOAD"$$",8\nLIST\n' 2>/dev/null | grep -q '"NEU"'
 	@echo "mactest: all good"
 
 # iOS app (Xcode on this Mac, even if xcode-select points to the Command Line Tools)
 XCODE    = DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer xcodebuild
-IOSFLAGS = -project ios/C64.xcodeproj -scheme C64 -derivedDataPath $(B)/ios
+IOSFLAGS = -project ios/mC64.xcodeproj -scheme mC64 -derivedDataPath $(B)/ios
 
 ios:
 	$(XCODE) $(IOSFLAGS) -sdk iphonesimulator -configuration Debug CODE_SIGNING_ALLOWED=NO build

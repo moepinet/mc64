@@ -5,11 +5,11 @@
 	<key>CFBundleDevelopmentRegion</key>
 	<string>de</string>
 	<key>CFBundleExecutable</key>
-	<string>C64</string>
+	<string>moepC64</string>
 	<key>CFBundleIdentifier</key>
-	<string>local.c64-ios.mac</string>
+	<string>local.mc64.mac</string>
 	<key>CFBundleName</key>
-	<string>C64</string>
+	<string>moepC64</string>
 	<key>CFBundlePackageType</key>
 	<string>APPL</string>
 	<key>CFBundleShortVersionString</key>
