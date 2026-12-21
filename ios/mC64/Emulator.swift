@@ -511,8 +511,8 @@ final class Emulator: ObservableObject {
     }
 
     /// Check before loading: refuse unloadable snapshots, insert a missing
-    /// disk if it is among Disks/ and a missing tape if it is on the
-    /// iPhone or in the chosen folder, ask before loading despite warnings
+    /// disk or tape if it is on the iPhone (Disks/, Tapes/, Games/, Documents)
+    /// or in the chosen folder, ask before loading despite warnings
     func loadChecked(_ data: Data) {
         var check = SnapshotCheck(host: host, data: data)
         if let r = check.refusal {
@@ -520,9 +520,11 @@ final class Emulator: ObservableObject {
             return
         }
         if check.diskMissing {
-            let disks = (try? FileManager.default.contentsOfDirectory(
-                at: Emulator.diskDir, includingPropertiesForKeys: nil)) ?? []
-            if let disk = check.findDisk(in: disks) {
+            // games started from the list stay in Games/, only disks from outside are copied to Disks/
+            var disks = Emulator.files(in: Emulator.diskDir, depth: 1) + Emulator.files(in: Emulator.gameDir, depth: 2)
+                + Emulator.files(in: Emulator.documents, depth: 1)
+            if let f = libraryFolder { disks += Emulator.files(in: f, depth: 2) }
+            if let disk = check.findDisk(in: disks, read: Emulator.read) {
                 open(disk, autostart: false)
                 check = SnapshotCheck(host: host, data: data)
             }

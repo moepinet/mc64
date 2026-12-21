@@ -92,10 +92,10 @@ struct SnapshotCheck {
     var date: Date? { info.time > 0 ? Date(timeIntervalSince1970: TimeInterval(info.time)) : nil }
 
     /// Looks for the snapshot's disk (name and ID) among the .d64 files
-    func findDisk(in candidates: [URL]) -> URL? {
+    func findDisk(in candidates: [URL], read: (URL) -> Data? = { try? Data(contentsOf: $0) }) -> URL? {
         guard info.has_disk != 0 else { return nil }
         for url in candidates where url.pathExtension.lowercased() == "d64" {
-            guard let data = try? Data(contentsOf: url) else { continue }
+            guard let data = read(url) else { continue }
             var name = [CChar](repeating: 0, count: 17), id = [CChar](repeating: 0, count: 3)
             let rc = data.withUnsafeBytes { raw in
                 c64host_disk_ident(raw.bindMemory(to: UInt8.self).baseAddress, raw.count, &name, &id)
