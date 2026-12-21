@@ -3,7 +3,8 @@
 // Single row if there is room (12 keys): RUN/STOP, F1–F8 (menu),
 // SHIFT, C=, CTRL (latch and release after the next key),
 // CLR/HOME, four cursor keys, switch to the joystick and at the end
-// the app menu. Keys can be
+// the app menu. With the joystick beside the picture, SPACE and RETURN
+// come first (14 keys). Keys can be
 // held down (cursor repeats). RESTORE and "Tastatur zeigen" (show keyboard) are
 // in the app menu; tapping the picture also opens the keyboard.
 
@@ -25,6 +26,7 @@ extension EnvironmentValues {
 struct KeyBar<Trailing: View>: View {
     @EnvironmentObject var emu: Emulator
     var twoRows = false
+    var gameKeys = false            // SPACE and RETURN first (joystick mode)
     @ViewBuilder var trailing: () -> Trailing
     @State private var width: CGFloat = 0
 
@@ -35,13 +37,19 @@ struct KeyBar<Trailing: View>: View {
     static var oneRowWidth: CGFloat { 12 * (minKeyWidth + spacing) + spacing }
 
     private var columnCount: Int {
-        twoRows || width < KeyBar.oneRowWidth ? 6 : 12
+        let keys = gameKeys ? 14 : 12
+        let oneRow = CGFloat(keys) * (KeyBar.minKeyWidth + KeyBar.spacing) + KeyBar.spacing
+        return twoRows || width < oneRow ? keys / 2 : keys
     }
 
     var body: some View {
         LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: KeyBar.spacing),
                                  count: columnCount),
                   spacing: KeyBar.spacing) {
+            if gameKeys {
+                KeyCap("SPACE", key: C64K_SPACE)
+                KeyCap("RETURN", key: C64K_RETURN)
+            }
             KeyCap("RUN\nSTOP", key: C64K_RUNSTOP)
             FunctionKeysCap()
             LatchCap(label: "SHIFT", isOn: $emu.shiftLatched)
@@ -77,6 +85,23 @@ func keyFace(_ label: String, pressed: Bool = false, highlighted: Bool = false,
         .background(RoundedRectangle(cornerRadius: 6)
             .fill(pressed ? Color.gray : highlighted ? Color.orange : Color(white: 0.28)))
         .foregroundStyle(highlighted ? .black : .white)
+}
+
+/// Small button that hides and shows the key bar (joystick in landscape)
+struct KeyBarToggle: View {
+    @EnvironmentObject var emu: Emulator
+
+    var body: some View {
+        Button { emu.keyBarHidden.toggle() } label: {
+            Image(systemName: emu.keyBarHidden ? "keyboard" : "keyboard.chevron.compact.down")
+                .font(.system(size: 17, weight: .semibold))
+                .foregroundStyle(.white)
+                .frame(width: 52, height: 38)
+                .background(RoundedRectangle(cornerRadius: 6).fill(Color(white: 0.28)))
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(emu.keyBarHidden ? "Tastenleiste zeigen" : "Tastenleiste ausblenden")
+    }
 }
 
 /// Key with press and release

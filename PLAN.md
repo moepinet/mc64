@@ -103,7 +103,12 @@ The core is portable C (C11) without dependencies; the app comes later in Swift/
   each centered in their side; key bar and joystick at the bottom across the full width
   (also below the strip with the clock and camera). Default right-handed: fire on the left, stick on the right;
   "Linkshänder (Feuer rechts)" (left-handed, fire on the right) in the menu, saved. In landscape left and right
-  of the picture, on the Duo as a laptop below the fold. Checked with PEEK(56320): fire
+  of the picture in narrow columns (at least 120 pt, 100 pt on small screens such as the closed Duo
+  turned sideways) with the key bar below, which then starts with
+  SPACE and RETURN (14 keys); where hiding the bar makes the picture larger (normal iPhones, not the
+  open Duo), a button at the top of the right column hides and shows it (saved); hidden, the picture
+  takes the full height down to the screen edge and the columns shrink. Also checked on the closed
+  Duo turned sideways. On the Duo as a laptop below the fold. Checked with PEEK(56320): fire
   15, left 27, up-left 26; autofire 20 toggles in 2 s. All postures inspected.
   Not yet on a real iPhone (needs signing with one's own Apple ID).
   SID music files (`.sid`, PSID/RSID, `core/psid.[ch]`): data into RAM (also under

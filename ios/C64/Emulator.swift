@@ -43,6 +43,10 @@ final class Emulator: ObservableObject {
         didSet { UserDefaults.standard.set(leftHanded, forKey: "leftHanded") }
     }
     var fireOnLeft: Bool { !leftHanded }
+    /// Key bar hidden (joystick in landscape on normal iPhones), stored
+    @Published var keyBarHidden = UserDefaults.standard.bool(forKey: "keyBarHidden") {
+        didSet { UserDefaults.standard.set(keyBarHidden, forKey: "keyBarHidden") }
+    }
     /// SID chip: 6581 (old C64, default) or 8580 (C64C), stored
     @Published var sidModel: Int32 = UserDefaults.standard.integer(forKey: "sidModel") == Int(SID_8580)
                                      ? Int32(SID_8580) : Int32(SID_6581) {

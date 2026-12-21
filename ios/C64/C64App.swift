@@ -98,7 +98,7 @@ struct MainView: View {
     /// key bar and iPhone keyboard (or the joystick); like a book, the picture
     /// on the left, the controls on the right. Otherwise the layout with the
     /// larger picture wins. In joystick mode in landscape: stick and fire
-    /// left and right of the picture.
+    /// in narrow columns left and right of the picture, the key bar below.
     @ViewBuilder
     private func layout(in size: CGSize, bottomInset: CGFloat) -> some View {
         let aspect = CGFloat(FrameSource.width) / CGFloat(FrameSource.height)
@@ -132,22 +132,15 @@ struct MainView: View {
                     .ignoresSafeArea(.container, edges: .trailing)
                     .frame(maxHeight: .infinity, alignment: .bottom)
             }
+        } else if joy && size.width > size.height {
+            joystickBeside(in: size, aspect: aspect, bottomInset: bottomInset)
         } else if imageBeside > imageBelow * 1.05 {
-            if joy {
-                let column = max(120, (size.width - size.height * aspect) / 2)
-                HStack(spacing: 0) {
-                    sideColumn(fire: emu.fireOnLeft, width: column, height: size.height)
-                    screenArea
-                    sideColumn(fire: !emu.fireOnLeft, width: column, height: size.height)
-                }
-            } else {
-                HStack(spacing: 0) {
-                    screenArea
-                    controls(twoRows: true)
-                        .environment(\.keyHeight, 44)
-                        .frame(width: sideWidth)
-                        .frame(maxHeight: .infinity, alignment: .bottom)
-                }
+            HStack(spacing: 0) {
+                screenArea
+                controls(twoRows: true)
+                    .environment(\.keyHeight, 44)
+                    .frame(width: sideWidth)
+                    .frame(maxHeight: .infinity, alignment: .bottom)
             }
         } else {
             // controls below; larger when there is plenty of space (portrait)
@@ -161,26 +154,52 @@ struct MainView: View {
         }
     }
 
-    /// Landscape with joystick: one side the stick (centered), the other the
-    /// keys on top and the two fire buttons centered below them
+    /// Joystick in landscape: stick and fire in narrow columns beside the
+    /// picture, the key bar below. Where hiding the bar makes the picture
+    /// larger (normal iPhones), a button at the top of the right column
+    /// hides and shows it; hidden, the picture is as large as the height allows.
     @ViewBuilder
-    private func sideColumn(fire: Bool, width: CGFloat, height: CGFloat) -> some View {
-        VStack(spacing: 8) {
-            if fire {
-                JoystickKeys(columns: 2) { menu }
-                    .environment(\.keyHeight, 34)
-                Spacer(minLength: 0)
-                FireButtons(size: min(width - 24, (height - 3 * 38 - 40) / 1.9))
-                Spacer(minLength: 0)
-            } else {
-                Spacer(minLength: 0)
-                StickView(size: min(width - 16, height * 0.6))
-                Spacer(minLength: 0)
+    private func joystickBeside(in size: CGSize, aspect: CGFloat, bottomInset: CGFloat) -> some View {
+        let keyHeight: CGFloat = size.height < 500 ? 38 : 44
+        let bar = keyHeight + 2 * KeyBar<EmptyView>.spacing
+        let minColumn: CGFloat = size.width < 700 ? 100 : 120      // small screens: larger picture
+        let canHide = (size.height - bar) * aspect < size.width - 2 * minColumn
+        let showBar = !(canHide && emu.keyBarHidden)
+        // bar hidden: the picture takes the full height down to the screen edge
+        // (behind the home indicator), the columns get what is left
+        let column = showBar ? max(minColumn, (size.width - (size.height - bar) * aspect) / 2)
+                             : max(80, (size.width - (size.height + bottomInset) * aspect) / 2)
+        VStack(spacing: 0) {
+            HStack(spacing: 0) {
+                padColumn(fire: emu.fireOnLeft, width: column)
+                screenArea
+                padColumn(fire: !emu.fireOnLeft, width: column, barToggle: canHide)
+            }
+            .ignoresSafeArea(.container, edges: showBar ? [] : .bottom)
+            if showBar {
+                KeyBar(gameKeys: true) { menu }
+                    .environment(\.keyHeight, keyHeight)
+                    .ignoresSafeArea(.container, edges: .horizontal)
             }
         }
-        .padding(8)
+    }
+
+    /// Narrow column beside the picture: only the stick or only the fire buttons,
+    /// vertically centered
+    @ViewBuilder
+    private func padColumn(fire: Bool, width: CGFloat, barToggle: Bool = false) -> some View {
+        Group {
+            if fire {
+                FireButtons(size: min(100, (width - 16) * 0.75))
+            } else {
+                StickView(size: min(150, width - 12))
+            }
+        }
         .frame(width: width)
         .frame(maxHeight: .infinity)
+        .overlay(alignment: .top) {
+            if barToggle { KeyBarToggle().padding(.top, 8) }
+        }
         .background(Color(white: 0.12))
     }
 
