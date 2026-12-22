@@ -100,6 +100,13 @@ final class Emulator: ObservableObject {
             screen?.filter = screenFilter
         }
     }
+    /// Dithered areas as mixed colors (saved)
+    @Published var mixDither = MixDither.saved {
+        didSet {
+            MixDither.saved = mixDither
+            screen?.mixDither = mixDither
+        }
+    }
     /// Joystick in landscape: picture as large as possible, stick and fire over it (saved)
     @Published var bigPicture = UserDefaults.standard.object(forKey: "bigPicture") as? Bool ?? true {
         didSet { UserDefaults.standard.set(bigPicture, forKey: "bigPicture") }

@@ -197,9 +197,24 @@ The core is portable C (C11) without dependencies; the app comes later in Swift/
   Typing fix: SHIFT changes get a frame of their own (a key released and a shifted
   one pressed in the same instant could arrive without SHIFT, "2" instead of '"').
   Screen filters (`shared/ScreenRenderer.swift`, Metal, shader compiled at runtime):
-  none (sharp pixels, default), bilinear, bicubic (Catmull-Rom), Lanczos-3. Menu
-  "Screen Filter" (iPhone) and "Window" (Mac), saved. Mac self-test `--filters prefix`
-  writes one picture per filter at 3x size.
+  none (sharp pixels, default), bilinear, bicubic (Catmull-Rom), Lanczos-3, and an own
+  pixel-art upscaler, 2 × (finer pixels) and 4 × (smooth edges), described at the top
+  of the file: whole colors only, knows double-width multicolor pixels, follows every
+  outline and draws steps as straight lines, keeps right angles and dithering. Per
+  frame faster than Lanczos (measured on the Mac at 2736 × 1938). Limits: dithered
+  dots, small holes and serifs get rounder, slopes close to 45° are slightly wavy.
+  Menu "Screen Filter" (iPhone) and "Window" (Mac), saved. Mac self-test
+  `--filters prefix` writes one picture per filter at 3x size.
+  "Tube TV (Scanlines)" looks like a tube television: PAL signal (soft brightness,
+  softer color, mean of two lines), round beam that widens with brightness (scanlines
+  that close in white), a little glow; mean brightness as in the original. In small
+  pictures (less than 3 screen pixels per line) the scanlines fade out, so there are
+  no patterns. Speed about like the 4 × upscaler. No shadow mask, no curved glass.
+  "Mix Dithered Colors" (`core/dither.c`, off by default, works with every filter):
+  finds areas where a game alternates two colors pixel by pixel and shows the real
+  mixed color there, mixed as light; the 4 × upscaler turns them into smooth
+  gradients. Letters, stripes, nets and fences stay as they are. About 1 ms per
+  frame on the Mac. Limit: sparse dots away from such an area stay dots.
   Save games (`shared/SaveGames.swift`): "Save Game …" stores the snapshot with a
   name and a picture of the screen (iPhone: Documents/Saves, list with pictures,
   swipe to delete; Mac: ~/Library/Application Support/moepC64/Saves); quick save
@@ -349,7 +364,7 @@ Keys apply by character: whatever your own keyboard produces appears on the C64
 | ⌘J                      | Arrow keys + ⌥ (fire) as joystick     |
 | ⌘1 / ⌘2                 | Joystick on port 1 / port 2           |
 | ⌃⌘F                     | Full screen                           |
-| Window › Screen Filter | screen filter (none, bilinear, bicubic, Lanczos) |
+| Window › Screen Filter | screen filter (none, bilinear, bicubic, Lanczos, upscale 2 × and 4 ×, tube TV), mix dithered colors |
 
 After SAVE the app immediately writes the changed image back to its `.d64` file.
 The quick save lives in `~/Library/Application Support/moepC64/Quicksave.c64snap`,

@@ -33,6 +33,13 @@ final class C64View: NSView {
     var filter: ScreenFilter = .saved {
         didSet { needsRedraw = true }
     }
+    /// Dithered areas as mixed colors
+    var mixDither = MixDither.saved {
+        didSet {
+            renderer?.mixDither = mixDither
+            needsRedraw = true
+        }
+    }
 
     static let width = FrameSource.width
     static let height = FrameSource.height
@@ -46,6 +53,7 @@ final class C64View: NSView {
         self.frames = FrameSource(host: host)
         self.renderer = ScreenRenderer(host: host)
         super.init(frame: frame)
+        renderer?.mixDither = mixDither
         wantsLayer = true
         layer?.backgroundColor = NSColor.black.cgColor
         if let r = renderer {

@@ -573,6 +573,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         filterItems.forEach { $0.state = $0.tag == sender.tag ? .on : .off }
     }
 
+    @objc func toggleMixDither(_ sender: NSMenuItem) {
+        view.mixDither.toggle()
+        MixDither.saved = view.mixDither
+        sender.state = view.mixDither ? .on : .off
+    }
+
     // ---------- C64 menu ----------
 
     @objc func restore(_ sender: Any?) {
@@ -681,11 +687,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             item("Screen Filter: \($0.title)", #selector(screenFilter(_:)), "", tag: $0.rawValue)
         }
         filterItems.forEach { $0.state = $0.tag == ScreenFilter.saved.rawValue ? .on : .off }
+        let mixItem = item(MixDither.title, #selector(toggleMixDither(_:)), "")
+        mixItem.state = MixDither.saved ? .on : .off
         submenu("Window", [
             item("Minimize", #selector(NSWindow.performMiniaturize(_:)), "m"),
             item("Full Screen", #selector(NSWindow.toggleFullScreen(_:)), "f", [.command, .control]),
             .separator(),
-        ] + filterItems)
+        ] + filterItems + [.separator(), mixItem])
         NSApp.mainMenu = bar
     }
 }

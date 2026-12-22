@@ -359,6 +359,7 @@ struct MainView: View {
                 Label("Screen Filter", systemImage: "camera.filters")
             }
             .pickerStyle(.menu)
+            Toggle(MixDither.title, systemImage: "checkerboard.rectangle", isOn: $emu.mixDither)
             Picker(selection: $emu.screenBorder) {
                 ForEach(ScreenBorder.allCases, id: \.self) { Text($0.title).tag($0) }
             } label: {

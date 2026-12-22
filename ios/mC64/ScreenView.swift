@@ -27,6 +27,13 @@ final class ScreenView: UIView {
     var filter: ScreenFilter = .none {
         didSet { needsRedraw = true }
     }
+    /// Dithered areas as mixed colors
+    var mixDither = false {
+        didSet {
+            renderer?.mixDither = mixDither
+            needsRedraw = true
+        }
+    }
     /// How much of the border is shown
     var border: ScreenBorder = .full {
         didSet { applyBorder() }
@@ -41,6 +48,8 @@ final class ScreenView: UIView {
         frames = FrameSource(host: emulator.host)
         renderer = ScreenRenderer(host: emulator.host)
         filter = emulator.screenFilter
+        mixDither = emulator.mixDither
+        renderer?.mixDither = mixDither
         super.init(frame: .zero)
         backgroundColor = .black
         if let r = renderer {
