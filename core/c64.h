@@ -84,7 +84,6 @@ typedef struct c64 {
 
 void c64_init(c64 *m);
 void c64_reset(c64 *m);          /* power on: RAM pattern, everything new */
-void c64_reset_button(c64 *m);   /* reset button: RAM keeps its contents */
 
 /* Loads basic, kernal, chargen from dir. Returns 0 on success; otherwise
  * err says what is missing. info receives one line per ROM (name, CRC32). */

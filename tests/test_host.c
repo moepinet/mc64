@@ -197,7 +197,7 @@ int main(void)
     };
     check(c64host_load_prg(h, prg, 2, 1) == -1, ".prg too short: rejected");
     check(c64host_load_prg(h, prg, sizeof prg, 1) == 0, ".prg accepted");
-    run(1.5, NULL);
+    run(4.0, NULL);             /* with power off and on first */
     check(on_screen("\nPRG OK"), ".prg loaded and started");
 
     /* Sound: 440 Hz square wave from BASIC */
@@ -276,9 +276,9 @@ int main(void)
     d64_save(&disk, (const uint8_t *)"START", 5, prg, sizeof prg);
     check(c64host_insert_disk(h, prg, sizeof prg, 1) == -1, "not a .d64: rejected");
     check(c64host_insert_disk(h, disk.data, disk.size, 1) == 0, ".d64 inserted");
-    d64_free(&disk);
+    d64 start = disk;                       /* once more below */
     free(img);
-    run(3.0, NULL);
+    run(5.0, NULL);                         /* with power off and on first */
     check(on_screen("LOAD\"*\",8,1") && on_screen("\nPRG OK"), "autostart: LOAD\"*\",8,1 and RUN");
 
     c64host_eject_disk(h);
@@ -286,14 +286,26 @@ int main(void)
     typed("load \"x\",8\n");
     check(on_screen("?DEVICE NOT PRESENT"), "without disk: ?DEVICE NOT PRESENT");
 
-    /* Reset button keeps the memory, power on does not */
     typed("poke 49152,42\n");
-    c64host_reset_button(h);
-    run(3.0, NULL);
-    check(on_screen("READY.") && c64host_ram(h, 0xC000) == 42, "reset button: restarts, memory stays");
     c64host_reset(h);
     run(3.0, NULL);
-    check(on_screen("READY.") && c64host_ram(h, 0xC000) != 42, "power on: memory is new");
+    check(on_screen("READY.") && c64host_ram(h, 0xC000) != 42, "reset: memory is new");
+
+    /* A start needs a clean machine: after RUN/STOP + RESTORE a game's remains
+     * can leave no memory for BASIC although READY. is on the screen */
+    typed("poke 55,0:poke 56,8:clr\n");
+    typed("dim a(9)\n");
+    check(on_screen("?OUT OF MEMORY"), "no memory left for BASIC");
+    c64host_insert_disk(h, start.data, start.size, 1);
+    run(5.0, NULL);
+    check(on_screen("\nPRG OK") && !on_screen("ERROR"), "disk started from there: memory is new");
+    typed("10 goto 10\nrun\n");
+    check(c64host_ready(h) == 0 || !on_screen("BREAK"), "a program is running");
+    c64host_load_prg(h, prg, sizeof prg, 1);
+    run(5.0, NULL);
+    check(on_screen("\nPRG OK"), ".prg started while a program is running");
+    c64host_eject_disk(h);
+    d64_free(&start);
 
     /* Tape (T64) in the datasette: autostart with LOAD and RUN, LOAD "name",1 */
     {

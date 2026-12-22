@@ -160,6 +160,28 @@ enum SaveGames {
         return cleaned.isEmpty ? "Saved game" : String(cleaned.prefix(60))
     }
 
+    /// Name offered for a new save game: the game with date and time
+    /// ("Wizball 2026-12-22 18.45"; a file name must not contain a colon)
+    static func suggestedName(for game: String, at date: Date = Date()) -> String {
+        let format = DateFormatter()
+        format.locale = Locale(identifier: "en_US_POSIX")
+        format.dateFormat = "yyyy-MM-dd HH.mm"
+        return "\(fileName(game).prefix(40)) \(format.string(from: date))"
+    }
+
+    /// The game's name without date and time
+    static func gameName(_ name: String) -> String {
+        guard let stamp = name.range(of: #" \d{4}-\d\d-\d\d \d\d\.\d\d( \d+)?$"#, options: .regularExpression)
+        else { return name }
+        return String(name[..<stamp.lowerBound])
+    }
+
+    /// The game's name from the title: "Paradroid.d64 („DISK“)" is Paradroid
+    static func gameName(title: String) -> String {
+        let file = title.components(separatedBy: " („")[0]
+        return file.isEmpty ? "Saved game" : (file as NSString).deletingPathExtension
+    }
+
     /// Unused file name in the folder (name, name 2, name 3, …)
     static func newURL(for name: String, in dir: URL) -> URL {
         let base = fileName(name)

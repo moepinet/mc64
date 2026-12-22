@@ -60,6 +60,7 @@ struct c64host {
 
     uint64_t frame, vic_frames;
     int ready_seen;
+    int used;                       /* keys, joystick or programs since power on */
 
     /* Triple buffer: the emulation writes work, the host layer reads front */
     uint8_t *work, *ready, *front;
@@ -285,7 +286,11 @@ static void frame_done(c64host *h)
     process_events(h);
     typer_frame(&h->typer, &h->m);
     h->ready_seen = screen_has_ready(&h->m);
+    if (h->nheld || h->host_shift || h->restore_down || typer_busy(&h->typer) || h->sid_playing ||
+        h->joy[0] || h->joy[1])
+        h->used = 1;
     if (h->prg && h->ready_seen) {
+        h->used = 1;
         uint16_t start, end;
         if (c64_load_prg(&h->m, h->prg, h->prg_len, &start, &end) == 0 &&
             h->prg_run && start == 0x0801)
@@ -364,16 +369,16 @@ void c64host_destroy(c64host *h)
     free(h);
 }
 
-static void reset_locked_how(c64host *h, int keep_ram)
+static void reset_locked(c64host *h)
 {
     release_all_locked(h);
     memset(h->key_free, 0, sizeof h->key_free);
     memset(h->matrix, 0, sizeof h->matrix);
-    if (keep_ram) c64_reset_button(&h->m);
-    else c64_reset(&h->m);
+    c64_reset(&h->m);
     typer_init(&h->typer);
     h->vic_frames = h->m.vic.frames;
     h->ready_seen = 0;
+    h->used = 0;
     h->autostart = NULL;
     h->autorun = 0;
     h->sid_pending = h->sid_playing = 0;
@@ -381,9 +386,14 @@ static void reset_locked_how(c64host *h, int keep_ram)
     c64_joystick(&h->m, 2, (uint8_t)h->joy[1]);
 }
 
-static void reset_locked(c64host *h)
+/* Before a program is started: power off and on, unless nothing has happened
+ * since. READY. on the screen is not enough: after RUN/STOP + RESTORE a game's
+ * remains are still in memory, and LOAD ends with ?OUT OF MEMORY ERROR. */
+static void start_fresh_locked(c64host *h)
 {
-    reset_locked_how(h, 0);
+    free(h->prg);
+    h->prg = NULL;
+    if (h->used) reset_locked(h);
 }
 
 int c64host_load_roms(c64host *h, const char *dir, char *err, size_t errlen)
@@ -467,15 +477,6 @@ void c64host_reset(c64host *h)
     pthread_mutex_unlock(&h->lock);
 }
 
-void c64host_reset_button(c64host *h)
-{
-    pthread_mutex_lock(&h->lock);
-    reset_locked_how(h, 1);
-    free(h->prg);
-    h->prg = NULL;
-    pthread_mutex_unlock(&h->lock);
-}
-
 int c64host_paste(c64host *h, const char *utf8)
 {
     const unsigned char *s = (const unsigned char *)utf8;
@@ -511,6 +512,7 @@ int c64host_load_prg(c64host *h, const uint8_t *data, size_t len, int run)
     if (!copy) return -1;
     memcpy(copy, data, len);
     pthread_mutex_lock(&h->lock);
+    if (run) start_fresh_locked(h);
     free(h->prg);
     h->prg = copy;
     h->prg_len = len;
@@ -570,9 +572,9 @@ int c64host_insert_disk(c64host *h, const uint8_t *data, size_t len, int autosta
     d64_free(&h->disk);
     h->disk = nd;
     mount_locked(h);
+    if (autostart) start_fresh_locked(h);
     h->autostart = autostart ? "LOAD\"*\",8,1\r" : NULL;
     h->autorun = autostart != 0;
-    if (autostart && h->sid_playing) reset_locked(h);
     pthread_mutex_unlock(&h->lock);
     return 0;
 }
@@ -604,9 +606,9 @@ int c64host_insert_tape(c64host *h, const uint8_t *data, size_t len, int autosta
     free(h->tape);
     h->tape = copy;
     h->tape_len = len;
+    if (autostart) start_fresh_locked(h);
     h->autostart = autostart ? "LOAD\r" : NULL;
     h->autorun = autostart != 0;
-    if (autostart && h->sid_playing) reset_locked(h);
     pthread_mutex_unlock(&h->lock);
     return 0;
 }
@@ -832,6 +834,7 @@ int c64host_snapshot_load(c64host *h, const uint8_t *data, size_t len)
         h->sid_pending = h->sid_playing = 0;
         h->vic_frames = h->m.vic.frames;
         h->ready_seen = screen_has_ready(&h->m);
+        h->used = 1;
     }
     pthread_mutex_unlock(&h->lock);
     return rc;

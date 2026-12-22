@@ -31,7 +31,7 @@ struct SaveGameList: View {
                     games = emu.savedGames()
                 }
             }
-            .navigationTitle("Load Game")
+            .navigationTitle("Load Saved Game")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
@@ -49,14 +49,18 @@ struct SaveGameList: View {
                 .clipShape(RoundedRectangle(cornerRadius: 4))
             VStack(alignment: .leading, spacing: 2) {
                 Text(game.name).font(.headline)
-                Text(game.date.formatted(date: .abbreviated, time: .shortened))
-                    .font(.subheadline)
+                if SaveGames.gameName(game.name) == game.name {      // no date in the name
+                    Text(game.date.formatted(date: .abbreviated, time: .shortened))
+                        .font(.subheadline)
+                }
                 if !game.summary.isEmpty {
                     Text(game.summary).font(.caption).foregroundStyle(.secondary)
                 }
             }
             .foregroundStyle(game.loadable ? .primary : .secondary)
+            Spacer(minLength: 0)
         }
+        .contentShape(Rectangle())      // the whole row can be tapped
     }
 
     @ViewBuilder

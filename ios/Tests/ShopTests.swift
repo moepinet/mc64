@@ -107,6 +107,22 @@ final class ShopTests: XCTestCase {
         emu.audio.stop()
     }
 
+    /// Save games are offered with date and time; the game is found again without them
+    func testSaveNames() {
+        let date = Calendar.current.date(from: DateComponents(year: 2026, month: 12, day: 22, hour: 18, minute: 5))!
+        let name = SaveGames.suggestedName(for: "Wizball", at: date)
+        XCTAssertEqual(name, "Wizball 2026-12-22 18.05")
+        XCTAssertEqual(SaveGames.fileName(name), name)
+        XCTAssertEqual(SaveGames.gameName(name), "Wizball")
+        XCTAssertEqual(SaveGames.gameName(name + " 2"), "Wizball")
+        XCTAssertEqual(SaveGames.gameName("Level 3"), "Level 3")
+        XCTAssertEqual(SaveGames.gameName(title: "Paradroid.d64 („PARADROID“)"), "Paradroid")
+        XCTAssertEqual(SaveGames.gameName(title: "Wizard of Wor.t64"), "Wizard of Wor")
+        XCTAssertEqual(SaveGames.gameName(title: ""), "Saved game")
+        let long = SaveGames.suggestedName(for: String(repeating: "x", count: 90), at: date)
+        XCTAssertTrue(SaveGames.fileName(long).hasSuffix(" 2026-12-22 18.05"), "date and time are never cut off")
+    }
+
     func testPictures() async throws {
         guard let dir = ProcessInfo.processInfo.environment["SNAPS"] else { throw XCTSkip("SNAPS not set") }
         let emu = Emulator(), shop = Shop()

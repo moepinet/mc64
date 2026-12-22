@@ -325,15 +325,15 @@ struct MainView: View {
                 Button("Next Tune", systemImage: "forward") { emu.switchSong(1) }
                 Button("Previous Tune", systemImage: "backward") { emu.switchSong(-1) }
             }
-            Divider()
-            Button("Save Game …", systemImage: "square.and.arrow.down.on.square") {
-                saveName = emu.saveName
-                askSaveName = true
+            Section("Saved Games") {
+                Button("Save Game …", systemImage: "square.and.arrow.down.on.square") {
+                    saveName = emu.saveName
+                    askSaveName = true
+                }
+                Button("Load Saved Game", systemImage: "list.bullet.rectangle") { showSaveGames = true }
+                Button("Quick Save", systemImage: "square.and.arrow.down") { emu.quickSave() }
+                Button("Quick Load", systemImage: "square.and.arrow.up") { emu.quickLoad() }
             }
-            Button("Load Game …", systemImage: "list.bullet.rectangle") { showSaveGames = true }
-            Button("Quick Save", systemImage: "square.and.arrow.down") { emu.quickSave() }
-            Button("Quick Load", systemImage: "square.and.arrow.up") { emu.quickLoad() }
-            Divider()
             Button("Paste Text (Typed)", systemImage: "doc.on.clipboard") { emu.paste() }
             Toggle("On-Screen Joystick", systemImage: "gamecontroller", isOn: $emu.joystickMode)
             Toggle("Maximize Picture (Joystick on Top)", systemImage: "arrow.up.left.and.arrow.down.right",
@@ -367,8 +367,7 @@ struct MainView: View {
             }
             .pickerStyle(.menu)
             Button("RUN/STOP + RESTORE", systemImage: "stop.circle") { emu.stopRestore() }
-            Button("Reset Button (Memory Kept)", systemImage: "arrow.counterclockwise") { emu.resetButton() }
-            Button("Reset (Power Cycle)", systemImage: "power") { emu.reset() }
+            Button("Reset", systemImage: "power") { emu.reset() }
             Divider()
             if !emu.demo {
                 Button("Change ROM Files …", systemImage: "cpu") { start(.roms) }

@@ -67,7 +67,6 @@ void c64host_restore(c64host *h, int down);
 void c64host_release_all(c64host *h);   /* e.g. when the window loses focus */
 
 void c64host_reset(c64host *h);         /* power off and on again */
-void c64host_reset_button(c64host *h);  /* reset button: memory keeps its contents */
 
 /* Type text (UTF-8; line end = RETURN, £ = pound). Returns the number of
  * keys accepted. */

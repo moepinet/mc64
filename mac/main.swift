@@ -225,6 +225,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
 
     /// load and start a .prg, insert a .d64 or .t64 (with autostart) or load a snapshot
     func openFile(_ url: URL, autostart: Bool = true) {
+        if autostart, ["prg", "d64", "t64"].contains(url.pathExtension.lowercased()) { tune = nil }
         switch url.pathExtension.lowercased() {
         case "prg": openProgram(url)
         case "d64": insertDisk(url, autostart: autostart)
@@ -454,14 +455,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         loadSnapshot(from: quickSaveURL)
     }
 
-    /// Suggested name: disk file or program from the window title
+    /// Suggested name: song, disk file or program from the window title, with date and time
     private var saveName: String {
-        if let d = diskURL { return d.deletingPathExtension().lastPathComponent }
-        let t = window?.title ?? ""
-        if t.hasPrefix("\(appName) – "), let file = t.dropFirst(appName.count + 3).split(separator: " ").first {
-            return (String(file) as NSString).deletingPathExtension
-        }
-        return "Saved game"
+        let title = window?.title ?? "", prefix = "\(appName) – "
+        let file = title.hasPrefix(prefix) ? String(title.dropFirst(prefix.count)) : ""
+        return SaveGames.suggestedName(for: tune?.title ?? SaveGames.gameName(title: file))
     }
 
     @objc func saveGame(_ sender: Any?) {
@@ -479,7 +477,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         let panel = NSOpenPanel()
         panel.directoryURL = saveDir
         panel.allowedContentTypes = [AppDelegate.snapshotType]
-        panel.message = "Load Game"
+        panel.message = "Load Saved Game"
         if panel.runModal() == .OK, let url = panel.url { loadSnapshot(from: url) }
     }
 
@@ -605,13 +603,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         if let url = diskURL { updateTitle(url.lastPathComponent) } else { window?.title = appName }
     }
 
-    /// Reset button: the C64 starts again, the memory keeps its contents
-    @objc func resetButton(_ sender: Any?) {
-        tune = nil
-        c64host_reset_button(host)
-        if let url = diskURL { updateTitle(url.lastPathComponent) } else { window?.title = appName }
-    }
-
     // ---------- Menu bar ----------
 
     private func buildMenu() {
@@ -646,7 +637,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             item("Previous Tune (.sid)", #selector(previousSong(_:)), "["),
             .separator(),
             item("Save Game …", #selector(saveGame(_:)), "s", [.command, .shift]),
-            item("Load Game …", #selector(loadGame(_:)), "l", [.command, .shift]),
+            item("Load Saved Game …", #selector(loadGame(_:)), "l", [.command, .shift]),
             item("Quick Save", #selector(quickSave(_:)), "s"),
             item("Quick Load", #selector(quickLoad(_:)), "l"),
             .separator(),
@@ -665,8 +656,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             item("RESTORE", #selector(restore(_:)), "r"),
             item("RUN/STOP + RESTORE", #selector(stopRestore(_:)), "."),
             .separator(),
-            item("Reset Button (Memory Kept)", #selector(resetButton(_:)), "r", [.command, .option]),
-            item("Reset (Power Cycle)", #selector(reset(_:)), "r", [.command, .shift]),
+            item("Reset", #selector(reset(_:)), "r", [.command, .shift]),
             .separator(),
         ] + sidItems + [
             .separator(),

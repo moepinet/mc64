@@ -216,22 +216,6 @@ void c64_reset(c64 *m)
     if (m->drive) drive1541_reset(m->drive);
 }
 
-/* Reset button (RESET line): CPU, CIAs and SID start again, the RAM keeps
- * its contents. The VIC has no reset pin, it keeps running; the KERNAL sets
- * it up again and clears only zero page, pages 2 and 3 and the screen. */
-void c64_reset_button(c64 *m)
-{
-    cia_reset(&m->cia1);
-    cia_reset(&m->cia2);
-    sid_reset(&m->sid);
-    memset(m->keys, 0, sizeof m->keys);
-    m->port_ddr = 0;
-    m->port_data = 0;
-    port_update(m);
-    cpu_reset(&m->cpu);
-    if (m->drive) drive1541_reset(m->drive);
-}
-
 /* ---------- Real 1541 on the serial bus ---------- */
 
 void c64_attach_drive(c64 *m, struct drive1541 *d)

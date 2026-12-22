@@ -403,12 +403,8 @@ final class Emulator: ObservableObject {
             alert("Can't read \(url.lastPathComponent)")
             return
         }
-        // autostart waits for READY.: if a game is running, switch off and on first
         let ext = url.pathExtension.lowercased()
-        if autostart, ["prg", "d64", "t64"].contains(ext), c64host_ready(host) == 0 {
-            tune = nil
-            c64host_reset(host)
-        }
+        if autostart, ["prg", "d64", "t64"].contains(ext) { tune = nil }     // c64host starts afresh
         switch ext {
         case "prg":
             let rc = data.withUnsafeBytes { raw in
@@ -541,14 +537,9 @@ final class Emulator: ObservableObject {
         loadChecked(data)
     }
 
-    /// Suggested name for "Save Game": song, disk file or program
+    /// Suggested name for "Save Game": song, disk file or program, with date and time
     var saveName: String {
-        if let t = tune { return t.title }
-        if let d = diskURL { return d.deletingPathExtension().lastPathComponent }
-        if let file = title.split(separator: " ").first, !title.isEmpty {
-            return (String(file) as NSString).deletingPathExtension
-        }
-        return "Saved game"
+        SaveGames.suggestedName(for: tune?.title ?? SaveGames.gameName(title: title))
     }
 
     private func makeDemoFolder() throws {
@@ -697,13 +688,6 @@ final class Emulator: ObservableObject {
         tune = nil
         screen?.resetAutoBorder()
         c64host_reset(host)
-    }
-
-    /// Reset button: the C64 starts again, the memory keeps its contents
-    func resetButton() {
-        tune = nil
-        screen?.resetAutoBorder()
-        c64host_reset_button(host)
     }
 
     /// Switch the song of the SID file (delta = +1 or -1)

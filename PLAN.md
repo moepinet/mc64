@@ -56,9 +56,12 @@ The core is portable C (C11) without dependencies; the app comes later in Swift/
   keypad 8 2 4 6 + 0, or own keys recorded one after the other in a small dialog
   ("Set Custom Keys …"); fire may be a modifier key (it loses its SHIFT/CTRL
   meaning meanwhile). Saved. The Mac self-test checks WASD + space and arrows + ⌥.
-- Reset (2026-12-21): besides "Reset (Power Cycle)" (power on, RAM pattern) a reset
-  button "Reset Button (Memory Kept)" (Mac ⌥⌘R, iPhone menu): CPU, CIAs and SID
-  are reset, the RAM keeps its contents, the VIC keeps running (it has no reset pin).
+- Reset: power off and on, the RAM starts with its power-on pattern. The reset
+  button that kept the memory (2026-12-21) is gone again since 2026-12-22, it was of
+  no use for playing. Every start of a program, disk or tape switches off and on
+  first unless the C64 is untouched (`start_fresh_locked` in `core/c64host.c`):
+  READY. alone is not enough, after RUN/STOP + RESTORE in a game LOAD could end with
+  ?OUT OF MEMORY ERROR.
 - Stage 2 done (commit 1f5820c): CIA 1/2 (timers, interrupts, TOD clock, ports),
   keyboard matrix, joystick lines, RESTORE (NMI). BASIC is usable from the
   command line, `.prg` is loaded directly into memory. Open: check fine
@@ -216,9 +219,9 @@ The core is portable C (C11) without dependencies; the app comes later in Swift/
   gradients. Letters, stripes, nets and fences stay as they are. About 1 ms per
   frame on the Mac. Limit: sparse dots away from such an area stay dots.
   Save games (`shared/SaveGames.swift`): "Save Game …" stores the snapshot with a
-  name and a picture of the screen (iPhone: Documents/Saves, list with pictures,
-  swipe to delete; Mac: ~/Library/Application Support/moepC64/Saves); quick save
-  and quick load stay. Snapshot format 2: 128-byte header with layout fingerprint,
+  name (the game with date and time) and a picture of the screen (iPhone: Documents/Saves, list with pictures,
+  swipe to delete; Mac: ~/Library/Application Support/moepC64/Saves), "Load Saved
+  Game …" loads it; quick save and quick load use one fixed slot without questions. Snapshot format 2: 128-byte header with layout fingerprint,
   ROM CRCs, SID chip, disk name and ID, time; format 1 files still load. Before
   loading: another program version is refused, other ROMs or a missing disk ask
   for confirmation, a missing disk is inserted automatically if found by name and
@@ -359,7 +362,7 @@ Keys apply by character: whatever your own keyboard produces appears on the C64
 | ⌘N                      | Create an empty disk (for SAVE)       |
 | ⌘E                      | Eject disk                            |
 | ⌘S / ⌘L                 | Quick save / quick load               |
-| ⇧⌘S / ⇧⌘L               | Save game … / load game … (with name, warnings) |
+| ⇧⌘S / ⇧⌘L               | Save game … / load saved game … (with name, warnings) |
 | ⌘] / ⌘[                 | Next / previous song of a `.sid`      |
 | ⌘J                      | Arrow keys + ⌥ (fire) as joystick     |
 | ⌘1 / ⌘2                 | Joystick on port 1 / port 2           |
