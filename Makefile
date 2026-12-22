@@ -57,6 +57,9 @@ MACAPP   = $(B)/moepC64.app
 SWIFTSRC = mac/main.swift mac/C64View.swift shared/Audio.swift shared/Joystick.swift \
            shared/Frame.swift shared/KeyMap.swift shared/SidTune.swift shared/ScreenRenderer.swift \
            shared/SaveGames.swift mac/JoystickKeys.swift
+# one icon for the Mac and the iPhone (Icon Composer format, keeps its colors in dark mode)
+ICON     = ios/mC64/AppIcon.icon
+XCENV    = DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer
 MACOBJS  = $(patsubst core/%.c,$(MACOBJ)/%.o,$(CORE))
 
 mac: $(MACAPP)
@@ -65,11 +68,15 @@ $(MACOBJ)/%.o: core/%.c $(HDRS)
 	mkdir -p $(MACOBJ)
 	$(CC) $(CFLAGS) -mmacosx-version-min=$(MACMIN) -c $< -o $@
 
-$(MACAPP): $(SWIFTSRC) mac/bridge.h mac/Info.plist $(MACOBJS)
-	mkdir -p $@/Contents/MacOS
+$(MACAPP): $(SWIFTSRC) mac/bridge.h mac/Info.plist $(ICON)/icon.json $(ICON)/Assets/screen.svg $(MACOBJS)
+	mkdir -p $@/Contents/MacOS $@/Contents/Resources
 	swiftc -O -swift-version 5 -target $(ARCH)-apple-macos$(MACMIN) -Icore \
 	  -import-objc-header mac/bridge.h $(SWIFTSRC) $(MACOBJS) -o $@/Contents/MacOS/moepC64
 	cp mac/Info.plist $@/Contents/Info.plist
+	$(XCENV) xcrun actool $(CURDIR)/$(ICON) --compile $(CURDIR)/$@/Contents/Resources \
+	  --platform macosx --minimum-deployment-target $(MACMIN) --app-icon AppIcon \
+	  --output-partial-info-plist $(CURDIR)/$(B)/icon.plist > $(B)/icon.log 2>&1 \
+	  || echo "App built without its icon (needs Xcode), see $(B)/icon.log"
 	codesign --force --sign - $@
 
 # briefly opens a window, types via key events and checks the output;
@@ -83,7 +90,7 @@ mactest: mac $(B)/test_d64 $(B)/c64cli
 	@echo "mactest: all good"
 
 # iOS app (Xcode on this Mac, even if xcode-select points to the Command Line Tools)
-XCODE    = DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer xcodebuild
+XCODE    = $(XCENV) xcodebuild
 IOSFLAGS = -project ios/mC64.xcodeproj -scheme mC64 -derivedDataPath $(B)/ios
 
 ios:

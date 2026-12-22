@@ -1,0 +1,12 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100" width="1024" height="1024">
+  <!-- App icon of moepC64: the start screen with the name and the waiting cursor.
+       Own drawing, own glyphs. The frame around it is the fill color in icon.json. -->
+  <rect x="11" y="11" width="78" height="78" rx="11" fill="#352879"/>
+  <g fill="#C9C3FF" transform="translate(19.2 31.6) scale(2.2)">
+    <path d="M0 2h2v1h-2zM4 2h2v1h-2zM0 3h7v1h-7zM0 4h2v1h-2zM3 4h1v1h-1zM5 4h2v1h-2zM0 5h2v1h-2zM5 5h2v1h-2zM0 6h2v1h-2zM5 6h2v1h-2z
+             M9 0h4v1h-4zM8 1h2v1h-2zM12 1h2v1h-2zM8 2h2v1h-2zM8 3h2v1h-2zM8 4h2v1h-2zM8 5h2v1h-2zM12 5h2v1h-2zM9 6h4v1h-4z
+             M16 0h4v1h-4zM15 1h2v1h-2zM15 2h2v1h-2zM15 3h5v1h-5zM15 4h2v1h-2zM19 4h2v1h-2zM15 5h2v1h-2zM19 5h2v1h-2zM16 6h4v1h-4z
+             M25 0h2v1h-2zM24 1h3v1h-3zM23 2h4v1h-4zM22 3h2v1h-2zM25 3h2v1h-2zM22 4h6v1h-6zM25 5h2v1h-2zM25 6h2v1h-2z"/>
+  </g>
+  <rect x="19.2" y="53" width="13.2" height="15.4" fill="#C9C3FF"/>
+</svg>

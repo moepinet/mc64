@@ -209,8 +209,10 @@ The core is portable C (C11) without dependencies; the app comes later in Swift/
   ID, another SID chip is mentioned. Developer warning: `make test` fails when a
   struct change alters the snapshot layout (enter the new value in
   `tests/test_host.c`, older snapshots then no longer load).
-  Open: tap-to-use on-screen joystick, app icon, switch the Mac code to the
-  shared controls, RSID with a BASIC part.
+  App icon (2026-12-22): the start screen with the name and the cursor, one file for
+  the Mac and the iPhone: `ios/mC64/AppIcon.icon` (Icon Composer format). A plain
+  PNG or icns gets a black frame from the system when dark icons are switched on.
+  Open: tap-to-use on-screen joystick, switch the Mac code to the shared controls, RSID with a BASIC part.
 - Drive 8 over the serial bus (multi-disk games such as The Last Ninja): besides
   the LOAD/SAVE traps, the KERNAL's bus routines are answered from the image:
   ISOUR ($ED40, bytes under ATN: LISTEN, TALK, $6x/$Ex/$Fx, UNLISTEN, UNTALK),
