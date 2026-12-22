@@ -99,6 +99,11 @@ enum { C64_ROM_UNKNOWN, C64_ROM_BASIC, C64_ROM_KERNAL, C64_ROM_CHARGEN, C64_ROM_
        C64_ROM_DRIVE1541 };
 int c64_rom_kind(const uint8_t *data, size_t len);
 
+/* The built-in demo (demo/) instead of the ROMs: our own program in place of
+ * the KERNAL and our own characters. Reset afterwards; no disk or tape then,
+ * their traps belong to the KERNAL. */
+void c64_load_demo(c64 *m);
+
 void c64_tick(c64 *m);
 void c64_run(c64 *m, uint64_t cycles);
 

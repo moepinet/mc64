@@ -7,6 +7,7 @@
 // Disks/ (copies of opened .d64 files, SAVE writes into them), Tapes/,
 // Games/, Saves/ (save games with a picture each), Quicksave.c64snap.
 // Before 1.02 these folders had German names; they are moved on start.
+// The built-in demo needs no ROMs; its save games are in Saves/Demo.
 
 import SwiftUI
 import UIKit
@@ -18,6 +19,22 @@ final class Emulator: ObservableObject {
     weak var screen: ScreenView?
 
     @Published var romsLoaded = false
+    /// The built-in demo runs instead of the C64 with the user's ROMs
+    @Published private(set) var demo = false
+    /// Trial or purchase (App Store version); set by the app, otherwise always true
+    var unlocked = !Shop.enabled {
+        didSet {
+            guard unlocked != oldValue else { return }
+            updateRunning()
+            if unlocked, let url = waitingFile {
+                waitingFile = nil
+                open(url)
+            }
+        }
+    }
+    private var waitingFile: URL?           // opened from outside before the purchases were read
+    private var active = true
+    private var joystickModeBefore = false  // the user's choice while the demo runs
     @Published var romError = ""
     /// The three ROMs and whether each is there (start screen)
     @Published private(set) var romStatus: [RomStatus] = []
@@ -38,7 +55,7 @@ final class Emulator: ObservableObject {
     /// On-screen joystick instead of the key bar (stored)
     @Published var joystickMode = UserDefaults.standard.bool(forKey: "joystickMode") {
         didSet {
-            UserDefaults.standard.set(joystickMode, forKey: "joystickMode")
+            if !demo { UserDefaults.standard.set(joystickMode, forKey: "joystickMode") }
             if joystickMode { showKeyboard(false) } else { joystick.releaseTouch() }
         }
     }
@@ -113,6 +130,9 @@ final class Emulator: ObservableObject {
     static let saveDir = documents.appendingPathComponent("Saves", isDirectory: true)
     static let gameDir = documents.appendingPathComponent("Games", isDirectory: true)
     static let tapeDir = documents.appendingPathComponent("Tapes", isDirectory: true)
+    static let device = UIDevice.current.userInterfaceIdiom == .pad ? "iPad" : "iPhone"
+    private var quickSaveURL: URL { demo ? savesURL.appendingPathComponent("_Quicksave.c64snap") : Emulator.quickSave }
+    private var savesURL: URL { demo ? Emulator.saveDir.appendingPathComponent("Demo", isDirectory: true) : Emulator.saveDir }
     /// Files the C64 starts from the game list
     static let gameTypes: Set<String> = ["d64", "t64", "prg", "sid"]
 
@@ -217,12 +237,43 @@ final class Emulator: ObservableObject {
                 trueDrive = true
                 settingDrive = false
             }
-            audio.start()
-            UIApplication.shared.isIdleTimerDisabled = true
         } else {
             romsLoaded = false
             romError = String(cString: err)
         }
+        updateRunning()
+    }
+
+    // ---------- Demo without ROMs ----------
+
+    func startDemo() {
+        ejectDisk()
+        tune = nil
+        c64host_load_demo(host)
+        joystickModeBefore = joystickMode
+        demo = true
+        joystickMode = true
+        title = "Demo"
+        screen?.resetAutoBorder()
+        updateRunning()
+        flash("“Leave Demo” is in the menu")
+    }
+
+    /// Back to the C64 with the user's ROMs (or to the start screen)
+    func leaveDemo() {
+        guard demo else { return }
+        demo = false
+        joystickMode = joystickModeBefore
+        title = ""
+        screen?.resetAutoBorder()
+        loadROMs()
+    }
+
+    /// From the menu: a running program would be lost
+    func askForDemo() {
+        confirmation = Confirmation(title: "Start the Demo?",
+                                    text: "The C64 is switched off. Save your game first if you want to keep it.",
+                                    button: "Start Demo") { [weak self] in self?.startDemo() }
     }
 
     func importROMs(_ urls: [URL]) {
@@ -315,7 +366,7 @@ final class Emulator: ObservableObject {
                 .filter { Emulator.gameTypes.contains($0.pathExtension.lowercased()) }
                 .sorted { $0.lastPathComponent.localizedStandardCompare($1.lastPathComponent) == .orderedAscending }
         }
-        var sections = [GameSection(id: "phone", title: "On This iPhone",
+        var sections = [GameSection(id: "phone", title: "On This \(Emulator.device)",
                                     games: list(Emulator.documents, depth: 1) + list(Emulator.gameDir, depth: 2))]
         if let f = libraryFolder {
             sections.append(GameSection(id: "folder", title: f.lastPathComponent, games: list(f, depth: 2)))
@@ -329,6 +380,15 @@ final class Emulator: ObservableObject {
 
     /// load and start a .prg, insert a .d64 or .t64 (with autostart) or load a snapshot
     func open(_ url: URL, autostart: Bool = true) {
+        guard romsLoaded else {
+            alert("ROM Files Missing", "To open \(url.lastPathComponent), the C64 needs your own ROM files first.")
+            return
+        }
+        guard unlocked else {
+            waitingFile = url
+            return
+        }
+        leaveDemo()
         if autostart { screen?.resetAutoBorder() }
         let access = url.startAccessingSecurityScopedResource()
         defer { if access { url.stopAccessingSecurityScopedResource() } }
@@ -458,7 +518,8 @@ final class Emulator: ObservableObject {
 
     func quickSave() {
         do {
-            try SaveGames.save(host: host, to: Emulator.quickSave, picture: false)
+            try makeDemoFolder()
+            try SaveGames.save(host: host, to: quickSaveURL, picture: false)
             flash("Quick saved")
         } catch {
             alert("Can't Save the Game", error.localizedDescription)
@@ -466,7 +527,7 @@ final class Emulator: ObservableObject {
     }
 
     func quickLoad() {
-        guard let data = try? Data(contentsOf: Emulator.quickSave) else {
+        guard let data = try? Data(contentsOf: quickSaveURL) else {
             alert("Nothing quick saved yet", "Choose “Quick Save” first.")
             return
         }
@@ -483,10 +544,15 @@ final class Emulator: ObservableObject {
         return "Saved game"
     }
 
+    private func makeDemoFolder() throws {
+        if demo { try FileManager.default.createDirectory(at: savesURL, withIntermediateDirectories: true) }
+    }
+
     /// Save game with name and screen picture in Saves/
     func saveGame(named name: String) {
-        let url = SaveGames.newURL(for: name, in: Emulator.saveDir)
+        let url = SaveGames.newURL(for: name, in: savesURL)
         do {
+            try makeDemoFolder()
             try SaveGames.save(host: host, to: url, picture: true)
             flash("Saved: \(url.deletingPathExtension().lastPathComponent)")
         } catch {
@@ -495,7 +561,8 @@ final class Emulator: ObservableObject {
     }
 
     func savedGames() -> [SaveGame] {
-        SaveGames.list(in: Emulator.saveDir, host: host)
+        // the demo's quick save is in the same folder; the C64's own is not
+        SaveGames.list(in: savesURL, host: host).filter { !demo || $0.url != quickSaveURL }
     }
 
     func loadGame(_ game: SaveGame) {
@@ -644,16 +711,21 @@ final class Emulator: ObservableObject {
     // ---------- Foreground and background ----------
 
     func setActive(_ active: Bool) {
-        guard romsLoaded else { return }
-        if active {
-            audio.start()
-        } else {
+        self.active = active
+        if !active {
             writeBackDisk()
             screen?.releaseAll()
             joystick.releaseTouch()
-            audio.pause()
         }
-        UIApplication.shared.isIdleTimerDisabled = active
+        updateRunning()
+    }
+
+    /// The machine runs in the foreground: the demo always, the C64 with its ROMs
+    /// and, in the App Store version, trial or purchase
+    private func updateRunning() {
+        let run = active && (demo || (romsLoaded && unlocked))
+        if run { audio.start() } else { audio.pause() }
+        UIApplication.shared.isIdleTimerDisabled = run
     }
 }
 

@@ -1,0 +1,141 @@
+// ShopTests.swift – trial and purchase of the App Store version, played through
+// with Apple's local test store (Shop.storekit; no account, no money).
+// With TEST_RUNNER_SNAPS=<folder> the screens are also saved as pictures.
+
+import StoreKit
+import StoreKitTest
+import SwiftUI
+import XCTest
+@testable import mC64
+
+@MainActor
+final class ShopTests: XCTestCase {
+    private var session: SKTestSession!
+    private let day: TimeInterval = 86_400
+
+    override func setUp() async throws {
+        session = try SKTestSession(configurationFileNamed: "Shop")
+        session.resetToDefaultState()
+        session.disableDialogs = true
+        session.clearTransactions()
+    }
+
+    override func tearDown() async throws {
+        session.clearTransactions()
+    }
+
+    func testRule() {
+        let now = Date()
+        XCTAssertTrue(Shop.enabled, "the tests run with the App Store configuration")
+        XCTAssertEqual(Shop.access(for: [:], now: now), .none)
+        XCTAssertEqual(Shop.access(for: [Shop.trialID: now], now: now), .trial(until: now + 7 * day))
+        XCTAssertTrue(Shop.access(for: [Shop.trialID: now], now: now + 7 * day - 1).isOpen)
+        XCTAssertEqual(Shop.access(for: [Shop.trialID: now], now: now + 7 * day), .trialOver)
+        XCTAssertFalse(Shop.access(for: [Shop.trialID: now], now: now + 7 * day).isOpen)
+        XCTAssertEqual(Shop.access(for: [Shop.trialID: now, Shop.fullID: now], now: now + 900 * day), .full)
+        XCTAssertEqual(Shop.daysLeft(until: now + 7 * day, now: now), 7)
+        XCTAssertEqual(Shop.daysLeft(until: now + 7 * day, now: now + 6.5 * day), 1)
+        XCTAssertEqual(Shop.daysLeft(until: now + 7 * day, now: now + 8 * day), 0)
+    }
+
+    func testTrialThenPurchaseThenRefund() async throws {
+        let shop = Shop()
+        await shop.loadProducts()
+        await shop.refresh()
+        XCTAssertEqual(shop.access, .none)
+        let trial = try XCTUnwrap(shop.trialProduct), full = try XCTUnwrap(shop.fullProduct)
+        XCTAssertEqual(trial.price, 0)
+        XCTAssertEqual(full.price, 1.99)
+        XCTAssertEqual(trial.displayName, "7-day Trial")       // the name Apple asks for
+
+        await shop.buy(trial)
+        guard case .trial(let end) = shop.access else { return XCTFail("no trial: \(shop.access)") }
+        XCTAssertEqual(end.timeIntervalSinceNow, 7 * day, accuracy: 60)
+        XCTAssertEqual(shop.status, "Free trial: 7 days left")
+        await shop.refresh(now: Date() + 8 * day)
+        XCTAssertEqual(shop.access, .trialOver)
+
+        // a second trial is not possible: the first date counts
+        await shop.buy(trial)
+        await shop.refresh(now: Date() + 8 * day)
+        XCTAssertEqual(shop.access, .trialOver)
+
+        await shop.buy(full)
+        XCTAssertEqual(shop.access, .full)
+        await shop.refresh(now: Date() + 400 * day)
+        XCTAssertEqual(shop.access, .full)
+
+        // a new installation finds the purchase again
+        let again = Shop()
+        await again.refresh()
+        XCTAssertEqual(again.access, .full)
+
+        let bought = try XCTUnwrap(session.allTransactions().first { $0.productIdentifier == Shop.fullID })
+        try session.refundTransaction(identifier: bought.identifier)
+        try await Task.sleep(for: .seconds(1))
+        await shop.refresh(now: Date() + 8 * day)
+        XCTAssertEqual(shop.access, .trialOver)
+    }
+
+    /// The machine only runs with the demo or with trial/purchase
+    func testMachineIsLocked() throws {
+        let emu = Emulator()
+        emu.setActive(true)
+        XCTAssertFalse(emu.audio.running, "no ROMs, no demo: nothing runs")
+        emu.startDemo()
+        XCTAssertTrue(emu.audio.running)
+        RunLoop.main.run(until: Date() + 1.5)
+        var text = [CChar](repeating: 0, count: 25 * 41 + 1)
+        c64host_screen_text(emu.host, &text, text.count)
+        XCTAssertTrue(String(cString: text).contains("NO ROM FILES NEEDED"))
+        emu.saveGame(named: "Demo Test")
+        emu.quickSave()
+        emu.saveGame(named: "Quicksave")
+        XCTAssertEqual(Set(emu.savedGames().map(\.name)), ["Demo Test", "Quicksave"], "without the quick save itself")
+        emu.savedGames().forEach(emu.deleteGame)
+        emu.leaveDemo()
+        XCTAssertFalse(emu.audio.running)
+        XCTAssertTrue(emu.savedGames().allSatisfy { $0.name != "Demo Test" })
+
+        emu.romsLoaded = true                  // as if the user's ROMs were there
+        emu.setActive(true)
+        XCTAssertFalse(emu.audio.running, "ROMs without trial or purchase stay locked")
+        emu.unlocked = true
+        XCTAssertTrue(emu.audio.running)
+        emu.unlocked = false
+        XCTAssertFalse(emu.audio.running)
+        emu.audio.stop()
+    }
+
+    func testPictures() async throws {
+        guard let dir = ProcessInfo.processInfo.environment["SNAPS"] else { throw XCTSkip("SNAPS not set") }
+        let emu = Emulator(), shop = Shop()
+        await shop.loadProducts()
+        await shop.refresh()
+        try await snap(RomSetupView(), emu, shop, dir + "/setup.png")
+        try await snap(ShopView(), emu, shop, dir + "/shop.png")
+        await shop.buy(try XCTUnwrap(shop.trialProduct))
+        try await snap(ShopView(asSheet: true), emu, shop, dir + "/trial.png")
+        try await snap(AboutView(), emu, shop, dir + "/about.png")
+        await shop.refresh(now: Date() + 8 * day)
+        try await snap(ShopView(), emu, shop, dir + "/over.png")
+        await shop.buy(try XCTUnwrap(shop.fullProduct))
+        try await snap(ShopView(asSheet: true), emu, shop, dir + "/full.png")
+        emu.audio.stop()
+    }
+
+    private func snap(_ view: some View, _ emu: Emulator, _ shop: Shop, _ path: String) async throws {
+        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.first as? UIWindowScene)
+        let window = UIWindow(windowScene: scene)
+        window.rootViewController = UIHostingController(
+            rootView: view.environmentObject(emu).environmentObject(shop).preferredColorScheme(.dark))
+        window.overrideUserInterfaceStyle = .dark
+        window.makeKeyAndVisible()
+        try await Task.sleep(for: .seconds(1))
+        let image = UIGraphicsImageRenderer(bounds: window.bounds).image { _ in
+            window.drawHierarchy(in: window.bounds, afterScreenUpdates: true)
+        }
+        try XCTUnwrap(image.pngData()).write(to: URL(fileURLWithPath: path))
+        window.isHidden = true
+    }
+}

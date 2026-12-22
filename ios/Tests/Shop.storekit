@@ -1,0 +1,46 @@
+{
+  "identifier": "C64A0001",
+  "nonRenewingSubscriptions": [],
+  "products": [
+    {
+      "displayPrice": "0.00",
+      "familyShareable": false,
+      "internalID": "C6400001",
+      "productID": "net.moepi.moepc64.trial7",
+      "referenceName": "7-day Trial",
+      "type": "NonConsumable",
+      "localizations": [
+        {
+          "description": "Use everything free for 7 days",
+          "displayName": "7-day Trial",
+          "locale": "en_US"
+        }
+      ]
+    },
+    {
+      "displayPrice": "1.99",
+      "familyShareable": false,
+      "internalID": "C6400002",
+      "productID": "net.moepi.moepc64.full",
+      "referenceName": "Full Version",
+      "type": "NonConsumable",
+      "localizations": [
+        {
+          "description": "Unlocks the app for good, pay once",
+          "displayName": "Full Version",
+          "locale": "en_US"
+        }
+      ]
+    }
+  ],
+  "settings": {
+    "_locale": "en_US",
+    "_storefront": "DEU",
+    "_storeKitErrors": []
+  },
+  "subscriptionGroups": [],
+  "version": {
+    "major": 4,
+    "minor": 0
+  }
+}

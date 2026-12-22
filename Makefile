@@ -2,13 +2,13 @@ CC       = clang
 CFLAGS  ?= -std=c11 -O2 -Wall -Wextra -pedantic
 B        = build
 CORE     = core/cpu6510.c core/cia6526.c core/vic6569.c core/sid6581.c core/c64.c core/c64keys.c \
-           core/c64host.c core/d64.c core/psid.c core/t64.c core/via6522.c core/gcr.c core/drive1541.c
+           core/c64host.c core/d64.c core/psid.c core/t64.c core/via6522.c core/gcr.c core/drive1541.c core/demo_rom.c
 HDRS     = core/cpu6510.h core/cia6526.h core/vic6569.h core/sid6581.h core/c64.h core/c64keys.h \
-           core/c64host.h core/d64.h core/psid.h core/t64.h core/via6522.h core/gcr.h core/drive1541.h
+           core/c64host.h core/d64.h core/psid.h core/t64.h core/via6522.h core/gcr.h core/drive1541.h core/demo_rom.h
 LDLIBS   = -lm -lpthread
 
 all: $(B)/c64cli $(B)/test_timing $(B)/test_dormann $(B)/test_cia $(B)/test_vic $(B)/test_sid \
-     $(B)/test_host $(B)/test_d64 $(B)/test_t64 $(B)/test_via $(B)/test_gcr $(B)/test_drive
+     $(B)/test_host $(B)/test_d64 $(B)/test_t64 $(B)/test_via $(B)/test_gcr $(B)/test_drive $(B)/test_demo
 
 $(B):
 	mkdir -p $(B)
@@ -42,6 +42,9 @@ $(B)/test_t64: tests/test_t64.c core/t64.c core/t64.h | $(B)
 
 $(B)/test_via: tests/test_via.c core/via6522.c core/via6522.h | $(B)
 	$(CC) $(CFLAGS) -Icore -o $@ tests/test_via.c core/via6522.c
+
+$(B)/test_demo: tests/test_demo.c tools/png.c tools/png.h $(CORE) $(HDRS) | $(B)
+	$(CC) $(CFLAGS) -Icore -Itools -o $@ tests/test_demo.c tools/png.c $(CORE) $(LDLIBS)
 
 $(B)/test_gcr: tests/test_gcr.c core/gcr.c core/gcr.h core/d64.c core/d64.h | $(B)
 	$(CC) $(CFLAGS) -Icore -o $@ tests/test_gcr.c core/gcr.c core/d64.c
@@ -79,6 +82,10 @@ $(MACAPP): $(SWIFTSRC) mac/bridge.h mac/Info.plist $(ICON)/icon.json $(ICON)/Ass
 	  || echo "App built without its icon (needs Xcode), see $(B)/icon.log"
 	codesign --force --sign - $@
 
+# the built-in demo: assembles demo/demo.asm; the result is in the repo
+demo:
+	python3 tools/mkdemo.py
+
 # briefly opens a window, types via key events and checks the output;
 # then loads from a test disk, runs, saves and checks the write-back
 mactest: mac $(B)/test_d64 $(B)/c64cli
@@ -99,6 +106,20 @@ ios:
 ios-device:
 	$(XCODE) $(IOSFLAGS) -sdk iphoneos -configuration Release CODE_SIGNING_ALLOWED=NO build
 
+# trial and purchase with Apple's local test store, in the simulator SIM
+SIM ?= iPhone 17
+iostest:
+	$(XCODE) -project ios/mC64.xcodeproj -scheme mC64 -derivedDataPath $(B)/ios-test \
+	  -destination 'platform=iOS Simulator,name=$(SIM)' CODE_SIGN_IDENTITY=- test
+
+# App Store version (free trial, purchase). Without TEAM an unsigned archive to
+# check the build; with TEAM=<team id> signed, then open it in Xcode to upload
+ARCHIVE  = $(B)/appstore/moepC64.xcarchive
+appstore:
+	$(XCODE) -project ios/mC64.xcodeproj -scheme mC64 -derivedDataPath $(B)/ios-store \
+	  -destination 'generic/platform=iOS' -configuration AppStore -archivePath $(ARCHIVE) \
+	  $(if $(TEAM),DEVELOPMENT_TEAM=$(TEAM) -allowProvisioningUpdates,CODE_SIGNING_ALLOWED=NO) archive
+
 test: all
 	$(B)/test_timing
 	$(B)/test_dormann tests/ext/6502_functional_test.bin
@@ -110,10 +131,11 @@ test: all
 	$(B)/test_gcr
 	mkdir -p $(B)/test1541 && $(B)/test_drive
 	$(B)/test_t64
+	$(B)/test_demo
 	$(B)/test_host
 	tests/test_cli.sh
 
 clean:
 	rm -rf $(B)
 
-.PHONY: all test clean mac mactest ios ios-device
+.PHONY: all test clean mac mactest ios ios-device iostest appstore demo

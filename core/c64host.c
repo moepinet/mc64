@@ -396,10 +396,21 @@ int c64host_load_roms(c64host *h, const char *dir, char *err, size_t errlen)
     return rc;
 }
 
-/* ---------- Real 1541 ---------- */
-
 static void mount_locked(c64host *h);
 static void unmount_locked(c64host *h);
+
+void c64host_load_demo(c64host *h)
+{
+    c64host_set_true_drive(h, 0);
+    c64host_eject_disk(h);
+    c64host_eject_tape(h);
+    pthread_mutex_lock(&h->lock);
+    c64_load_demo(&h->m);
+    reset_locked(h);
+    pthread_mutex_unlock(&h->lock);
+}
+
+/* ---------- Real 1541 ---------- */
 
 int c64host_load_drive_rom(c64host *h, const char *dir)
 {

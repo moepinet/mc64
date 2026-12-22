@@ -1,6 +1,7 @@
 # mC64 (moepC64) – C64 emulator for the iPhone – plan
 
-Goal: a C64 emulator (PAL) of our own for the iPhone, free of charge and without ads.
+Goal: a C64 emulator (PAL) of our own for the iPhone, without ads. The source code is
+free (MIT); in the App Store: 7 days free, then a one-time purchase (decided 2026-12-22).
 The core is portable C (C11) without dependencies; the app comes later in Swift/SwiftUI.
 
 ## Ground rules
@@ -252,6 +253,26 @@ The core is portable C (C11) without dependencies; the app comes later in Swift/
   LOAD is done (READY. above the cursor). Open: a game with its own fast loader
   (none here), warp while the drive motor runs.
 
+- App Store prepared (2026-12-22), nothing submitted yet; texts, answers and what is
+  left to do by hand are in `appstore/`.
+  - **Built-in demo** without any ROM files: `demo/demo.asm` (title with raster bars,
+    sprites, scroller, music for three voices, a small game) and `demo/font.txt` (own
+    characters). `make demo` assembles both with `tools/mkdemo.py` into
+    `core/demo_rom.c`, in place of KERNAL and CHARGEN; BASIC stays empty. Its save
+    games are in `Saves/Demo`. For Apple's review and for everybody without ROMs.
+  - **Trial and purchase** (`ios/mC64/Shop.swift`, StoreKit 2): Apple has no trial for
+    paid apps, so the app is free with two non-consumable purchases, “7-day Trial”
+    (0.00) and “Full Version” (1.99 €). The trial counts from its purchase date in the
+    Apple account. Checked at the start and when the app comes to the front, never
+    during a game. Without trial or purchase only the demo runs.
+  - Only the configuration `AppStore` has the shop (flag `APPSTORE`, bundle id
+    `net.moepi.moepc64`). Debug and Release, i.e. builds from the source code, have no
+    limits and keep `local.mc64.ios`.
+  - `make iostest` plays through trial, purchase, refund and the lock with Apple's local
+    test store; `make appstore` builds the archive.
+  - Layouts checked on the iPad Pro 13-inch (simulator, demo): joystick and keyboard,
+    portrait and landscape. Not tested yet: purchases with Apple's real sandbox.
+
 ## Layout
 
 - `core/cpu6510.[ch]` – CPU, one cycle per `cpu_tick()`.
@@ -272,7 +293,10 @@ The core is portable C (C11) without dependencies; the app comes later in Swift/
   `Frame.swift` (picture), `KeyMap.swift` (character -> C64 key), `SidTune.swift`.
 - `mac/` – macOS window (`main.swift`, `C64View.swift`).
 - `ios/` – iOS app: `mC64.xcodeproj`, `mC64/` (`C64App.swift`, `Emulator.swift`,
-  `ScreenView.swift`, `KeyBar.swift`, `Fold.swift` for the iPhone Duo).
+  `ScreenView.swift`, `KeyBar.swift`, `Fold.swift` for the iPhone Duo, `Shop.swift`),
+  `Tests/` (trial and purchase).
+- `demo/` – source of the built-in demo; `tools/mkdemo.py` turns it into `core/demo_rom.c`.
+- `appstore/` – texts, pictures, privacy policy, help and checklist for the App Store.
 - `tools/c64cli.c` – command-line program; `tools/png.c` – PNG without libraries.
 - `tests/` – our own tests; `tests/ext/` – third-party test files (not in the repo).
 

@@ -16,7 +16,7 @@ struct GameList: View {
                 if sections.allSatisfy({ $0.games.isEmpty }) {
                     Text("""
                         No games yet. Put .d64, .t64, .prg or .sid files in the Files app \
-                        under “On My iPhone › moepC64 › Games” or choose a folder above, \
+                        under “On My \(Emulator.device) › moepC64 › Games” or choose a folder above, \
                         for example in iCloud Drive.
                         """)
                         .foregroundStyle(.secondary)

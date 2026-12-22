@@ -18,6 +18,7 @@
 #include <time.h>
 
 #include "d64.h"
+#include "demo_rom.h"
 #include "drive1541.h"
 #include "t64.h"
 
@@ -930,6 +931,13 @@ int c64_rom_kind(const uint8_t *data, size_t len)
     return C64_ROM_UNKNOWN;
 }
 
+void c64_load_demo(c64 *m)
+{
+    memset(m->basic, 0, sizeof m->basic);
+    memcpy(m->kernal, demo_kernal, sizeof m->kernal);
+    memcpy(m->chargen, demo_chargen, sizeof m->chargen);
+}
+
 int c64_load_roms(c64 *m, const char *dir, char *err, size_t errlen,
                   char *info, size_t infolen)
 {
@@ -968,7 +976,7 @@ int c64_load_roms(c64 *m, const char *dir, char *err, size_t errlen,
             continue;
         }
         uint32_t crc = crc32(roms[i].dst, roms[i].size);
-        const char *name = "unbekannt";
+        const char *name = "unknown";
         for (size_t k = 0; k < sizeof known / sizeof known[0]; k++) {
             if (known[k].crc == crc && strcmp(known[k].what, roms[i].what) == 0) name = known[k].name;
         }

@@ -41,6 +41,10 @@ void c64host_destroy(c64host *h);
 /* Load ROMs and restart. 0 = ok, otherwise err says what is missing. */
 int c64host_load_roms(c64host *h, const char *dir, char *err, size_t errlen);
 
+/* The built-in demo instead of the ROMs (none needed): takes disk and tape
+ * out, switches the real 1541 off and restarts. c64host_load_roms ends it. */
+void c64host_load_demo(c64host *h);
+
 /* Real 1541 (optional): its DOS ROM from dir (16 KB, e.g. 1541.rom or
  * dos1541, the two chips 325302-01 + 901229-06, or any 16 KB 1541 DOS).
  * 0 = found. Then the drive can replace the fast image traps: it loads at

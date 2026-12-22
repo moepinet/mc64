@@ -1,0 +1,49 @@
+# moepC64 – Help
+
+moepC64 emulates a PAL C64 on the iPhone and iPad.
+
+## Getting started
+
+**Without any files:** tap “Play the Built-in Demo”. Fire or RETURN starts the
+little game, the joystick (or W A S D) moves the ship. “Leave Demo” is in the menu
+(the blue key with three dots).
+
+**With your own ROM files:** the C64 needs three ROM files: BASIC (8 KB), KERNAL
+(8 KB) and the character set CHARGEN (4 KB). They are protected by copyright, so
+they are not part of the app, and I can't send them or say where to download them.
+Tap “Choose ROM Files …” and pick your own. The names don't matter.
+
+## Programs, disks, tapes and music
+
+- “Games …” in the menu lists your files: `.d64`, `.t64`, `.prg` and `.sid`. Put
+  them in the Files app under “On My iPhone › moepC64 › Games” or choose a folder.
+- If a game asks for the next disk, insert it from the menu and press fire or the
+  key the game asks for.
+- If a disk does not start, switch on “Real 1541 floppy (original speed)” in the
+  menu. It needs your own 1541 ROM file and loads as slowly as the original.
+- Games on `.tap`, `.g64` and `.crt` files are not supported.
+
+## Joystick and keyboard
+
+- Most games use port 2; the menu switches to port 1.
+- Game controllers and Bluetooth keyboards work as soon as they are connected.
+- A tap on the picture shows or hides the keyboard.
+
+## Free trial and full version
+
+- The trial has no limits and lasts 7 days from the moment you start it. It never
+  turns into a purchase by itself.
+- The full version is a single payment, no subscription.
+- New device or new installation: “About moepC64 …”, then “Restore Purchase”.
+- After the trial your files and save games stay where they are. The built-in demo
+  always stays free.
+- Refunds are handled by Apple: <https://reportaproblem.apple.com>
+
+## Something doesn't work?
+
+Please open an issue: <https://github.com/moepinet/mc64/issues>. Helpful: the name
+of the program, the device, and what you see on the screen. Please don't attach ROM
+files or games. The page is public.
+
+moepC64 is an independent project and not connected with Commodore or the owners of
+its trademarks.

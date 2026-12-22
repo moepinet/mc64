@@ -2,6 +2,8 @@
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
+	<key>ITSAppUsesNonExemptEncryption</key>
+	<false/>
 	<key>UIFileSharingEnabled</key>
 	<true/>
 	<key>LSSupportsOpeningDocumentsInPlace</key>
@@ -17,11 +19,11 @@
 			<string>Owner</string>
 			<key>LSItemContentTypes</key>
 			<array>
-				<string>local.mc64.d64</string>
-				<string>local.mc64.t64</string>
-				<string>local.mc64.prg</string>
-				<string>local.mc64.snapshot</string>
-				<string>local.mc64.sid</string>
+				<string>net.moepi.moepc64.d64</string>
+				<string>net.moepi.moepc64.t64</string>
+				<string>net.moepi.moepc64.prg</string>
+				<string>net.moepi.moepc64.snapshot</string>
+				<string>net.moepi.moepc64.sid</string>
 			</array>
 		</dict>
 	</array>
@@ -29,7 +31,7 @@
 	<array>
 		<dict>
 			<key>UTTypeIdentifier</key>
-			<string>local.mc64.t64</string>
+			<string>net.moepi.moepc64.t64</string>
 			<key>UTTypeDescription</key>
 			<string>C64 Tape</string>
 			<key>UTTypeConformsTo</key>
@@ -46,7 +48,7 @@
 		</dict>
 		<dict>
 			<key>UTTypeIdentifier</key>
-			<string>local.mc64.d64</string>
+			<string>net.moepi.moepc64.d64</string>
 			<key>UTTypeDescription</key>
 			<string>C64 Disk</string>
 			<key>UTTypeConformsTo</key>
@@ -63,9 +65,9 @@
 		</dict>
 		<dict>
 			<key>UTTypeIdentifier</key>
-			<string>local.mc64.sid</string>
+			<string>net.moepi.moepc64.sid</string>
 			<key>UTTypeDescription</key>
-			<string>C64-Musik (SID)</string>
+			<string>C64 Music (SID)</string>
 			<key>UTTypeConformsTo</key>
 			<array>
 				<string>public.data</string>
@@ -80,9 +82,9 @@
 		</dict>
 		<dict>
 			<key>UTTypeIdentifier</key>
-			<string>local.mc64.prg</string>
+			<string>net.moepi.moepc64.prg</string>
 			<key>UTTypeDescription</key>
-			<string>C64-Programm</string>
+			<string>C64 Program</string>
 			<key>UTTypeConformsTo</key>
 			<array>
 				<string>public.data</string>
@@ -100,7 +102,7 @@
 	<array>
 		<dict>
 			<key>UTTypeIdentifier</key>
-			<string>local.mc64.snapshot</string>
+			<string>net.moepi.moepc64.snapshot</string>
 			<key>UTTypeDescription</key>
 			<string>C64 Save Game</string>
 			<key>UTTypeConformsTo</key>
