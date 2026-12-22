@@ -26,6 +26,12 @@ Tap “Choose ROM Files …” and pick your own. The names don't matter.
 ## Joystick and keyboard
 
 - Most games use port 2; the menu switches to port 1.
+- If a game reacts too strongly to the on-screen joystick, try another “Joystick
+  Control” in the menu. “Gentle Stick”: a small push moves only a little. “Swipe”: swipe
+  on that half of the picture, bats and paddles follow your finger. “Swipe Speed” sets
+  how far. The app remembers the choice for each game.
+- On an iPhone in landscape, pull down the small arrow above the keys to hide them. Swipe up from
+  there to get them back while you need them. “Hide Key Bar” in the menu turns this off.
 - Game controllers and Bluetooth keyboards work as soon as they are connected.
 - A tap on the picture shows or hides the keyboard.
 

@@ -57,6 +57,11 @@ struct c64host {
     uint8_t *tape;                  /* T64 image in the datasette */
     size_t tape_len;
     int joy[2];
+    /* [port][0 = left/right, 1 = up/down], see joystick_frame */
+    int stick[2][2];                /* deflection -256..256 */
+    int stick_acc[2][2];
+    int slide[2][2];                /* distance still to go, 1/256 frames */
+    int pulse[2];                   /* directions pressed for this frame */
 
     uint64_t frame, vic_frames;
     int ready_seen;
@@ -279,15 +284,56 @@ static void publish_frame(c64host *h)
     h->ready_seq = ++h->seq;
 }
 
+/* The C64's joystick only knows on and off. Finer control comes from time:
+ * most games move something by a fixed step in every frame in which they see
+ * a direction, so the number of frames is the distance. Per axis:
+ * - stick: pressed for a share of the time that grows with the deflection, in
+ *   pulses of two frames (some games look only every other frame)
+ * - slide: pressed for exactly as many frames as asked for */
+static void joystick_apply(c64host *h, int p)
+{
+    c64_joystick(&h->m, p + 1, (uint8_t)(h->joy[p] | h->pulse[p]));
+}
+
+static void joystick_frame(c64host *h)
+{
+    static const int dir[2][2] = { { C64_JOY_LEFT, C64_JOY_RIGHT }, { C64_JOY_UP, C64_JOY_DOWN } };
+    for (int p = 0; p < 2; p++) {
+        int bits = 0;
+        for (int a = 0; a < 2; a++) {
+            int both = dir[a][0] | dir[a][1], d = h->stick[p][a], *acc = &h->stick_acc[p][a];
+            if (d == 0) {
+                *acc = 256;                     /* the first pulse comes at once */
+            } else if (h->frame & 1) {
+                bits |= h->pulse[p] & both;     /* second frame of the pulse */
+            } else {
+                *acc += d < 0 ? -d : d;
+                if (*acc >= 256) {
+                    *acc = *acc >= 512 ? 256 : *acc - 256;
+                    bits |= dir[a][d > 0];
+                }
+            }
+            int *s = &h->slide[p][a];
+            if (*s >= 256) { bits |= dir[a][1]; *s -= 256; }
+            else if (*s <= -256) { bits |= dir[a][0]; *s += 256; }
+        }
+        if (bits != h->pulse[p]) {
+            h->pulse[p] = bits;
+            joystick_apply(h, p);
+        }
+    }
+}
+
 static void frame_done(c64host *h)
 {
     h->frame++;
     publish_frame(h);
     process_events(h);
+    joystick_frame(h);
     typer_frame(&h->typer, &h->m);
     h->ready_seen = screen_has_ready(&h->m);
     if (h->nheld || h->host_shift || h->restore_down || typer_busy(&h->typer) || h->sid_playing ||
-        h->joy[0] || h->joy[1])
+        h->joy[0] || h->joy[1] || h->pulse[0] || h->pulse[1])
         h->used = 1;
     if (h->prg && h->ready_seen) {
         h->used = 1;
@@ -382,8 +428,8 @@ static void reset_locked(c64host *h)
     h->autostart = NULL;
     h->autorun = 0;
     h->sid_pending = h->sid_playing = 0;
-    c64_joystick(&h->m, 1, (uint8_t)h->joy[0]);
-    c64_joystick(&h->m, 2, (uint8_t)h->joy[1]);
+    joystick_apply(h, 0);
+    joystick_apply(h, 1);
 }
 
 /* Before a program is started: power off and on, unless nothing has happened
@@ -682,7 +728,7 @@ void c64host_joystick(c64host *h, int port, int bits)
     if (port != 1 && port != 2) return;
     pthread_mutex_lock(&h->lock);
     h->joy[port - 1] = bits & 0x1F;
-    c64_joystick(&h->m, port, (uint8_t)(bits & 0x1F));
+    joystick_apply(h, port - 1);
     pthread_mutex_unlock(&h->lock);
 }
 
@@ -690,9 +736,45 @@ int c64host_joystick_bits(c64host *h, int port)
 {
     if (port != 1 && port != 2) return 0;
     pthread_mutex_lock(&h->lock);
-    int bits = h->joy[port - 1];
+    int bits = h->joy[port - 1] | h->pulse[port - 1];
     pthread_mutex_unlock(&h->lock);
     return bits;
+}
+
+static int clamp(int v, int limit)
+{
+    return v < -limit ? -limit : v > limit ? limit : v;
+}
+
+void c64host_joystick_stick(c64host *h, int port, int x, int y)
+{
+    if (port != 1 && port != 2) return;
+    pthread_mutex_lock(&h->lock);
+    h->stick[port - 1][0] = clamp(x, 256);
+    h->stick[port - 1][1] = clamp(y, 256);
+    pthread_mutex_unlock(&h->lock);
+}
+
+void c64host_joystick_slide(c64host *h, int port, int dx, int dy)
+{
+    if (port != 1 && port != 2) return;
+    pthread_mutex_lock(&h->lock);
+    int *s = h->slide[port - 1];
+    s[0] = clamp(s[0] + clamp(dx, C64HOST_SLIDE_MAX), C64HOST_SLIDE_MAX);
+    s[1] = clamp(s[1] + clamp(dy, C64HOST_SLIDE_MAX), C64HOST_SLIDE_MAX);
+    pthread_mutex_unlock(&h->lock);
+}
+
+void c64host_joystick_stop(c64host *h)
+{
+    pthread_mutex_lock(&h->lock);
+    memset(h->stick, 0, sizeof h->stick);
+    memset(h->slide, 0, sizeof h->slide);
+    for (int p = 0; p < 2; p++) {
+        h->pulse[p] = 0;
+        joystick_apply(h, p);
+    }
+    pthread_mutex_unlock(&h->lock);
 }
 
 /* With the real 1541 the snapshot carries its state behind the machine:
@@ -825,8 +907,8 @@ int c64host_snapshot_load(c64host *h, const uint8_t *data, size_t len)
         memset(h->key_free, 0, sizeof h->key_free);
         c64_restore(&h->m, 0);
         h->restore_down = 0;
-        c64_joystick(&h->m, 1, (uint8_t)h->joy[0]);
-        c64_joystick(&h->m, 2, (uint8_t)h->joy[1]);
+        joystick_apply(h, 0);
+        joystick_apply(h, 1);
         h->m.disk_result = 0;
         typer_init(&h->typer);
         h->autostart = NULL;

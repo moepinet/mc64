@@ -114,6 +114,17 @@ int c64host_disk_event(c64host *h);
 void c64host_joystick(c64host *h, int port, int bits);
 int c64host_joystick_bits(c64host *h, int port);   /* current state (tests) */
 
+/* Finer control for touch screens, on top of c64host_joystick (x > 0 = right,
+ * y > 0 = down). stick: deflection -256..256; the direction is pressed for a
+ * share of the time, at 256 all the time. slide: press a direction for
+ * exactly this many frames (in 1/256 frames, added to what is still to go, at
+ * most C64HOST_SLIDE_MAX), so a bat that moves a fixed step per frame follows
+ * the finger. stop: end both on both ports. */
+#define C64HOST_SLIDE_MAX (30 * 256)
+void c64host_joystick_stick(c64host *h, int port, int x, int y);
+void c64host_joystick_slide(c64host *h, int port, int dx, int dy);
+void c64host_joystick_stop(c64host *h);
+
 /* SID chip: 6581 (SID_6581, default) or 8580 (SID_8580); persists across
  * reset and snapshots */
 void c64host_sid_model(c64host *h, int model);

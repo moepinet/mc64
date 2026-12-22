@@ -87,20 +87,39 @@ func keyFace(_ label: String, pressed: Bool = false, highlighted: Bool = false,
         .foregroundStyle(highlighted ? .black : .white)
 }
 
-/// Small button that hides and shows the key bar (joystick in landscape)
-struct KeyBarToggle: View {
+/// Small handle above the key bar (joystick in landscape): swipe down or tap to
+/// hide the bar, swipe up or tap to get it back until the game goes on
+struct KeyBarHandle: View {
     @EnvironmentObject var emu: Emulator
+    @State private var done = false
+
+    private var shown: Bool { !emu.keyBarHidden || emu.keyBarPeek }
+
+    private func show(_ on: Bool) {
+        guard on != shown else { return }
+        withAnimation(.easeOut(duration: 0.2)) { emu.showKeyBar(on) }
+    }
 
     var body: some View {
-        Button { emu.keyBarHidden.toggle() } label: {
-            Image(systemName: emu.keyBarHidden ? "keyboard" : "keyboard.chevron.compact.down")
-                .font(.system(size: 17, weight: .semibold))
-                .foregroundStyle(.white)
-                .frame(width: 52, height: 38)
-                .background(RoundedRectangle(cornerRadius: 6).fill(Color(white: 0.28)))
-        }
-        .buttonStyle(.plain)
-        .accessibilityLabel(emu.keyBarHidden ? "Show Key Bar" : "Hide Key Bar")
+        Image(systemName: shown ? "chevron.compact.down" : "chevron.compact.up")
+            .font(.system(size: 24, weight: .bold))
+            .foregroundStyle(.white.opacity(0.75))
+            .shadow(color: .black, radius: 2)
+            .frame(width: 180, height: 32)
+            .contentShape(Rectangle())
+            .gesture(DragGesture(minimumDistance: 0)
+                .onChanged { v in
+                    guard !done, abs(v.translation.height) > 12 else { return }
+                    done = true
+                    show(v.translation.height < 0)
+                }
+                .onEnded { v in
+                    if !done && abs(v.translation.width) < 12 { show(!shown) }
+                    done = false
+                })
+            .accessibilityLabel(shown ? "Hide Key Bar" : "Show Key Bar")
+            .accessibilityAddTraits(.isButton)
+            .accessibilityAction { show(!shown) }
     }
 }
 

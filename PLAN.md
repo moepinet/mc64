@@ -152,7 +152,8 @@ The core is portable C (C11) without dependencies; the app comes later in Swift/
   keys on the right; like a laptop (rotated): the whole picture on top, below it directly under the fold
   the key bar and below that the iPhone keyboard, which opens by itself (the
   key height depends on the space down to the keyboard). Closed and fully open:
-  the layout with the larger picture. Key bar in one row with 12 keys (RUN/STOP,
+  the layout with the larger picture. With the joystick as a laptop: fire and stick below the
+  fold, the whole key bar always at the bottom in two rows (14 keys). Key bar in one row with 12 keys (RUN/STOP,
   F1–F8 as a menu, SHIFT, C=, CTRL, CLR/HOME, cursor, joystick toggle, app menu);
   RESTORE and "Show Keyboard" in the app menu, tapping the picture opens the keyboard.
   On-screen joystick (`ios/mC64/JoystickPad.swift`): stick with 8 directions, two
@@ -163,11 +164,24 @@ The core is portable C (C11) without dependencies; the app comes later in Swift/
   "Left-Handed (Fire on the Right)" in the menu, saved. In landscape left and right
   of the picture in narrow columns (at least 120 pt, 100 pt on small screens such as the closed Duo
   turned sideways) with the key bar below, which then starts with
-  SPACE and RETURN (14 keys); where hiding the bar makes the picture larger (normal iPhones, not the
-  open Duo), a button at the top of the right column hides and shows it (saved); hidden, the picture
-  takes the full height down to the screen edge and the columns shrink. Also checked on the closed
-  Duo turned sideways. On the Duo as a laptop below the fold. Checked with PEEK(56320): fire
+  SPACE and RETURN (14 keys). A handle above the bar hides it (pull down or tap, saved, also
+  "Hide Key Bar" in the menu); hidden, the picture takes the full height down to the screen edge.
+  Swiping up from the handle shows the bar over the picture until the stick or fire
+  is touched. Large screens (short side from 560 pt: iPad, the Duo's inner screen) have the space:
+  there the bar always stays, without handle and menu entry, and the stick is at most 120 pt wide
+  (about 2 cm on the Duo). The stick's center follows a finger that goes farther than 60 % of the
+  radius, so changing direction only takes a short way. "Maximize Picture": stick and fire lie on top of the picture. Also checked on the closed
+  Duo turned sideways. Checked with PEEK(56320): fire
   15, left 27, up-left 26; autofire 20 toggles in 2 s. All postures inspected.
+  Joystick control (2026-12-22), chosen in the menu, remembered per game (disk or
+  program name): the C64 joystick is digital, so finer control means fewer
+  frames with the direction held. "Stick": held as long as the finger is there. "Gentle Stick": the
+  farther the stick, the larger the share of the frames. "Swipe" (suggested for Krakout and
+  Wizball): the half of the picture beside fire is a trackpad, every bit of the way is an exact
+  number of frames (`c64host_joystick_slide`), "Swipe Speed" scales it. Measured: Krakout's bat moves
+  3 pixels per frame, at normal speed it follows the finger 1:1 on the screen;
+  Wizball reaches full spin after only 8 frames ($B21C, 6 per frame up to 48), which
+  is why a normal stick feels like all or nothing.
   Not yet on a real iPhone (needs signing with one's own Apple ID).
   Tapes (`.t64`, `core/t64.[ch]`): the image sits in the datasette (host layer, not part of
   the machine state, so snapshots stay compatible). `c64_run_tape` checks before each

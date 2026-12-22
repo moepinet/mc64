@@ -20,7 +20,10 @@ final class JoystickInput {
 
     var port: Int32 = 2 {
         didSet {
-            if oldValue != port { c64host_joystick(host, oldValue, 0) }
+            if oldValue != port {
+                c64host_joystick(host, oldValue, 0)
+                c64host_joystick_stop(host)
+            }
             send()
         }
     }
@@ -72,8 +75,20 @@ final class JoystickInput {
         send()
     }
 
+    /// Gentle stick: deflection -1…1 per axis (y down); the direction is
+    /// pressed for a share of the time that grows with the deflection
+    func setTouchStick(x: Double, y: Double) {
+        c64host_joystick_stick(host, port, Int32(x * 256), Int32(y * 256))
+    }
+
+    /// Swipe: press a direction for this many frames (added to what is still to go)
+    func slide(x: Double, y: Double) {
+        c64host_joystick_slide(host, port, Int32((x * 256).rounded()), Int32((y * 256).rounded()))
+    }
+
     func releaseTouch() {
         touchBits = 0
+        c64host_joystick_stop(host)
         setAutofire(false)
     }
 

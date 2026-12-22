@@ -57,6 +57,7 @@ final class Emulator: ObservableObject {
         didSet {
             if !demo { UserDefaults.standard.set(joystickMode, forKey: "joystickMode") }
             if joystickMode { showKeyboard(false) } else { joystick.releaseTouch() }
+            keyBarPeek = false
         }
     }
     /// Left-handed: fire on the right, stick on the left. Default (right-handed):
@@ -65,9 +66,72 @@ final class Emulator: ObservableObject {
         didSet { UserDefaults.standard.set(leftHanded, forKey: "leftHanded") }
     }
     var fireOnLeft: Bool { !leftHanded }
-    /// Key bar hidden (joystick in landscape on normal iPhones), stored
+    /// Key bar hidden (joystick in landscape), stored
     @Published var keyBarHidden = UserDefaults.standard.bool(forKey: "keyBarHidden") {
-        didSet { UserDefaults.standard.set(keyBarHidden, forKey: "keyBarHidden") }
+        didSet {
+            UserDefaults.standard.set(keyBarHidden, forKey: "keyBarHidden")
+            keyBarPeek = false
+            if keyBarHidden && joystickMode { flash("Swipe up at the bottom to get the keys back") }
+        }
+    }
+    /// The hidden key bar is shown over the picture until the game goes on
+    @Published private(set) var keyBarPeek = false
+
+    /// Handle above the key bar: a hidden bar only comes back for a moment
+    /// (for good with the menu)
+    func showKeyBar(_ on: Bool) {
+        if on {
+            keyBarPeek = true
+        } else if keyBarPeek {
+            keyBarPeek = false
+        } else {
+            keyBarHidden = true
+        }
+    }
+
+    /// Stick or fire touched: the player goes on
+    func hideKeyBarPeek() {
+        if keyBarPeek { keyBarPeek = false }
+    }
+
+    /// Stick or swiping and how far a swipe goes, remembered for each game
+    @Published private(set) var stickMode = StickMode.stick
+    @Published private(set) var swipeSpeed = SwipeSpeed.normal
+    private var game = ""
+
+    func choose(_ mode: StickMode) {
+        joystick.releaseTouch()
+        stickMode = mode
+        remember(mode.rawValue, in: "stickModes")
+    }
+
+    func choose(_ speed: SwipeSpeed) {
+        swipeSpeed = speed
+        remember(speed.rawValue, in: "swipeSpeeds")
+    }
+
+    private func remember(_ value: Any, in key: String) {
+        guard !game.isEmpty else { return }
+        var all = UserDefaults.standard.dictionary(forKey: key) ?? [:]
+        all[game] = value
+        UserDefaults.standard.set(all, forKey: key)
+    }
+
+    /// Another game: its own control, else the suggested one
+    private func gameChanged(_ name: String) {
+        game = name.lowercased()
+        let modes = UserDefaults.standard.dictionary(forKey: "stickModes") ?? [:]
+        let speeds = UserDefaults.standard.dictionary(forKey: "swipeSpeeds") ?? [:]
+        joystick.releaseTouch()
+        stickMode = (modes[game] as? String).flatMap(StickMode.init) ?? StickMode.suggested(for: game)
+        swipeSpeed = (speeds[game] as? Int).flatMap(SwipeSpeed.init) ?? .normal
+        if stickMode == .swipe && joystickMode { flash("Swipe control – change it in the menu") }
+    }
+
+    /// Points on the screen for one C64 pixel
+    var pictureScale: Double {
+        let width = screen?.bounds.width ?? 0
+        return width > 0 ? Double(width / shownBorder.rect.width) : 2
     }
     /// SID chip: 6581 (old C64, default) or 8580 (C64C), stored
     @Published var sidModel: Int32 = UserDefaults.standard.integer(forKey: "sidModel") == Int(SID_8580)
@@ -261,6 +325,7 @@ final class Emulator: ObservableObject {
         demo = true
         joystickMode = true
         title = "Demo"
+        gameChanged("")
         screen?.resetAutoBorder()
         updateRunning()
         flash("“Leave Demo” is in the menu")
@@ -272,6 +337,7 @@ final class Emulator: ObservableObject {
         demo = false
         joystickMode = joystickModeBefore
         title = ""
+        gameChanged("")
         screen?.resetAutoBorder()
         loadROMs()
     }
@@ -410,7 +476,12 @@ final class Emulator: ObservableObject {
             let rc = data.withUnsafeBytes { raw in
                 c64host_load_prg(host, raw.bindMemory(to: UInt8.self).baseAddress, raw.count, 1)
             }
-            if rc == 0 { title = url.lastPathComponent } else { alert("\(url.lastPathComponent) is too short") }
+            guard rc == 0 else {
+                alert("\(url.lastPathComponent) is too short")
+                return
+            }
+            title = url.lastPathComponent
+            gameChanged(url.deletingPathExtension().lastPathComponent)
         case "d64":
             writeBackDisk()
             let rc = data.withUnsafeBytes { raw in
@@ -424,6 +495,8 @@ final class Emulator: ObservableObject {
             }
             diskURL = localCopy(of: url, data: data, in: Emulator.diskDir)
             updateTitle(url.lastPathComponent)
+            // another side of the same game keeps the control
+            if autostart || game.isEmpty { gameChanged(url.deletingPathExtension().lastPathComponent) }
         case "t64":
             let rc = data.withUnsafeBytes { raw in
                 c64host_insert_tape(host, raw.bindMemory(to: UInt8.self).baseAddress, raw.count,
@@ -436,8 +509,9 @@ final class Emulator: ObservableObject {
             }
             _ = localCopy(of: url, data: data, in: Emulator.tapeDir)      // found again for save games
             title = url.lastPathComponent
+            if autostart || game.isEmpty { gameChanged(url.deletingPathExtension().lastPathComponent) }
         case "c64snap":
-            loadChecked(data)
+            loadChecked(data, name: url.deletingPathExtension().lastPathComponent)
         case "sid":
             guard let t = SidTune(data: data) else {
                 alert("\(url.lastPathComponent) is not a playable SID file")
@@ -568,7 +642,7 @@ final class Emulator: ObservableObject {
             alert("Can't read \(game.name)")
             return
         }
-        loadChecked(data)
+        loadChecked(data, name: game.name)
     }
 
     func deleteGame(_ game: SaveGame) {
@@ -578,7 +652,7 @@ final class Emulator: ObservableObject {
     /// Check before loading: refuse unloadable snapshots, insert a missing
     /// disk or tape if it is on the iPhone (Disks/, Tapes/, Games/, Documents)
     /// or in the chosen folder, ask before loading despite warnings
-    func loadChecked(_ data: Data) {
+    func loadChecked(_ data: Data, name: String = "") {
         var check = SnapshotCheck(host: host, data: data)
         if let r = check.refusal {
             alert(r.title, r.text)
@@ -604,7 +678,11 @@ final class Emulator: ObservableObject {
             }
         }
         let note = check.note
-        let load: () -> Void = { [weak self] in self?.loadSnapshot(data, note: note) }
+        // the game (for its joystick control) is the disk, without it the save game
+        let missing = check.diskMissing || check.tapeMissing
+        let load: () -> Void = { [weak self] in
+            self?.loadSnapshot(data, name: name, otherGame: missing, note: note)
+        }
         if check.warnings.isEmpty {
             load()
         } else {
@@ -614,7 +692,7 @@ final class Emulator: ObservableObject {
         }
     }
 
-    private func loadSnapshot(_ data: Data, note: String?) {
+    private func loadSnapshot(_ data: Data, name: String, otherGame: Bool, note: String?) {
         screen?.resetAutoBorder()
         let rc = data.withUnsafeBytes { raw in
             c64host_snapshot_load(host, raw.bindMemory(to: UInt8.self).baseAddress, raw.count)
@@ -623,6 +701,12 @@ final class Emulator: ObservableObject {
             settingDrive = true                 // a snapshot may switch the real 1541 on
             trueDrive = c64host_true_drive(host) != 0
             settingDrive = false
+            // its disk may have been inserted just now
+            if !demo, !otherGame, let disk = diskURL {
+                gameChanged(disk.deletingPathExtension().lastPathComponent)
+            } else if !demo, otherGame || game.isEmpty, !name.isEmpty {
+                gameChanged(SaveGames.gameName(name))
+            }
             flash(note.map { "Save game loaded (\($0))" } ?? "Save game loaded")
         } else {
             alert("Save Game Doesn't Fit", "It comes from a different version of the emulator.")

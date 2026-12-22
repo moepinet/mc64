@@ -75,6 +75,18 @@ static void type_fast(const char *s)
     for (; *s; s++) tap(100 + *s, key_for(*s));
 }
 
+/* Runs n frames and counts those with one of these directions on port 2 */
+static int joy_frames(int n, int bits)
+{
+    int count = 0;
+    for (int i = 0; i < n; i++) {
+        uint64_t f = c64host_frames(h);
+        while (c64host_frames(h) == f) c64host_render(h, NULL, 8);
+        if (c64host_joystick_bits(h, 2) & bits) count++;
+    }
+    return count;
+}
+
 int main(void)
 {
     h = c64host_create();
@@ -375,6 +387,30 @@ int main(void)
     check(on_screen("\n 11 "), "joystick 2 fire + left: PEEK(56320) AND 31 = 11");
     typed("print peek(56320) and 31\n");
     check(on_screen("\n 31 "), "joystick 2 released: 31");
+
+    /* Stick and slide: count the frames in which a direction is pressed */
+    {
+        c64host_joystick_slide(h, 2, 0, 5 * 256 + 128);
+        int five = joy_frames(40, C64_JOY_DOWN) == 5;
+        c64host_joystick_slide(h, 2, 0, 128);           /* the two halves make one step */
+        check(five && joy_frames(10, C64_JOY_DOWN) == 1, "slide down: exactly 5 frames, then 1");
+        c64host_joystick_slide(h, 2, 8 * 256, 0);
+        c64host_joystick_slide(h, 2, -11 * 256, 0);
+        check(joy_frames(20, C64_JOY_LEFT) == 3 && joy_frames(20, C64_JOY_RIGHT) == 0,
+              "slide back: only the difference");
+        c64host_joystick_slide(h, 2, 0, -100000);
+        check(joy_frames(60, C64_JOY_UP) == C64HOST_SLIDE_MAX / 256, "slide: limit");
+        c64host_joystick_stick(h, 2, 64, 0);
+        int quarter = joy_frames(80, C64_JOY_RIGHT);
+        c64host_joystick_stick(h, 2, -256, 128);
+        joy_frames(4, 0);
+        int all = joy_frames(80, C64_JOY_LEFT), half = joy_frames(80, C64_JOY_DOWN);
+        check(quarter >= 20 && quarter <= 22 && all == 80 && half == 40,
+              "stick: a quarter, half and all of the time");
+        c64host_joystick_slide(h, 2, 0, 2560);
+        c64host_joystick_stop(h);
+        check(c64host_joystick_bits(h, 2) == 0 && joy_frames(20, 0x1F) == 0, "stop: all released");
+    }
 
     /* Snapshot */
     typed("a=42\n");

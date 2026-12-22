@@ -110,6 +110,7 @@ ios-device:
 	$(XCODE) $(IOSFLAGS) -sdk iphoneos -configuration Release CODE_SIGNING_ALLOWED=NO build
 
 # trial and purchase with Apple's local test store, in the simulator SIM
+# (the first run after a fresh installation finds no products: run it again)
 SIM ?= iPhone 17
 iostest:
 	$(XCODE) -project ios/mC64.xcodeproj -scheme mC64 -derivedDataPath $(B)/ios-test \
