@@ -83,6 +83,7 @@ struct SnapshotCheck {
         if refusal != nil { return "doesn't fit this version" }
         var parts: [String] = []
         if info.sid_model >= 0 { parts.append(info.sid_model == SID_8580 ? "SID 8580" : "SID 6581") }
+        if info.ntsc != 0 { parts.append("NTSC") }
         if info.has_disk != 0 { parts.append("Disk “\(diskName)”") }
         if info.has_tape != 0 { parts.append("Tape “\(tapeLabel)”") }
         return parts.joined(separator: " · ")

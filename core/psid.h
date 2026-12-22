@@ -24,6 +24,7 @@ typedef struct psid_info {
     uint32_t speed;                             /* bit n: song n+1 uses the CIA timer */
     uint16_t load, end, init, play;             /* end exclusive */
     int basic;                                  /* RSID with BASIC program (not supported) */
+    int ntsc;                                   /* made for the American C64 only */
 } psid_info;
 
 /* Read the header. 0 = ok, -1 = not a SID file. */

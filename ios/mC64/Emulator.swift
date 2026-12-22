@@ -110,6 +110,43 @@ final class Emulator: ObservableObject {
         remember(speed.rawValue, in: "swipeSpeeds")
     }
 
+    /// European or American C64, remembered for each game
+    @Published private(set) var video = VideoStandard.pal
+    /// The program, disk or tape that was started, and whether something is running
+    private var started: URL?
+    private var inGame = false
+
+    /// Another C64: the running game starts again on it
+    func choose(_ standard: VideoStandard) {
+        guard standard != video else { return }
+        let url = started
+        let change: () -> Void = { [weak self] in
+            guard let self else { return }
+            VideoStandard.remember(standard, for: self.game)
+            if let url {
+                self.open(url, video: standard)
+            } else {
+                self.reset()
+                self.setVideo(standard)
+            }
+        }
+        guard inGame else { return change() }
+        confirmation = Confirmation(
+            title: "Switch to \(standard.title)?",
+            text: "The C64 is switched off and on" + (url == nil ? "." : " and the game starts again.")
+                + " Save your game first if you want to keep it. A saved game keeps its own setting.",
+            button: "Switch", action: change)
+    }
+
+    private func setVideo(_ standard: VideoStandard) {
+        c64host_set_ntsc(host, Int32(standard.rawValue))
+        syncVideo()
+    }
+
+    private func syncVideo() {
+        video = c64host_ntsc(host) != 0 ? .ntsc : .pal
+    }
+
     private func remember(_ value: Any, in key: String) {
         guard !game.isEmpty else { return }
         var all = UserDefaults.standard.dictionary(forKey: key) ?? [:]
@@ -321,6 +358,9 @@ final class Emulator: ObservableObject {
         ejectDisk()
         tune = nil
         c64host_load_demo(host)
+        started = nil
+        inGame = false
+        syncVideo()
         joystickModeBefore = joystickMode
         demo = true
         joystickMode = true
@@ -452,7 +492,7 @@ final class Emulator: ObservableObject {
     // ---------- Files ----------
 
     /// load and start a .prg, insert a .d64 or .t64 (with autostart) or load a snapshot
-    func open(_ url: URL, autostart: Bool = true) {
+    func open(_ url: URL, autostart: Bool = true, video standard: VideoStandard? = nil) {
         guard romsLoaded else {
             alert("ROM Files Missing", "To open \(url.lastPathComponent), the C64 needs your own ROM files first.")
             return
@@ -470,7 +510,13 @@ final class Emulator: ObservableObject {
             return
         }
         let ext = url.pathExtension.lowercased()
-        if autostart, ["prg", "d64", "t64"].contains(ext) { tune = nil }     // c64host starts afresh
+        let starts = autostart && ["prg", "d64", "t64"].contains(ext)
+        if starts {                                     // c64host switches off and on for it
+            tune = nil
+            setVideo(standard ?? VideoStandard.of(game: VideoStandard.game(url)))
+            started = url
+            inGame = true
+        }
         switch ext {
         case "prg":
             let rc = data.withUnsafeBytes { raw in
@@ -494,6 +540,7 @@ final class Emulator: ObservableObject {
                 return
             }
             diskURL = localCopy(of: url, data: data, in: Emulator.diskDir)
+            if starts { started = diskURL }
             updateTitle(url.lastPathComponent)
             // another side of the same game keeps the control
             if autostart || game.isEmpty { gameChanged(url.deletingPathExtension().lastPathComponent) }
@@ -507,7 +554,8 @@ final class Emulator: ObservableObject {
                       "The file has no T64 header or contains no program.")
                 return
             }
-            _ = localCopy(of: url, data: data, in: Emulator.tapeDir)      // found again for save games
+            let copy = localCopy(of: url, data: data, in: Emulator.tapeDir)     // found again for save games
+            if starts { started = copy }
             title = url.lastPathComponent
             if autostart || game.isEmpty { gameChanged(url.deletingPathExtension().lastPathComponent) }
         case "c64snap":
@@ -520,6 +568,9 @@ final class Emulator: ObservableObject {
             t.play(on: host)
             tune = t
             title = t.title
+            started = nil
+            inGame = false
+            syncVideo()
         default:
             alert("Unknown File", "The C64 opens .prg, .d64, .t64, .sid and save games (.c64snap).")
         }
@@ -701,6 +752,9 @@ final class Emulator: ObservableObject {
             settingDrive = true                 // a snapshot may switch the real 1541 on
             trueDrive = c64host_true_drive(host) != 0
             settingDrive = false
+            syncVideo()
+            started = nil
+            inGame = true
             // its disk may have been inserted just now
             if !demo, !otherGame, let disk = diskURL {
                 gameChanged(disk.deletingPathExtension().lastPathComponent)
@@ -770,6 +824,8 @@ final class Emulator: ObservableObject {
 
     func reset() {
         tune = nil
+        started = nil
+        inGame = false
         screen?.resetAutoBorder()
         c64host_reset(host)
     }

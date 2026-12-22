@@ -476,6 +476,41 @@ int main(void)
         free(dsnap);
     }
 
+    /* The American C64: the KERNAL recognizes it, 60 frames per second, a
+     * save game brings its own standard with it */
+    {
+        size_t plen, nlen;
+        uint8_t *pal = c64host_snapshot_save(h, &plen);
+        uint64_t f0 = c64host_frames(h);
+        run(2.0, NULL);
+        int fpal = (int)(c64host_frames(h) - f0);
+        c64host_set_ntsc(h, 1);
+        run(3.0, NULL);
+        check(on_screen("READY.") && c64host_ntsc(h) == 1 && c64host_ram(h, 0x02A6) == 0,
+              "NTSC: starts, the KERNAL recognizes it");
+        f0 = c64host_frames(h);
+        run(2.0, NULL);
+        int fntsc = (int)(c64host_frames(h) - f0);
+        snprintf(what, sizeof what, "frames in 2 seconds: PAL %d, NTSC %d", fpal, fntsc);
+        check(fpal >= 99 && fpal <= 101 && fntsc >= 119 && fntsc <= 120, what);
+        c64host_load_prg(h, prg, sizeof prg, 1);
+        run(4.0, NULL);
+        check(on_screen("\nPRG OK") && c64host_ntsc(h) == 1, "NTSC: stays when a program is started");
+        uint8_t *us = c64host_snapshot_save(h, &nlen);
+        c64_snapinfo a, b;
+        c64host_snapshot_check(h, pal, plen, &a);
+        c64host_snapshot_check(h, us, nlen, &b);
+        int to_pal = c64host_snapshot_load(h, pal, plen) == 0 && c64host_ntsc(h) == 0;
+        int to_us = c64host_snapshot_load(h, us, nlen) == 0 && c64host_ntsc(h) == 1;
+        run(0.5, NULL);
+        check(!a.ntsc && b.ntsc && to_pal && to_us && on_screen("\nPRG OK"), "save games switch PAL and NTSC");
+        c64host_set_ntsc(h, 0);
+        run(3.0, NULL);
+        check(on_screen("READY.") && c64host_ram(h, 0x02A6) == 1, "back to PAL");
+        free(pal);
+        free(us);
+    }
+
     /* Changing the structs makes old snapshots unloadable. If this check fails
      * after such a change, that is intended: enter the new value here and say
      * in the commit that older snapshots no longer load. */

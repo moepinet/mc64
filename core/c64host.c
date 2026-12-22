@@ -462,6 +462,7 @@ void c64host_load_demo(c64host *h)
     c64host_eject_tape(h);
     pthread_mutex_lock(&h->lock);
     c64_load_demo(&h->m);
+    c64_set_ntsc(&h->m, 0);
     reset_locked(h);
     pthread_mutex_unlock(&h->lock);
 }
@@ -523,6 +524,24 @@ void c64host_reset(c64host *h)
     pthread_mutex_unlock(&h->lock);
 }
 
+void c64host_set_ntsc(c64host *h, int ntsc)
+{
+    pthread_mutex_lock(&h->lock);
+    if ((h->m.vic.ntsc != 0) != (ntsc != 0)) {
+        c64_set_ntsc(&h->m, ntsc);
+        reset_locked(h);
+    }
+    pthread_mutex_unlock(&h->lock);
+}
+
+int c64host_ntsc(c64host *h)
+{
+    pthread_mutex_lock(&h->lock);
+    int r = h->m.vic.ntsc;
+    pthread_mutex_unlock(&h->lock);
+    return r;
+}
+
 int c64host_paste(c64host *h, const char *utf8)
 {
     const unsigned char *s = (const unsigned char *)utf8;
@@ -577,8 +596,11 @@ int c64host_play_sid(c64host *h, const uint8_t *data, size_t len, int song)
     if (!copy) return -1;
     memcpy(copy, data, len);
     pthread_mutex_lock(&h->lock);
-    int playing = h->sid_playing;
-    if (!playing) reset_locked(h);              /* clean start up to READY. */
+    int playing = h->sid_playing && h->m.vic.ntsc == info.ntsc;
+    if (!playing) {
+        c64_set_ntsc(&h->m, info.ntsc);         /* the speed the tune was made for */
+        reset_locked(h);                        /* clean start up to READY. */
+    }
     free(h->sid);
     h->sid = copy;
     h->sid_len = len;

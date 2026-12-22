@@ -1,6 +1,6 @@
 # mC64 (moepC64) – C64 emulator for the iPhone – plan
 
-Goal: a C64 emulator (PAL) of our own for the iPhone, without ads. The source code is
+Goal: a C64 emulator (PAL and NTSC) of our own for the iPhone, without ads. The source code is
 free (MIT); in the App Store: 7 days free, then a one-time purchase (decided 2026-12-22).
 The core is portable C (C11) without dependencies; the app comes later in Swift/SwiftUI.
 
@@ -12,7 +12,7 @@ The core is portable C (C11) without dependencies; the app comes later in Swift/
   files into `roms/`. They never go into the repo and are never passed on.
 - Third-party test programs (e.g. Klaus Dormann's functional test, GPL-3.0) live only locally
   in `tests/ext/` and do not go into the repo.
-- Clock: PAL, 985 248 Hz. All components are advanced once per CPU cycle.
+- Clock: PAL, 985 248 Hz (NTSC 1 022 727 Hz). All components are advanced once per CPU cycle.
 
 ## Stages (each usable on its own)
 
@@ -77,7 +77,18 @@ The core is portable C (C11) without dependencies; the app comes later in Swift/
   (joystick 1 fire or PB4 as output), once per frame.
   Sprite crunch: switching Y expansion off in cycle 15 while the flip-flop is clear
   sets MCBASE to ((MC | MCBASE) & $15) | ((MC & MCBASE) & $2A) (after Linus Åkesson).
-  Open: NTSC (6567), pixel delay on color register and mode changes within a
+  NTSC (2026-12-22): the American C64 (6567R8: 65 cycles × 263 lines, 1 022 727 Hz,
+  59.8 frames per second, 60 Hz mains) by a switch `vic6569.ntsc`, which sits in a
+  former gap of the struct: the snapshot layout stays, older save games load as PAL.
+  Sprites 0-2 are fetched two cycles later, the display window is the same. The
+  KERNAL recognizes it at power on, so a change switches off and on. The apps
+  remember PAL or NTSC for each game (`shared/VideoStandard.swift`, Mac menu
+  "Machine", iPhone menu "PAL / NTSC"), default PAL; SID tunes and save games bring
+  their own. Checked: Bruce Lee (American) hangs in every game on PAL, in 2 of 16 on
+  NTSC (it writes the raster line's bit 8 back, possible there in 7 of 263 lines);
+  the Wizball disk crashes on NTSC, its American tape version runs. Not done: the
+  narrower pixels of an American TV; the 6567R56A.
+  Open: pixel delay on color register and mode changes within a
   cycle; border tricks (opening the border, FLI) still untested.
 - Stage 4 done: simple SID of our own (no reSID): three voices with triangle,
   sawtooth, pulse, noise, sync, ring modulation, ADSR with the datasheet

@@ -2,7 +2,7 @@
  * test_vic.c – VIC-II without ROMs: cycle stealing by badlines and sprites,
  * raster IRQ timing, pixels in text, bitmap and multicolor mode,
  * border, XSCROLL, sprites with expansion, priority and collisions, the
- * "FLI bug" of a badline started in mid-line, sprite crunch, light pen.
+ * "FLI bug" of a badline started in mid-line, sprite crunch, light pen, NTSC.
  */
 #include "c64.h"
 
@@ -252,6 +252,42 @@ int main(void)
     c64_poke(&m, 0xDC01, 0x00);                          /* ... low */
     run_frames(1);
     check("Light pen via CIA1 PB4 output: latched at frame start", vic_peek(&m.vic, 0x14) == 0);
+
+    /* ---- 6567R8 (NTSC) ---- */
+    setup();
+    c64_set_ntsc(&m, 1);
+    run_frames(3);
+    {
+        uint64_t c0 = m.cycle;
+        int top = 0, last = 0, first_ba = 0, last_ba = 0;
+        run_frames(1);
+        check("NTSC: 65 cycles x 263 lines", m.cycle - c0 == 65 * 263);
+        for (int k = 0; k < 65 * 263; k++) {
+            c64_tick(&m);
+            if (m.vic.raster > top) top = m.vic.raster;
+            if (m.vic.cycle > last) last = m.vic.cycle;
+        }
+        check("NTSC: raster lines 0-262, cycles 1-65", top == 262 && last == 65);
+        check("NTSC: display window in the same place",
+              px(23, 100) == 14 && px(24, 100) == 6 && px(343, 100) == 6 && px(344, 100) == 14 &&
+              px(100, 50) == 14 && px(100, 51) == 6 && px(100, 250) == 6 && px(100, 251) == 14);
+        c64_poke(&m, 0xD020, 5);
+        run_frames(2);
+        check("NTSC: border above and below, also after line 262",
+              px(100, VIC_VIEW_Y0) == 5 && px(100, 262) == 5 && px(100, 263) == 5 &&
+              px(100, VIC_VIEW_Y0 + VIC_VIEW_H - 1) == 5);
+        c64_poke(&m, 0xD001, 20);                       /* sprite 0 above the display window */
+        c64_poke(&m, 0xD000, 100);
+        c64_poke(&m, 0xD015, 1);
+        run_frames(1);
+        while (!(m.vic.raster == 30 && m.vic.cycle == 1)) c64_tick(&m);
+        for (; m.vic.raster == 30; c64_tick(&m))
+            if (m.vic.ba) { if (!first_ba) first_ba = m.vic.cycle; last_ba = m.vic.cycle; }
+        check("NTSC: sprite 0 takes the bus in cycles 57-61", first_ba == 57 && last_ba == 61);
+        c64_reset(&m);
+        check("NTSC: stays after a reset, sound chip with the same clock",
+              m.vic.ntsc == 1 && m.sid.clock_hz == C64_NTSC_HZ);
+    }
 
     printf("VIC: %d failed\n", fails);
     return fails ? 1 : 0;

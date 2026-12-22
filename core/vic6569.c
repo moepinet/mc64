@@ -1,5 +1,5 @@
 /*
- * vic6569.c – MOS 6569 VIC-II (PAL) after Christian Bauer.
+ * vic6569.c – MOS 6569 (PAL) and 6567R8 (NTSC) VIC-II after Christian Bauer.
  *
  * Sequence of one cycle (vic_tick):
  *   1. Advance cycle/line, raster IRQ (line 0: only in cycle 2)
@@ -18,6 +18,10 @@
  * The g accesses write their 8 pixels into a line buffer by X
  * (column c from X = 24 + 8c + XSCROLL). Background colours are resolved
  * only at output time, so register changes in mid-line take effect.
+ *
+ * The 6567R8 has two more cycles at the end of the line: sprites 0-2 are
+ * fetched two cycles later, everything in the display window is the same.
+ * X runs up to $1FF there and stands still for one cycle ($184) near the end.
  */
 #include "vic6569.h"
 
@@ -30,25 +34,34 @@ const uint8_t vic_palette[16][3] = {
     { 0x6C, 0x6C, 0x6C }, { 0x9A, 0xD2, 0x84 }, { 0x6C, 0x5E, 0xB5 }, { 0x95, 0x95, 0x95 },
 };
 
-/* cycle of the p access per sprite (6569) */
-static const uint8_t sprite_pcycle[8] = { 58, 60, 62, 1, 3, 5, 7, 9 };
+/* What differs between the chips: [0] 6569, [1] 6567R8 */
+static const uint8_t line_cycles[2] = { VIC_CYCLES, VIC_NTSC_CYCLES };
+static const uint16_t frame_lines[2] = { VIC_LINES, VIC_NTSC_LINES };
+/* cycle of the p access per sprite */
+static const uint8_t sprite_pcycle[2][8] = {
+    { 58, 60, 62, 1, 3, 5, 7, 9 }, { 60, 62, 64, 1, 3, 5, 7, 9 },
+};
+#define NTSC_BOTTOM 25              /* lines 0-24 are shown below line 262 */
 
-static uint8_t ba_sprite[VIC_CYCLES + 1];   /* sprites that need BA in cycle c */
-static int8_t sp_first[VIC_CYCLES + 1];     /* cycle with p and first s access */
-static int8_t sp_second[VIC_CYCLES + 1];    /* cycle with second and third s access */
+static uint8_t ba_sprite[2][VIC_NTSC_CYCLES + 1];   /* sprites that need BA in cycle c */
+static int8_t sp_first[2][VIC_NTSC_CYCLES + 1];     /* cycle with p and first s access */
+static int8_t sp_second[2][VIC_NTSC_CYCLES + 1];    /* cycle with second and third s access */
 
 static void init_tables(void)
 {
     memset(ba_sprite, 0, sizeof ba_sprite);
     memset(sp_first, -1, sizeof sp_first);
     memset(sp_second, -1, sizeof sp_second);
-    for (int n = 0; n < 8; n++) {
-        int p = sprite_pcycle[n];
-        sp_first[p] = (int8_t)n;
-        sp_second[p % VIC_CYCLES + 1] = (int8_t)n;
-        for (int k = -3; k <= 1; k++) {
-            int c = ((p - 1 + k) % VIC_CYCLES + VIC_CYCLES) % VIC_CYCLES + 1;
-            ba_sprite[c] |= (uint8_t)(1 << n);
+    for (int t = 0; t < 2; t++) {
+        const int cycles = line_cycles[t];
+        for (int n = 0; n < 8; n++) {
+            int p = sprite_pcycle[t][n];
+            sp_first[t][p] = (int8_t)n;
+            sp_second[t][p % cycles + 1] = (int8_t)n;
+            for (int k = -3; k <= 1; k++) {
+                int c = ((p - 1 + k) % cycles + cycles) % cycles + 1;
+                ba_sprite[t][c] |= (uint8_t)(1 << n);
+            }
         }
     }
 }
@@ -58,9 +71,12 @@ int vic_fb_column(int x)
     return (x - 0x194 + VIC_LINE_PIXELS) % VIC_LINE_PIXELS;
 }
 
-static inline int cycle_x(int cycle)
+/* X coordinate at the start of the current cycle */
+static inline int cycle_x(const vic6569 *v)
 {
-    return (0x194 + 8 * (cycle - 1)) % VIC_LINE_PIXELS;
+    int p = 8 * (v->cycle - 1);
+    if (!v->ntsc) return (0x194 + p) % VIC_LINE_PIXELS;
+    return (0x19C + p - (v->cycle >= 63 ? 8 : 0)) & 0x1FF;
 }
 
 static void update_irq(vic6569 *v)
@@ -174,7 +190,7 @@ static void lightpen_latch(vic6569 *v)
 {
     if (v->lp_done) return;
     v->lp_done = 1;
-    v->lp_x = (uint8_t)(cycle_x(v->cycle) >> 1);
+    v->lp_x = (uint8_t)(cycle_x(v) >> 1);
     v->lp_y = (uint8_t)(v->raster & 0xFF);
     v->irq_latch |= 0x08;
     update_irq(v);
@@ -193,12 +209,15 @@ static void output_pixels(vic6569 *v)
     uint8_t d011 = v->reg[0x11], d016 = v->reg[0x16];
     int top = (d011 & 0x08) ? 51 : 55, bottom = (d011 & 0x08) ? 251 : 247;
     int left = (d016 & 0x08) ? 24 : 31, right = (d016 & 0x08) ? 344 : 335;
-    int x = cycle_x(v->cycle);
-    uint8_t *out = &v->fb[v->cur][v->raster * VIC_LINE_PIXELS + (v->cycle - 1) * 8];
+    int x = cycle_x(v), wrap = v->ntsc ? 0x200 : VIC_LINE_PIXELS;
+    int row = v->ntsc && v->raster < NTSC_BOTTOM ? v->raster + VIC_NTSC_LINES : v->raster;
+    uint8_t blanked[8];
+    uint8_t *out = v->cycle > VIC_CYCLES ? blanked
+                   : &v->fb[v->cur][row * VIC_LINE_PIXELS + (v->cycle - 1) * 8];
     uint8_t shifting = 0;
     for (int n = 0; n < 8; n++) if (v->spos[n] >= 0) shifting |= (uint8_t)(1 << n);
 
-    for (int i = 0; i < 8; i++, x = (x + 1) % VIC_LINE_PIXELS) {
+    for (int i = 0; i < 8; i++, x = x + 1 == wrap ? 0 : x + 1) {
         /* border flip-flops (Bauer 3.9, rules 1, 4, 5, 6) */
         if (x == right) v->main_ff = 1;
         if (x == left) {
@@ -207,9 +226,13 @@ static void output_pixels(vic6569 *v)
             if (!v->vert_ff) v->main_ff = 0;
         }
 
-        uint8_t gc = v->gfx_col[x], fg = v->gfx_fg[x];
-        v->gfx_col[x] = 16;                     /* free for the next line */
-        v->gfx_fg[x] = 0;
+        uint8_t gc = 16, fg = 0;
+        if (x < VIC_LINE_PIXELS) {
+            gc = v->gfx_col[x];
+            fg = v->gfx_fg[x];
+            v->gfx_col[x] = 16;                 /* free for the next line */
+            v->gfx_fg[x] = 0;
+        }
         uint8_t col = gc >= 16 ? (v->reg[0x21 + gc - 16] & 0x0F) : gc;
 
         if (v->disp | shifting) {
@@ -263,14 +286,26 @@ static void output_pixels(vic6569 *v)
 
 /* ---------- Cycle ---------- */
 
+/* Frame completed: from now on into the other buffer. NTSC: its topmost lines
+ * (above the visible picture, border colour) are the last ones of this one. */
+static void frame_done(vic6569 *v)
+{
+    const uint8_t *done = v->fb[v->cur];
+    v->cur ^= 1;
+    v->frames++;
+    if (v->ntsc)
+        memcpy(v->fb[v->cur], done + VIC_NTSC_LINES * VIC_LINE_PIXELS, NTSC_BOTTOM * VIC_LINE_PIXELS);
+}
+
 void vic_tick(vic6569 *v)
 {
-    if (++v->cycle > VIC_CYCLES) {
+    const int t = v->ntsc != 0;
+    if (++v->cycle > line_cycles[t]) {
         v->cycle = 1;
-        if (++v->raster >= VIC_LINES) {
+        if (++v->raster == NTSC_BOTTOM && t) frame_done(v);
+        if (v->raster >= frame_lines[t]) {
             v->raster = 0;
-            v->cur ^= 1;                        /* switch the completed frame */
-            v->frames++;
+            if (!t) frame_done(v);
             v->den_latch = 0;
             v->vcbase = 0;                      /* Bauer: in line 0 */
             v->lp_done = 0;                     /* light pen: again in this frame */
@@ -347,13 +382,13 @@ void vic_tick(vic6569 *v)
     }
 
     /* sprite memory accesses */
-    int n = sp_first[c];
+    int n = sp_first[t][c];
     if (n >= 0) {
         uint16_t vm = (uint16_t)((v->reg[0x18] & 0xF0) << 6);
         v->ptr[n] = v->mem(v->ctx, (uint16_t)(vm | 0x3F8 | n));
         if (v->dma & (1 << n)) v->sdata[n] = (uint32_t)s_access(v, n) << 16;
     }
-    n = sp_second[c];
+    n = sp_second[t][c];
     if (n >= 0 && (v->dma & (1 << n))) {
         v->sdata[n] |= (uint32_t)s_access(v, n) << 8;
         v->sdata[n] |= s_access(v, n);
@@ -363,7 +398,7 @@ void vic_tick(vic6569 *v)
     if (c >= 16 && c <= 55) g_access(v);
     if (v->badline && c >= 15 && c <= 54) c_access(v);
 
-    v->ba = (v->badline && c >= 12 && c <= 54) || (v->dma & ba_sprite[c]);
+    v->ba = (v->badline && c >= 12 && c <= 54) || (v->dma & ba_sprite[t][c]);
     v->ba_count = v->ba ? (uint8_t)(v->ba_count < 3 ? v->ba_count + 1 : 3) : 0;
 
     output_pixels(v);
@@ -439,8 +474,10 @@ void vic_write(vic6569 *v, uint8_t r, uint8_t val)
 
 void vic_init(vic6569 *v, vic_mem_fn mem, void *ctx, const uint8_t *color_ram)
 {
+    uint8_t ntsc = v->ntsc;
     init_tables();
     memset(v, 0, sizeof *v);
+    v->ntsc = ntsc;
     v->mem = mem;
     v->ctx = ctx;
     v->color_ram = color_ram;

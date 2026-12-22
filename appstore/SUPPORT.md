@@ -1,6 +1,6 @@
 # moepC64 – Help
 
-moepC64 emulates a PAL C64 on the iPhone and iPad.
+moepC64 emulates a PAL or NTSC C64 on the iPhone and iPad.
 
 ## Getting started
 

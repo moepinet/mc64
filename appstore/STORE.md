@@ -43,7 +43,7 @@ moepC64 is an accurate emulator of the C64 for iPhone and iPad.
 IMPORTANT: The app contains no ROM files and no games. To use the C64 you need your own BASIC, KERNAL and CHARGEN ROM files. Without them you can play the built-in demo: raster bars, eight sprites, a scroller, three-voice music and a small game, all written for this app.
 
 THE MACHINE
-• Processor, video chip and timers emulated cycle by cycle (PAL)
+• Processor, video chip and timers emulated cycle by cycle (PAL and NTSC)
 • Sound chip in two versions: 6581 (old C64) and 8580 (C64C)
 • Optional exact emulation of the 1541 floppy drive at original speed (needs your own 1541 ROM file)
 
@@ -105,7 +105,7 @@ moepC64 ist ein genauer Emulator des C64 für iPhone und iPad.
 WICHTIG: Die App enthält keine ROM-Dateien und keine Spiele. Für den C64 brauchst du deine eigenen ROM-Dateien BASIC, KERNAL und CHARGEN. Ohne sie kannst du die eingebaute Demo spielen: Farbbalken, acht Sprites, Laufschrift, dreistimmige Musik und ein kleines Spiel, alles eigens für diese App geschrieben.
 
 DIE MASCHINE
-• Prozessor, Videochip und Timer taktgenau emuliert (PAL)
+• Prozessor, Videochip und Timer taktgenau emuliert (PAL und NTSC)
 • Soundchip in zwei Versionen: 6581 (alter C64) und 8580 (C64C)
 • Auf Wunsch ein genau emuliertes 1541-Laufwerk in Originalgeschwindigkeit (braucht deine eigene 1541-ROM-Datei)
 

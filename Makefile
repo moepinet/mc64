@@ -62,7 +62,7 @@ MACOBJ   = $(B)/mac-obj
 MACAPP   = $(B)/moepC64.app
 SWIFTSRC = mac/main.swift mac/C64View.swift shared/Audio.swift shared/Joystick.swift \
            shared/Frame.swift shared/KeyMap.swift shared/SidTune.swift shared/ScreenRenderer.swift \
-           shared/SaveGames.swift mac/JoystickKeys.swift
+           shared/SaveGames.swift shared/VideoStandard.swift mac/JoystickKeys.swift
 # one icon for the Mac and the iPhone (Icon Composer format, keeps its colors in dark mode)
 ICON     = ios/mC64/AppIcon.icon
 XCENV    = DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer

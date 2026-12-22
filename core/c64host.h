@@ -68,6 +68,11 @@ void c64host_release_all(c64host *h);   /* e.g. when the window loses focus */
 
 void c64host_reset(c64host *h);         /* power off and on again */
 
+/* PAL (0, European C64, 50 Hz) or NTSC (1, American C64, 60 Hz). A change
+ * switches off and on. A save game brings its own with it. */
+void c64host_set_ntsc(c64host *h, int ntsc);
+int c64host_ntsc(c64host *h);
+
 /* Type text (UTF-8; line end = RETURN, £ = pound). Returns the number of
  * keys accepted. */
 int c64host_paste(c64host *h, const char *utf8);

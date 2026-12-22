@@ -184,6 +184,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     private var keysDialog: JoystickKeysDialog?
     private var sidItems: [NSMenuItem] = []
     private var driveItem: NSMenuItem!
+    private var videoItems: [NSMenuItem] = []
+    private var started: URL?           // program, disk or tape that was started
+    private var inGame = false
     private var romDirUsed = "roms"
     private var filterItems: [NSMenuItem] = []
     private var tune: SidTune?
@@ -196,6 +199,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         t.song = t.info.start_song > 0 ? Int(t.info.start_song) : 1
         t.play(on: host)
         tune = t
+        started = nil
+        inGame = false
         window?.title = "\(appName) – \(t.title)"
         NSDocumentController.shared.noteNewRecentDocumentURL(url)
     }
@@ -224,8 +229,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     }
 
     /// load and start a .prg, insert a .d64 or .t64 (with autostart) or load a snapshot
-    func openFile(_ url: URL, autostart: Bool = true) {
-        if autostart, ["prg", "d64", "t64"].contains(url.pathExtension.lowercased()) { tune = nil }
+    func openFile(_ url: URL, autostart: Bool = true, video: VideoStandard? = nil) {
+        if autostart, ["prg", "d64", "t64"].contains(url.pathExtension.lowercased()) {
+            tune = nil                                  // c64host switches off and on for it
+            let standard = video ?? VideoStandard.of(game: VideoStandard.game(url))
+            c64host_set_ntsc(host, Int32(standard.rawValue))
+            started = url
+            inGame = true
+        }
+        defer { updateVideoItems() }
         switch url.pathExtension.lowercased() {
         case "prg": openProgram(url)
         case "d64": insertDisk(url, autostart: autostart)
@@ -437,6 +449,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             c64host_snapshot_load(host, raw.bindMemory(to: UInt8.self).baseAddress, raw.count)
         }
         if rc == 0 {
+            // the choice of PAL or NTSC then counts for its disk
+            started = nil
+            inGame = true
+            updateVideoItems()
             note(check.note.map { "Save game loaded (\($0))" } ?? "Save game loaded")
         } else {
             showMessage("Save Game Doesn't Fit", "It comes from a different version of the emulator.")
@@ -535,6 +551,38 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         sidItems.forEach { $0.state = $0.tag == sender.tag ? .on : .off }
     }
 
+    // ---------- European or American C64 ----------
+
+    /// Remembered for each game; the running one starts again on the other C64
+    @objc func videoStandard(_ sender: NSMenuItem) {
+        guard let standard = VideoStandard(rawValue: sender.tag),
+              standard.rawValue != Int(c64host_ntsc(host)) else { return }
+        if inGame {
+            let alert = NSAlert()
+            alert.messageText = "Switch to \(standard.title)?"
+            alert.informativeText = "The C64 is switched off and on"
+                + (started == nil ? "." : " and the game starts again.")
+                + " Save your game first if you want to keep it. A saved game keeps its own setting."
+            alert.addButton(withTitle: "Switch")
+            alert.addButton(withTitle: "Cancel")
+            guard alert.runModal() == .alertFirstButtonReturn else { return }
+        }
+        if let url = started {
+            VideoStandard.remember(standard, for: VideoStandard.game(url))
+            openFile(url, video: standard)
+        } else {
+            if inGame, let disk = diskURL { VideoStandard.remember(standard, for: VideoStandard.game(disk)) }
+            reset(nil)
+            c64host_set_ntsc(host, Int32(standard.rawValue))
+            updateVideoItems()
+        }
+    }
+
+    private func updateVideoItems() {
+        let now = Int(c64host_ntsc(host))
+        videoItems.forEach { $0.state = $0.tag == now ? .on : .off }
+    }
+
     // ---------- Real 1541 ----------
 
     @objc func toggleTrueDrive(_ sender: NSMenuItem) {
@@ -599,6 +647,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
 
     @objc func reset(_ sender: Any?) {
         tune = nil
+        started = nil
+        inGame = false
         c64host_reset(host)
         if let url = diskURL { updateTitle(url.lastPathComponent) } else { window?.title = appName }
     }
@@ -651,12 +701,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         sidItems = [item("SID 6581 (Old C64)", #selector(sidModel(_:)), "", tag: Int(SID_6581)),
                     item("SID 8580 (C64C)", #selector(sidModel(_:)), "", tag: Int(SID_8580))]
         sidItems.forEach { $0.state = $0.tag == model ? .on : .off }
+        videoItems = VideoStandard.allCases.map { item($0.title, #selector(videoStandard(_:)), "", tag: $0.rawValue) }
+        updateVideoItems()
         driveItem = item("Real 1541 floppy (original speed)", #selector(toggleTrueDrive(_:)), "")
         submenu("Machine", [
             item("RESTORE", #selector(restore(_:)), "r"),
             item("RUN/STOP + RESTORE", #selector(stopRestore(_:)), "."),
             .separator(),
             item("Reset", #selector(reset(_:)), "r", [.command, .shift]),
+            .separator(),
+        ] + videoItems + [
             .separator(),
         ] + sidItems + [
             .separator(),

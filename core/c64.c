@@ -1,5 +1,5 @@
 /*
- * c64.c – C64 (PAL) memory and banking, ROM loading.
+ * c64.c – C64 (PAL or NTSC) memory and banking, ROM loading.
  *
  * Banking without a cartridge (EXROM = GAME = 1), lines from processor port $01:
  *   $A000-$BFFF  BASIC, if LORAM and HIRAM
@@ -204,7 +204,7 @@ void c64_reset(c64 *m)
     cia_init(&m->cia1, cia1_port, m);
     cia_init(&m->cia2, cia2_port, m);
     uint8_t sid_model = m->sid.model;                      /* chip selection survives the reset */
-    sid_init(&m->sid, C64_PAL_HZ, C64_SAMPLE_RATE);
+    sid_init(&m->sid, c64_hz(m), C64_SAMPLE_RATE);
     sid_set_model(&m->sid, sid_model);
     memset(m->keys, 0, sizeof m->keys);
     m->tod_acc = 0;
@@ -216,6 +216,11 @@ void c64_reset(c64 *m)
     if (m->drive) drive1541_reset(m->drive);
 }
 
+void c64_set_ntsc(c64 *m, int ntsc)
+{
+    m->vic.ntsc = ntsc != 0;
+}
+
 /* ---------- Real 1541 on the serial bus ---------- */
 
 void c64_attach_drive(c64 *m, struct drive1541 *d)
@@ -225,7 +230,7 @@ void c64_attach_drive(c64 *m, struct drive1541 *d)
 
 /* The drive sees what CIA 2 drives on PA3-5 (through inverters: 1 pulls
  * the line low; an input pin floats high and pulls as well) and runs its
- * share of 1 MHz against the C64's 985248 Hz. */
+ * share of 1 MHz against the C64's clock. */
 static void drive_cycle(c64 *m)
 {
     drive1541 *d = m->drive;
@@ -235,8 +240,9 @@ static void drive_cycle(c64 *m)
     d->c64_data = (pa >> 5) & 1;
     via_ca1(&d->via1, d->c64_atn);
     d->clock_frac += DRIVE1541_HZ;
-    while (d->clock_frac >= C64_PAL_HZ) {
-        d->clock_frac -= C64_PAL_HZ;
+    const uint32_t hz = c64_hz(m);
+    while (d->clock_frac >= hz) {
+        d->clock_frac -= hz;
         drive1541_tick(d);
     }
 }
@@ -745,6 +751,8 @@ int c64_snapshot_info(const uint8_t *in, size_t len, c64_snapinfo *info)
     info->tape_program[16] = 0;
     info->compatible = info->version == (int)SNAP_VERSION && size == SNAP_STATE &&
                        info->layout == c64_snapshot_layout() && len == c64_snapshot_size();
+    if (info->compatible)
+        info->ntsc = in[C64_SNAPSHOT_HEADER + offsetof(c64, vic) + offsetof(vic6569, ntsc)] != 0;
     return 0;
 }
 
@@ -782,9 +790,9 @@ void c64_tick(c64 *m)
     cia_tick(&m->cia1);
     cia_tick(&m->cia2);
     sid_tick(&m->sid);
-    m->tod_acc += 50;
-    if (m->tod_acc >= C64_PAL_HZ) {          /* 50 Hz mains frequency */
-        m->tod_acc -= C64_PAL_HZ;
+    m->tod_acc += m->vic.ntsc ? 60 : 50;     /* mains frequency */
+    if (m->tod_acc >= c64_hz(m)) {
+        m->tod_acc -= c64_hz(m);
         cia_tod_pulse(&m->cia1);
         cia_tod_pulse(&m->cia2);
     }

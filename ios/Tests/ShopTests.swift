@@ -123,6 +123,21 @@ final class ShopTests: XCTestCase {
         XCTAssertTrue(SaveGames.fileName(long).hasSuffix(" 2026-12-22 18.05"), "date and time are never cut off")
     }
 
+    /// PAL or NTSC is remembered for each game
+    func testVideoStandard() {
+        let old = UserDefaults.standard.dictionary(forKey: "videoStandards")
+        defer { UserDefaults.standard.set(old, forKey: "videoStandards") }
+        UserDefaults.standard.removeObject(forKey: "videoStandards")
+        let bruce = VideoStandard.game(URL(fileURLWithPath: "/x/BruceLee.d64"))
+        XCTAssertEqual(VideoStandard.of(game: bruce), .ntsc)
+        XCTAssertEqual(VideoStandard.of(game: "bruceleefixed"), .pal)
+        VideoStandard.remember(.pal, for: bruce)
+        VideoStandard.remember(.ntsc, for: "wizball")
+        XCTAssertEqual(VideoStandard.of(game: bruce), .pal)
+        XCTAssertEqual(VideoStandard.of(game: "wizball"), .ntsc)
+        XCTAssertEqual(VideoStandard.of(game: "paradroid"), .pal)
+    }
+
     func testPictures() async throws {
         guard let dir = ProcessInfo.processInfo.environment["SNAPS"] else { throw XCTSkip("SNAPS not set") }
         let emu = Emulator(), shop = Shop()

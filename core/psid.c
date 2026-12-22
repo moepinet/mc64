@@ -50,7 +50,10 @@ int psid_parse(const uint8_t *data, size_t len, psid_info *info)
     text(info->name, data + 0x16);
     text(info->author, data + 0x36);
     text(info->released, data + 0x56);
-    if (info->version >= 2 && off >= 0x7C) info->basic = info->rsid && (data[0x77] & 0x02);
+    if (info->version >= 2 && off >= 0x7C) {
+        info->basic = info->rsid && (data[0x77] & 0x02);
+        info->ntsc = ((data[0x77] >> 2) & 3) == 2;
+    }
     return 0;
 }
 

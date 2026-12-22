@@ -1,5 +1,5 @@
 /*
- * c64.h – C64 (PAL): memory, banking via the processor port, ROMs.
+ * c64.h – C64 (PAL or NTSC): memory, banking via the processor port, ROMs.
  * CPU, CIA 1/2, VIC-II, SID, keyboard, joysticks, disk in drive 8
  * (LOAD/SAVE via the KERNAL, without 1541 emulation) and snapshots.
  */
@@ -17,6 +17,7 @@
 #define C64_PAL_HZ          985248
 #define C64_PAL_LINES       312
 #define C64_PAL_LINE_CYCLES 63
+#define C64_NTSC_HZ         1022727     /* 263 lines of 65 cycles, 59.8 frames per second */
 #define C64_SAMPLE_RATE     44100
 
 enum { C64_IRQ_CIA1 = 1, C64_IRQ_VIC = 2 };
@@ -71,7 +72,7 @@ typedef struct c64 {
 
     uint8_t keys[8];       /* pressed keys: keys[column] bit row */
     uint8_t joy[2];        /* joystick 1 and 2 */
-    uint32_t tod_acc;      /* divider for the 50 Hz pulses of the TOD clocks */
+    uint32_t tod_acc;      /* divider for the 50/60 Hz pulses of the TOD clocks */
 
     uint64_t cycle;
 
@@ -84,6 +85,12 @@ typedef struct c64 {
 
 void c64_init(c64 *m);
 void c64_reset(c64 *m);          /* power on: RAM pattern, everything new */
+
+/* The American C64 (1) instead of the European one (0): video chip with other
+ * line and cycle counts, other clock, 60 Hz mains. The KERNAL finds out when it
+ * starts, so reset afterwards. Kept by c64_reset, part of a snapshot. */
+void c64_set_ntsc(c64 *m, int ntsc);
+static inline uint32_t c64_hz(const c64 *m) { return m->vic.ntsc ? C64_NTSC_HZ : C64_PAL_HZ; }
 
 /* Loads basic, kernal, chargen from dir. Returns 0 on success; otherwise
  * err says what is missing. info receives one line per ROM (name, CRC32). */
@@ -157,6 +164,7 @@ typedef struct c64_snapinfo {
     uint32_t tape_crc;      /* CRC32 of its image */
     char tape_name[25];     /* its name and the name of its first program (ASCII) */
     char tape_program[17];
+    int ntsc;               /* saved on the American C64 */
 } c64_snapinfo;
 
 size_t c64_snapshot_size(void);

@@ -1,5 +1,6 @@
 /*
- * vic6569.h – MOS 6569 VIC-II (PAL), one cycle per vic_tick().
+ * vic6569.h – VIC-II, one cycle per vic_tick(): MOS 6569 (PAL) or, with
+ * ntsc = 1, MOS 6567R8 (NTSC, 65 cycles × 263 lines).
  *
  * After Christian Bauer, "The MOS 6567/6569 video controller (VIC-II) and
  * its application in the Commodore 64": 63 cycles × 312 lines, 8 pixels per
@@ -13,7 +14,10 @@
  * MCBASE a bitwise mix of MC and MCBASE (after Linus Åkesson).
  *
  * Frame buffer: 312 lines × 504 pixels in cycle order (column 0 =
- * cycle 1 = X coordinate $194). Visible area: VIC_VIEW_*.
+ * cycle 1 = X coordinate $194). Visible area: VIC_VIEW_*. NTSC uses the same
+ * buffer with the display window in the same place: column 0 is X $19C, the
+ * last two cycles (blanked anyway) are left out, and since the picture ends
+ * with the raster lines 0-12 there, the lines 0-24 follow after line 262.
  */
 #ifndef VIC6569_H
 #define VIC6569_H
@@ -23,6 +27,8 @@
 #define VIC_LINES        312
 #define VIC_CYCLES       63
 #define VIC_LINE_PIXELS  504
+#define VIC_NTSC_LINES   263
+#define VIC_NTSC_CYCLES  65
 
 /* usual visible area 384 × 272, display window at (32, 35) */
 #define VIC_VIEW_X0      92
@@ -38,6 +44,7 @@ typedef struct vic6569 {
 
     uint16_t raster;        /* raster line 0..311 */
     uint8_t cycle;          /* cycle within the line 1..63 */
+    uint8_t ntsc;           /* 1 = 6567R8 (in a former gap: older snapshots have 0) */
     uint16_t raster_cmp;
     uint8_t raster_match;   /* comparison was already true (edge) */
     uint8_t irq_latch;      /* $D019 Bits 0-3 */
@@ -86,7 +93,7 @@ typedef struct vic6569 {
 } vic6569;
 
 void vic_init(vic6569 *v, vic_mem_fn mem, void *ctx, const uint8_t *color_ram);
-void vic_reset(vic6569 *v);
+void vic_reset(vic6569 *v);                         /* both keep the chip (ntsc) */
 
 void vic_tick(vic6569 *v);  /* one cycle (phase 1: accesses, logic, 8 pixels) */
 

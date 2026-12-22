@@ -423,6 +423,12 @@ struct MainView: View {
             }
             .pickerStyle(.menu)
             if !emu.demo {
+                Picker(selection: Binding(get: { emu.video }, set: { emu.choose($0) })) {
+                    ForEach(VideoStandard.allCases, id: \.self) { Text($0.title).tag($0) }
+                } label: {
+                    Label("PAL / NTSC", systemImage: "tv")
+                }
+                .pickerStyle(.menu)
                 Toggle("Real 1541 floppy (original speed)", systemImage: "externaldrive", isOn: $emu.trueDrive)
             }
             Picker(selection: $emu.screenFilter) {
