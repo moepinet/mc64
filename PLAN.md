@@ -178,9 +178,15 @@ The core is portable C (C11) without dependencies; the app comes later in Swift/
   SPACE and RETURN (14 keys). A handle above the bar hides it (pull down or tap, saved, also
   "Hide Key Bar" in the menu); hidden, the picture takes the full height down to the screen edge.
   Swiping up from the handle shows the bar over the picture until the stick or fire
-  is touched. Large screens (short side from 560 pt: iPad, the Duo's inner screen) have the space:
-  there the bar always stays, without handle and menu entry, and the stick is at most 120 pt wide
-  (about 2 cm on the Duo). The stick's center follows a finger that goes farther than 60 % of the
+  is touched. Screens with a short side from 446 pt (iPad, the iPhone Duo open and closed) have the space:
+  there the bar always stays, without handle and menu entry. In portrait the joystick has the whole
+  key bar below it as well, in two rows, on every iPhone. From 560 pt (iPad, the Duo's inner
+  screen) the stick is at most 120 pt wide (about 2 cm on the Duo). The Duo's setting "Shift Left
+  Edge" for cases (Display & Brightness, not in the simulator) makes the outer screen
+  461 instead of 466 pt wide for the app (seen on the real one, `devicectl` still reports 466), and
+  with a case half of the first character was hidden all the same. So on the outer screen the app itself keeps 10 pt (1.6 mm) free at the hinge
+  (`caseEdge` in `C64App.swift`). Turned to the right, the outer camera is at the bottom right: there
+  the key bar ends beside it (region of kind `.occlusion`). A narrow left safe area is never covered by the controls either. The stick's center follows a finger that goes farther than 60 % of the
   radius, so changing direction only takes a short way. "Maximize Picture": stick and fire lie on top of the picture. Also checked on the closed
   Duo turned sideways. Checked with PEEK(56320): fire
   15, left 27, up-left 26; autofire 20 toggles in 2 s. All postures inspected.

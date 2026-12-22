@@ -31,7 +31,8 @@ Tap “Choose ROM Files …” and pick your own. The names don't matter.
   on that half of the picture, bats and paddles follow your finger. “Swipe Speed” sets
   how far. The app remembers the choice for each game.
 - On an iPhone in landscape, pull down the small arrow above the keys to hide them. Swipe up from
-  there to get them back while you need them. “Hide Key Bar” in the menu turns this off.
+  there to get them back while you need them. “Hide Key Bar” in the menu turns this off. On the
+  iPhone Duo and the iPad there is always space for the keys.
 - Game controllers and Bluetooth keyboards work as soon as they are connected.
 - A tap on the picture shows or hides the keyboard.
 

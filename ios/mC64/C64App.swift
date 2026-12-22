@@ -59,25 +59,50 @@ struct MainView: View {
     enum ImportMode { case start, insert, roms }
 
     @State private var fold: FoldInfo?
-    /// Large screen (iPad, the iPhone Duo's inner one): there is space for the
-    /// key bar, it always stays
+    /// Large screen (iPad, the iPhone Duo's inner one)
     @State private var roomy = false
+    /// The screen has space for the key bar, it always stays (large screens and
+    /// the closed iPhone Duo, which is less wide than other iPhones when turned)
+    @State private var barStays = false
+    @State private var screen = CGSize.zero
+    /// Side of a camera beside the keys (iPhone Duo turned to the right)
+    @State private var lowCamera: HorizontalEdge?
+
+    /// The closed iPhone Duo (466 × 678 pt, no other iPhone is that short): the
+    /// edge at the hinge, which a phone case may cover (half a character on the
+    /// real one), is kept free. The hinge is on the left; with the phone turned
+    /// it is at the top if the camera is at the bottom. At the bottom the
+    /// system's margin is enough. The setting "Shift Left Edge" makes the screen
+    /// 5 pt narrower; that alone still hides part of the first character.
+    static func caseEdge(screen: CGSize, lowCamera: Bool) -> Edge.Set {
+        let short = min(screen.width, screen.height), long = max(screen.width, screen.height)
+        guard short >= duoShortSide, short < 480, long < 700 else { return [] }
+        if screen.width < screen.height { return .leading }
+        return lowCamera ? .top : []
+    }
+    /// Wider than all other iPhones (440 pt), with room for the shifted edge (461 of 466 pt)
+    private static let duoShortSide: CGFloat = 446
+    private static let caseMargin: CGFloat = 10     // 1.6 mm
     private var maxStick: CGFloat { roomy ? StickView.comfortable : 150 }
 
     var body: some View {
         GeometryReader { geo in
-            layout(in: geo.size, bottomInset: geo.safeAreaInsets.bottom)
+            layout(in: geo.size, insets: geo.safeAreaInsets)
                 .frame(width: geo.size.width, height: geo.size.height, alignment: .top)
         }
+        .padding(MainView.caseEdge(screen: screen, lowCamera: lowCamera != nil), MainView.caseMargin)
         .background(FoldProbe { fold = $0 })
+        .background(CameraProbe { lowCamera = $0 }.ignoresSafeArea())
         .background(Color.clear
             .onGeometryChange(for: CGSize.self) { $0.size } action: { size in
+                screen = size
                 roomy = min(size.width, size.height) >= 560
+                barStays = min(size.width, size.height) >= MainView.duoShortSide
                 emu.hideKeyBarPeek()
             }
             .ignoresSafeArea())
         // swiping up at the bottom shows the key bar first, then leaves the app
-        .defersSystemGestures(on: emu.joystickMode && !roomy ? .bottom : [])
+        .defersSystemGestures(on: emu.joystickMode && !barStays ? .bottom : [])
         .onChange(of: fold) { _, f in
             // switched to the laptop posture: keyboard into the lower half
             if let f, f.horizontal, !emu.joystickMode { emu.showKeyboard(true) }
@@ -135,7 +160,9 @@ struct MainView: View {
     /// larger picture wins. In joystick mode in landscape: stick and fire
     /// in narrow columns left and right of the picture, the key bar below.
     @ViewBuilder
-    private func layout(in size: CGSize, bottomInset: CGFloat) -> some View {
+    private func layout(in size: CGSize, insets: EdgeInsets) -> some View {
+        let bottomInset = insets.bottom
+        let edges = controlEdges(insets)
         let aspect = emu.shownBorder.aspect
         let joy = emu.joystickMode
         let oneRow = size.width >= KeyBar<EmptyView>.oneRowWidth
@@ -153,12 +180,12 @@ struct MainView: View {
                 screenArea.frame(height: f.frame.minY)
                 Color.black.frame(height: f.frame.height)
                 if joy {
-                    joystickBelowFold(width: size.width, height: max(140, free))
-                        .ignoresSafeArea(.container, edges: .horizontal)
+                    joystickAndKeys(width: size.width, height: max(140, free))
+                        .ignoresSafeArea(.container, edges: edges)
                 } else {
                     controls()
                         .environment(\.keyHeight, min(56, max(28, free - 2 * KeyBar<EmptyView>.spacing)))
-                        .ignoresSafeArea(.container, edges: .horizontal)
+                        .ignoresSafeArea(.container, edges: edges)
                     Spacer(minLength: 0)
                 }
             }
@@ -173,7 +200,7 @@ struct MainView: View {
                     .frame(maxHeight: .infinity, alignment: .bottom)
             }
         } else if joy && size.width > size.height {
-            joystickBeside(in: size, aspect: aspect, bottomInset: bottomInset)
+            joystickBeside(in: size, aspect: aspect, insets: insets)
         } else if imageBeside > imageBelow * 1.05 {
             HStack(spacing: 0) {
                 screenArea
@@ -184,19 +211,40 @@ struct MainView: View {
             }
         } else {
             // controls below; larger when there is plenty of space (portrait)
+            // the controls also use the width beside the safe area
+            let width = size.width + (edges.contains(.trailing) ? insets.trailing : 0)
+                + (edges.contains(.leading) ? insets.leading : 0)
+            let below = size.height - min(size.width, size.height * aspect) / aspect
             let spare = size.height - imageBelow / aspect - barBelow
             VStack(spacing: 0) {
                 screenArea
-                controls(padHeight: min(240, padHeight + max(0, spare) * 0.5))
-                    .environment(\.keyHeight, spare > 160 ? 46 : 38)
-                    .ignoresSafeArea(.container, edges: .horizontal)
+                Group {
+                    if joy && below >= 280 {
+                        joystickAndKeys(width: width, height: min(340, below))
+                    } else {
+                        controls(padHeight: min(240, padHeight + max(0, spare) * 0.5))
+                            .environment(\.keyHeight, spare > 160 ? 46 : 38)
+                    }
+                }
+                .ignoresSafeArea(.container, edges: edges)
             }
         }
     }
 
-    /// Laptop posture with the joystick: fire and stick below the fold, the
-    /// whole key bar always at the bottom, in two rows
-    private func joystickBelowFold(width: CGFloat, height: CGFloat) -> some View {
+    /// The controls use the full width, also below the strip with the clock and
+    /// the camera. Two margins stay free: the one with the camera when it is at
+    /// the bottom (iPhone Duo turned to the right), and a narrow one on the left,
+    /// which can only be a phone case (iPhone Duo, "Shift Left Edge").
+    private func controlEdges(_ insets: EdgeInsets) -> Edge.Set {
+        var edges: Edge.Set = .horizontal
+        if let side = lowCamera { edges.remove(side == .trailing ? .trailing : .leading) }
+        if insets.leading > 0 && insets.leading < 24 { edges.remove(.leading) }
+        return edges
+    }
+
+    /// Joystick below the picture (portrait, or the laptop posture below the
+    /// fold): fire and stick, the whole key bar always at the bottom, in two rows
+    private func joystickAndKeys(width: CGFloat, height: CGFloat) -> some View {
         let keyHeight = min(50, max(30, height * 0.13))
         let pads = height - 2 * keyHeight - 3 * KeyBar<EmptyView>.spacing
         let side = min(236, width * 0.4)
@@ -206,7 +254,7 @@ struct MainView: View {
                     .frame(width: side)
                     .frame(maxHeight: .infinity)
             } stick: {
-                DirectionPad(size: min(maxStick, max(40, pads - 24)))
+                DirectionPad(size: min(maxStick, side - 8, max(40, pads - 24)))
                     .padding(6)
                     .frame(width: emu.stickMode == .swipe ? width / 2 : side)
                     .frame(maxHeight: .infinity)
@@ -222,9 +270,11 @@ struct MainView: View {
     /// picture (or over it, "Maximize Picture"), the key bar below. A handle
     /// above the bar hides it: then the picture takes the full height down to
     /// the screen edge, and swiping up at the bottom shows the bar over the
-    /// picture until the game goes on. On large screens the bar always stays.
+    /// picture until the game goes on. With enough space the bar always stays.
     @ViewBuilder
-    private func joystickBeside(in size: CGSize, aspect: CGFloat, bottomInset: CGFloat) -> some View {
+    private func joystickBeside(in size: CGSize, aspect: CGFloat, insets: EdgeInsets) -> some View {
+        let bottomInset = insets.bottom
+        let edges = controlEdges(insets)
         let keyHeight: CGFloat = size.height < 500 ? 38 : 44
         let bar = keyHeight + 2 * KeyBar<EmptyView>.spacing
         // columns only as wide as their controls (small screens: larger picture);
@@ -232,7 +282,7 @@ struct MainView: View {
         let small = size.width < 700
         let fireCol: CGFloat = small ? 72 : 80, stickCol: CGFloat = small ? 100 : 150
         let leftCol = emu.fireOnLeft ? fireCol : stickCol
-        let hidden = emu.keyBarHidden && !roomy
+        let hidden = emu.keyBarHidden && !barStays
         // bar hidden: down to the screen edge (behind the home indicator)
         let height = max(1, hidden ? size.height + bottomInset : size.height - bar)
         let swipe = emu.stickMode == .swipe
@@ -280,24 +330,24 @@ struct MainView: View {
                     .padding(6)
                     .padding(.bottom, hidden ? bottomInset : 0)
                 }
-                if !roomy {
+                if !barStays {
                     VStack(spacing: 0) {
                         KeyBarHandle()
-                        if emu.keyBarPeek { landscapeKeyBar(keyHeight) }
+                        if emu.keyBarPeek { landscapeKeyBar(keyHeight, edges) }
                     }
                     .padding(.bottom, hidden ? bottomInset : 0)
                 }
             }
             .frame(height: height)
-            if !hidden { landscapeKeyBar(keyHeight) }
+            if !hidden { landscapeKeyBar(keyHeight, edges) }
         }
         .ignoresSafeArea(.container, edges: hidden ? .bottom : [])
     }
 
-    private func landscapeKeyBar(_ keyHeight: CGFloat) -> some View {
+    private func landscapeKeyBar(_ keyHeight: CGFloat, _ edges: Edge.Set) -> some View {
         KeyBar(gameKeys: true) { menu }
             .environment(\.keyHeight, keyHeight)
-            .ignoresSafeArea(.container, edges: .horizontal)
+            .ignoresSafeArea(.container, edges: edges)
     }
 
     /// Fire at one edge, stick at the other, as chosen (left- or right-handed)
@@ -404,7 +454,7 @@ struct MainView: View {
                 }
                 .pickerStyle(.menu)
             }
-            if !roomy {
+            if !barStays {
                 Toggle("Hide Key Bar", systemImage: "keyboard.chevron.compact.down",
                        isOn: $emu.keyBarHidden)
             }

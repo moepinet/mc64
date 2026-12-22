@@ -123,6 +123,20 @@ final class ShopTests: XCTestCase {
         XCTAssertTrue(SaveGames.fileName(long).hasSuffix(" 2026-12-22 18.05"), "date and time are never cut off")
     }
 
+    /// The edge at the hinge stays free on the iPhone Duo's outer screen, also
+    /// when "Shift Left Edge" made it narrower, and on no other screen
+    func testCaseEdge() {
+        for w in [466.0, 461.0] {
+            XCTAssertEqual(MainView.caseEdge(screen: CGSize(width: w, height: 678), lowCamera: false), .leading)
+            XCTAssertEqual(MainView.caseEdge(screen: CGSize(width: 678, height: w), lowCamera: true), .top)
+            XCTAssertEqual(MainView.caseEdge(screen: CGSize(width: 678, height: w), lowCamera: false), [])
+        }
+        for (w, h) in [(402.0, 874.0), (440.0, 956.0), (669.0, 951.0), (1032.0, 1376.0), (0.0, 0.0)] {
+            XCTAssertEqual(MainView.caseEdge(screen: CGSize(width: w, height: h), lowCamera: false), [])
+            XCTAssertEqual(MainView.caseEdge(screen: CGSize(width: h, height: w), lowCamera: true), [])
+        }
+    }
+
     /// PAL or NTSC is remembered for each game
     func testVideoStandard() {
         let old = UserDefaults.standard.dictionary(forKey: "videoStandards")
