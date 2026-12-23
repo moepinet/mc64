@@ -25,6 +25,7 @@
 
 #include "cpu6510.h"
 #include "d64.h"
+#include "dos.h"
 #include "gcr.h"
 #include "via6522.h"
 
@@ -58,6 +59,8 @@ typedef struct drive1541 {
     /* not part of a snapshot: */
     uint8_t rom[16384];
     int has_rom;
+    int own_dos;            /* the ROM is ours: dos.c does the work */
+    dos_state dos;
     gcr_disk *disk;         /* bit streams of the inserted disk, NULL = none */
     d64 *image;             /* image the writes go back into */
 } drive1541;
@@ -65,7 +68,8 @@ typedef struct drive1541 {
 void drive1541_init(drive1541 *d);
 void drive1541_reset(drive1541 *d);
 
-/* ROM: 16 KB ($C000-$FFFF) or two 8 KB halves. 0 = ok. */
+/* ROM: 16 KB ($C000-$FFFF) or two 8 KB halves. 0 = ok. Also the one of our own
+ * DOS (dos_make_rom). */
 int drive1541_load_rom(drive1541 *d, const uint8_t *data, size_t len);
 int drive1541_load_rom_halves(drive1541 *d, const uint8_t *lo, const uint8_t *hi);
 
@@ -85,9 +89,10 @@ int drive1541_flush(drive1541 *d);
 
 /* Drive state for snapshots (CPU, VIAs, RAM, head; no ROM and no disk):
  * size, save into out, load from in. layout changes when the structures
- * do (then the state does not fit). Load keeps ROM and disk. */
-size_t drive1541_state_size(void);
-uint32_t drive1541_state_layout(void);
+ * do (then the state does not fit). Load keeps ROM and disk. With our own DOS
+ * (own_dos) its state belongs to it. */
+size_t drive1541_state_size(int own_dos);
+uint32_t drive1541_state_layout(int own_dos);
 void drive1541_save_state(const drive1541 *d, uint8_t *out);
 void drive1541_load_state(drive1541 *d, const uint8_t *in);
 
@@ -97,6 +102,16 @@ void drive1541_tick(drive1541 *d);
 /* What the drive pulls on the bus (1 = pulls low). */
 int drive1541_clk_out(const drive1541 *d);
 int drive1541_data_out(const drive1541 *d);
+
+/* The serial bus without a C64: while no C64 is connected, listen sends n bytes to
+ * the drive (sa = $60 + channel for data and commands, $F0 + channel to open a file;
+ * n = 0: only waits until the drive has time) and talk reads up to n bytes from a
+ * channel into out. The drive runs as long as it takes. With hold the UNLISTEN is
+ * sent, but ATN and CLK stay low, like in the C64 after the KERNAL has sent it: it
+ * can be connected then and goes on from there. listen: 0 = ok, -1 = no answer;
+ * talk: the number of bytes. */
+int drive1541_listen(drive1541 *d, int sa, const uint8_t *b, int n, int hold);
+size_t drive1541_talk(drive1541 *d, int channel, uint8_t *out, size_t n);
 
 int drive1541_motor(const drive1541 *d);
 int drive1541_led(const drive1541 *d);

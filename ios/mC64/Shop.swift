@@ -142,8 +142,8 @@ final class Shop: ObservableObject {
     }
 }
 
-/// Shown when the ROMs are there but neither trial nor purchase; as a sheet from
-/// the menu during the trial and from the start screen (also without ROMs)
+/// Shown at the start without trial or purchase; as a sheet from the menu during
+/// the trial
 struct ShopView: View {
     @EnvironmentObject var emu: Emulator
     @EnvironmentObject var shop: Shop
@@ -231,17 +231,14 @@ struct ShopView: View {
         case .full:
             return "Thank you! Everything is unlocked for good, on all devices with your Apple account."
         default:
-            return emu.romsLoaded
-                ? "Your ROM files are in place. The free trial has no limits and does not turn into a purchase."
-                : "The free trial has no limits and does not turn into a purchase. The C64 needs your own ROM "
-                    + "files, so it is best to add them first and start the trial then."
+            return "The free trial has no limits and does not turn into a purchase."
         }
     }
 
     /// What Apple asks for before a trial starts: how long, what is locked afterwards, the price
     private var terms: String {
         let price = shop.price.isEmpty ? "" : " for a single payment of \(shop.price)"
-        return "The trial lasts 7 days. When it ends, the C64 with your own ROM files, programs, disks and "
+        return "The trial lasts 7 days. When it ends, the C64 with your own programs, disks and "
             + "save games is locked until you buy the full version\(price). Nothing is charged "
             + "automatically. The built-in demo stays free, and your files stay on your device."
     }
@@ -275,11 +272,12 @@ struct AboutView: View {
                     Link("Help", destination: AboutView.help)
                     Link("Privacy Policy", destination: AboutView.privacy)
                     Link("Source Code (MIT License)", destination: AboutView.source)
+                    NavigationLink("Licenses") { LicensesView() }
                 } footer: {
                     Text("""
-                        © 2026 Stephan Günther. The app contains no ROM files, games or other \
-                        copyrighted software of the C64. It is an independent project and not \
-                        connected with Commodore or the owners of its trademarks.
+                        © 2026 Stephan Günther. BASIC © Microsoft Corporation. The app contains no \
+                        original ROM files of the C64 and no games. It is an independent project and \
+                        not connected with Commodore or the owners of its trademarks.
                         """)
                 }
             }
@@ -289,5 +287,18 @@ struct AboutView: View {
                 ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } }
             }
         }
+    }
+}
+
+struct LicensesView: View {
+    var body: some View {
+        List {
+            Section("moepC64 – MIT License") { Text(Licenses.app + "\n\n" + Licenses.mit).font(.footnote) }
+            Section("BASIC – MIT License") { Text(Licenses.basic + "\n\n" + Licenses.mit).font(.footnote) }
+            Section("Built-in ROMs") { Text(Licenses.builtinROMs).font(.footnote) }
+        }
+        .textSelection(.enabled)
+        .navigationTitle("Licenses")
+        .navigationBarTitleDisplayMode(.inline)
     }
 }

@@ -38,21 +38,35 @@ typedef struct c64host c64host;
 c64host *c64host_create(void);
 void c64host_destroy(c64host *h);
 
-/* Load ROMs and restart. 0 = ok, otherwise err says what is missing. */
+/* The C64 has a choice of two sets of ROMs: our own, which are part of the
+ * program, and files of the user. find_roms reads the files (0 = all three
+ * there, otherwise err says what is missing) without touching the running
+ * machine; use_roms restarts with one of the sets (-1 = no files found).
+ * load_roms does both for the user's files. A snapshot switches to the set it
+ * was saved with, until the next restart. */
+enum { C64HOST_ROMS_BUILTIN = 0, C64HOST_ROMS_FILES = 1 };
+int c64host_find_roms(c64host *h, const char *dir, char *err, size_t errlen);
+int c64host_use_roms(c64host *h, int set);
+int c64host_roms(c64host *h);           /* the set in use; -1 = none or the demo */
 int c64host_load_roms(c64host *h, const char *dir, char *err, size_t errlen);
 
 /* The built-in demo instead of the ROMs (none needed): takes disk and tape
- * out, switches the real 1541 off and restarts. c64host_load_roms ends it. */
+ * out, switches the real 1541 off and restarts. c64host_use_roms ends it. */
 void c64host_load_demo(c64host *h);
 
-/* Real 1541 (optional): its DOS ROM from dir (16 KB, e.g. 1541.rom or
+/* Real 1541 (optional). With the built-in ROMs it runs our own DOS (dos.h), with
+ * ROM files the user's DOS ROM if there is one: load_drive_rom takes it from dir (16 KB, e.g. 1541.rom or
  * dos1541, the two chips 325302-01 + 901229-06, or any 16 KB 1541 DOS).
- * 0 = found. Then the drive can replace the fast image traps: it loads at
+ * 0 = found (a drive that is switched on takes it at the next reset). The drive can replace the fast image traps: it loads at
  * the original speed, and games' own fast loaders work. The disk stays
- * inserted when switching. drive_status: bit 0 LED, bit 1 motor, bits 8+
+ * inserted when switching. While it is off, it takes over by itself as soon as a
+ * program needs it (own code for the drive, blocks, writing files; see
+ * c64_attach_spare), until the next restart: true_drive says what is in use now.
+ * A snapshot switches in the same way. drive_status: bit 0 LED, bit 1 motor, bits 8+
  * track (0 when the real drive is off). */
 int c64host_load_drive_rom(c64host *h, const char *dir);
-int c64host_set_true_drive(c64host *h, int on);     /* -1 = no ROM */
+int c64host_set_true_drive(c64host *h, int on);     /* -1 = no memory */
+int c64host_own_dos(c64host *h);                    /* 1 = the drive has (or would have) our own DOS */
 int c64host_true_drive(c64host *h);
 int c64host_drive_status(c64host *h);
 
@@ -141,7 +155,7 @@ int c64host_snapshot_load(c64host *h, const uint8_t *data, size_t len);
 
 /* Check before loading (info may be NULL): 0 = loads as saved, otherwise
  * flags. NOT_SNAPSHOT and INCOMPATIBLE cannot be loaded; the others are
- * warnings: other ROMs (the program may crash), its disk (name and ID) or its
+ * warnings: ROMs that are not there (the program may crash), its disk (name and ID) or its
  * tape (CRC32) is not inserted, it was saved with the other SID chip (the
  * setting stays), or with the real 1541 whose ROM is not loaded (it then
  * continues with the fast drive). A snapshot taken with the real 1541 turns
@@ -153,7 +167,7 @@ enum {
     C64SNAP_DISK_MISSING = 8,
     C64SNAP_OTHER_SID = 16,
     C64SNAP_TAPE_MISSING = 32,
-    C64SNAP_NEEDS_1541 = 64     /* saved with the real 1541, its ROM is missing here */
+    C64SNAP_NEEDS_1541 = 64     /* saved with the real 1541 and its ROM, which is missing here */
 };
 int c64host_snapshot_check(c64host *h, const uint8_t *data, size_t len, c64_snapinfo *info);
 

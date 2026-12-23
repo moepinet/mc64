@@ -4,14 +4,19 @@ moepC64 emulates a PAL or NTSC C64 on the iPhone and iPad.
 
 ## Getting started
 
-**Without any files:** tap “Play the Built-in Demo”. Fire or RETURN starts the
-little game, the joystick (or W A S D) moves the ship. “Leave Demo” is in the menu
-(the blue key with three dots).
+The C64 starts with `READY.` and needs no files. A tap on the picture shows the
+keyboard. The menu is the blue key with three dots.
 
-**With your own ROM files:** the C64 needs three ROM files: BASIC (8 KB), KERNAL
-(8 KB) and the character set CHARGEN (4 KB). They are protected by copyright, so
-they are not part of the app, and I can't send them or say where to download them.
-Tap “Choose ROM Files …” and pick your own. The names don't matter.
+**Demo:** “Built-in Demo” in the menu. Fire or RETURN starts the little game, the
+joystick (or W A S D) moves the ship. “Leave Demo” is in the menu.
+
+**ROMs:** the app has its own BASIC, operating system and characters. Nearly all
+programs run with them. If one doesn't, and you have the original ROM files of the
+C64 (BASIC and KERNAL, 8 KB each, and CHARGEN, 4 KB), choose them under “C64 ROMs …”
+in the menu; the names don't matter. They are protected by copyright, so they are
+not part of the app, and I can't send them or say where to download them. A saved
+game always brings the ROMs it was saved with. Saving to tape does not work with
+the built-in ROMs.
 
 ## Programs, disks, tapes and music
 
@@ -19,8 +24,12 @@ Tap “Choose ROM Files …” and pick your own. The names don't matter.
   them in the Files app under “On My iPhone › moepC64 › Games” or choose a folder.
 - If a game asks for the next disk, insert it from the menu and press fire or the
   key the game asks for.
-- If a disk does not start, switch on “Real 1541 floppy (original speed)” in the
-  menu. It needs your own 1541 ROM file and loads as slowly as the original.
+- Disks load fast. If a program needs the real floppy (its own fast loader, writing
+  files), the app switches to it by itself until the next restart. “Real 1541 floppy
+  (original speed)” in the menu shows this; if a disk does not start, switch it on
+  there. It loads as slowly as the original, unless the game has a fast loader of its
+  own. If that one doesn't run and you have the original ROM files of the C64 and the
+  1541 (16 KB), try those under “C64 ROMs …”.
 - Games on `.tap`, `.g64` and `.crt` files are not supported.
 
 ## Joystick and keyboard

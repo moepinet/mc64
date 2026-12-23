@@ -4,10 +4,13 @@
  *   c64cli [-r romdir] [-d disk.d64] [-T tape.t64] [-p file.prg] [-t text] [-s seconds]
  *          [-o image.png] [-w sound.wav] [-i]
  *
- *   -r  directory with basic, kernal, chargen (default: roms)
+ *   -r  directory with basic, kernal, chargen; "builtin" = our own ROMs, part
+ *       of the program (default: roms, without files there the built-in ones)
  *   -d  disk in drive 8 (LOAD/SAVE; the file itself stays unchanged)
- *   -1  real 1541 instead of the fast image traps (DOS ROM from romdir,
- *       e.g. 1541.rom or dos1541); loads at the original speed
+ *   -1  real 1541 instead of the fast image traps, at the original speed
+ *       (it also takes over by itself when a program needs it; with the DOS ROM
+ *       from romdir, e.g. 1541.rom or dos1541, otherwise and
+ *       with the built-in ROMs with our own DOS)
  *   -T  tape in the datasette (.t64): LOAD on device 1, e.g. -t 'LOAD\nRUN\n'
  *   -S  play a SID music file (.sid), -n song number (default: start song);
  *       with -s seconds and -w save as WAV
@@ -356,7 +359,10 @@ static int insert_disk_file(const char *path)
         return -1;
     }
     if (machine.drive) drive1541_insert(machine.drive, &disk);
-    else c64_attach_disk(&machine, &disk);
+    else {
+        c64_attach_disk(&machine, &disk);
+        drive1541_insert(machine.spare, &disk);
+    }
     return 0;
 }
 
@@ -426,7 +432,7 @@ static int load_prg_file(const char *path)
 
 int main(int argc, char **argv)
 {
-    const char *romdir = "roms", *prg = NULL, *text = NULL, *png = NULL, *wavpath = NULL;
+    const char *romdir = NULL, *prg = NULL, *text = NULL, *png = NULL, *wavpath = NULL;
     const char *diskpath = NULL, *sidpath = NULL, *tapepath = NULL;
     int song = 0;
     double seconds = 0;
@@ -463,22 +469,28 @@ int main(int argc, char **argv)
     sid_set_model(&machine.sid, sid_model);
     typer_init(&typer);
     char err[512], info[512];
-    int rc = c64_load_roms(&machine, romdir, err, sizeof err, info, sizeof info);
+    int builtin = romdir && !strcmp(romdir, "builtin"), rc = 0;
+    if (!builtin) rc = c64_load_roms(&machine, romdir ? romdir : "roms", err, sizeof err, info, sizeof info);
+    if (builtin || (rc != 0 && !romdir)) {
+        c64_load_builtin_roms(&machine);
+        snprintf(info, sizeof info, "Built-in ROMs\n");
+        builtin = 1;
+        rc = 0;
+    }
+    if (!romdir) romdir = "roms";                   /* for the 1541 */
     if (!inter) fputs(info, stderr);
     if (rc != 0) {
         fprintf(stderr, "ROMs: %s\n", err);
         return 1;
     }
-    if (real_drive) {
-        static drive1541 drive;
+    static drive1541 drive;
+    if (real_drive || diskpath) {               /* without -1 it only waits until something needs it */
         static uint8_t rom[16384];
         drive1541_init(&drive);
-        if (drive1541_find_rom(romdir, rom) != 0) {
-            fprintf(stderr, "-1: no 1541 DOS ROM in %s (e.g. 1541.rom, 16 KB)\n", romdir);
-            return 1;
-        }
+        if (builtin || drive1541_find_rom(romdir, rom) != 0) dos_make_rom(rom);
         drive1541_load_rom(&drive, rom, sizeof rom);
-        c64_attach_drive(&machine, &drive);
+        if (real_drive) c64_attach_drive(&machine, &drive);
+        else c64_attach_spare(&machine, &drive);
     }
     c64_reset(&machine);
     if (diskpath && insert_disk_file(diskpath) != 0) return 1;

@@ -8,8 +8,9 @@ The core is portable C (C11) without dependencies; the app comes later in Swift/
 
 - License: MIT (`LICENSE`), chosen 2026-12-21; App Store compatible. No GPL code
   (no reSID). ROMs, games and third-party test programs are not part of the project.
-- The ROMs (BASIC, KERNAL, CHARGEN) are copyrighted. Everyone puts their own
-  files into `roms/`. They never go into the repo and are never passed on.
+- The original ROMs (BASIC, KERNAL, CHARGEN, 1541) are copyrighted: they never go
+  into the repo and are never passed on. The emulator has ROMs of its own (`rom/`);
+  whoever has the original files can use them instead (`roms/`).
 - Third-party test programs (e.g. Klaus Dormann's functional test, GPL-3.0) live only locally
   in `tests/ext/` and do not go into the repo.
 - Clock: PAL, 985 248 Hz (NTSC 1 022 727 Hz). All components are advanced once per CPU cycle.
@@ -140,14 +141,13 @@ The core is portable C (C11) without dependencies; the app comes later in Swift/
   smoothing, on-screen keyboard (iPhone keyboard plus a bar with RUN/STOP, RESTORE,
   CLR/HOME, F keys, cursor, latching SHIFT, C= and CTRL), Bluetooth keyboard with
   real press/release, gamepad, menu (open with autostart, insert disk, create,
-  eject, snapshot, paste, joystick port, reset). ROMs: own
-  files via "Choose ROM Files …" or the Files app, recognized by content
+  eject, snapshot, paste, joystick port, reset). ROMs: the built-in ones or own
+  files via "C64 ROMs …" or the Files app, recognized by content
   (`c64_rom_kind`). Disks from outside are copied to "Disks/", SAVE writes back
   there. In the background the emulation pauses.
   Files app and iCloud Drive: "Choose Folder …" keeps a folder (e.g. in iCloud Drive) as a
   security-scoped bookmark; ROMs in it (and one level of subfolders) are taken over at start,
-  files are read coordinated, so iCloud items are downloaded first. Without ROMs the start
-  screen lists BASIC, KERNAL and the character set with "found"/"missing". "Games …"
+  files are read coordinated, so iCloud items are downloaded first. "Games …"
   lists .d64/.prg/.sid on the iPhone (Documents, "Games/"), in the chosen folder and in
   "Disks/"; tapping one loads and starts it. Our document types are registered as owner,
   so tapping such a file in the Files app opens the app. An own iCloud container would need
@@ -254,7 +254,7 @@ The core is portable C (C11) without dependencies; the app comes later in Swift/
   swipe to delete; Mac: ~/Library/Application Support/moepC64/Saves), "Load Saved
   Game …" loads it; quick save and quick load use one fixed slot without questions. Snapshot format 2: 128-byte header with layout fingerprint,
   ROM CRCs, SID chip, disk name and ID, time; format 1 files still load. Before
-  loading: another program version is refused, other ROMs or a missing disk ask
+  loading: another program version is refused, unknown ROMs or a missing disk ask
   for confirmation, a missing disk is inserted automatically if found by name and
   ID, another SID chip is mentioned. Developer warning: `make test` fails when a
   struct change alters the snapshot layout (enter the new value in
@@ -269,14 +269,23 @@ The core is portable C (C11) without dependencies; the app comes later in Swift/
   ACPTR ($EE13, last byte with EOI) and the turnaround wait in TKSA ($EDD6).
   Works: OPEN/CLOSE, GET#/INPUT# on files and "$", error channel 15 ("73,CBM DOS
   V2.6 1541" after power on, "62,FILE NOT FOUND", "00, OK"; read once), commands
-  I, V, UI/UJ. Not yet: writing via OPEN ("26,WRITE PROTECT ON"), other commands
-  ("31,SYNTAX ERROR"). Drive state lives in `struct d64` (`d64_drive`), so the
+  I, UI/UJ. Everything else goes to the real drive (next item). Its state lives in `struct d64` (`d64_drive`), so the
   snapshot layout stays the same. The Last Ninja (4 disks): the loader reads the
   error channel after a failed LOAD, then the game asks "INSERT NINJA SIDE 2";
   with disk B inserted and fire pressed, level 2 loads and runs.
-- Real 1541 (optional, switch "Real 1541 floppy (original speed)" in the menu, CLI `-1`): its own 6502 at
-  1 MHz, 2 KB RAM, the DOS ROM (16 KB, from the user like the C64 ROMs, never in the
-  repo), VIA 6522 ×2 (`core/via6522.[ch]`: timers N+2, interrupts, latching, CA2/CB2
+- The fast drive hands over to the real 1541 by itself when a program needs it: own code
+  in the drive (M-E, U3-U8, B-E), blocks ("#", U1/U2, B-x), writing or relative files,
+  N, S, R, C, V. `c64_attach_spare`: the real one is switched on beside the image with
+  the same disk, reads ID and BAM (about 2 s of its time) and stops; M-W and M-R go to its memory
+  over a bus of its own (`drive1541_listen`, `drive1541_talk`), so games that only write
+  a few bytes there stay fast. With the first order that needs it, it opens the files
+  that are open, reads as far as the C64 has read, gets the order and is on the C64's bus
+  from then on until the next restart (`take_over` in `core/c64.c`). A snapshot between
+  M-W and M-E has the drive, too. Programs that talk to the drive only with bus routines
+  of their own are not noticed: switch it on in the menu for them.
+- Real 1541 (switch "Real 1541 floppy (original speed)" in the menu, CLI `-1`): its own 6502 at
+  1 MHz, 2 KB RAM, our own DOS or the original ROM (16 KB, from the user like the C64
+  ROMs, never in the repo), VIA 6522 ×2 (`core/via6522.[ch]`: timers N+2, interrupts, latching, CA2/CB2
   outputs). The disk as GCR bit streams (`core/gcr.[ch]`): sectors with SYNC, header
   and data block as the 1541 formats them, four speed zones (7692/7142/6666/6250
   bytes), error bytes of a .d64 as real errors (20, 21, 22, 23, 27, 29). Head
@@ -308,7 +317,7 @@ The core is portable C (C11) without dependencies; the app comes later in Swift/
     sprites, scroller, music for three voices, a small game) and `demo/font.txt` (own
     characters). `make demo` assembles both with `tools/mkdemo.py` into
     `core/demo_rom.c`, in place of KERNAL and CHARGEN; BASIC stays empty. Its save
-    games are in `Saves/Demo`. For Apple's review and for everybody without ROMs.
+    games are in `Saves/Demo`. For Apple's review and before the trial.
   - **Trial and purchase** (`ios/mC64/Shop.swift`, StoreKit 2): Apple has no trial for
     paid apps, so the app is free with two non-consumable purchases, “7-day Trial”
     (0.00) and “Full Version” (1.99 €). The trial counts from its purchase date in the
@@ -322,6 +331,33 @@ The core is portable C (C11) without dependencies; the app comes later in Swift/
   - Layouts checked on the iPad Pro 13-inch (simulator, demo): joystick and keyboard,
     portrait and landscape. Not tested yet: purchases with Apple's real sandbox.
 
+- ROMs of our own (2026-12-22), so that nobody needs the original ones; details in
+  `rom/README.md`.
+  - **BASIC** (`rom/basic.mac`): Microsoft's source code of 1978, published under the MIT
+    license, with our changes for the C64; all known entry addresses are kept. The notice
+    is in `rom/LICENSE-MICROSOFT.txt` and on the apps' About pages.
+  - **KERNAL**: C functions (`core/kernal.c`) behind an opcode no program uses; the ROM
+    has only entry points, tables and the way into the interrupts. No tape signals, no RS-232.
+  - Compared with the original ROMs: `tests/basicdiff.c` (350 fixed and 6000 random lines,
+    files, STOP) and `tests/romdiff.c` (screen editor, keyboard, files, real 1541).
+    16 game files start and look the same. `make test` runs without original ROMs.
+  - **Choice** (`shared/RomSet.swift`): built-in ROMs or own files, kept as a setting; on
+    the first start files that are already there stay in use. A snapshot brings the ROMs
+    it was saved with until the next start; the state of a waiting KERNAL function is
+    stored in the empty place of the ROM, so the format is the same.
+  - **DOS of the 1541** (`core/dos.c`): C functions behind the same opcode in the drive's
+    6502, so "Real 1541 floppy" needs no file. All commands, all kinds of files (REL, too),
+    M-W/M-E and jobs in the queue; real bits on the disk and on the bus, so loading takes as
+    long as on the original (1 % less; with our KERNAL, too, 5 % less). Programs in the drive's RAM find the usual ROM
+    functions (`calls[]`), anything else they call there just returns.
+  - Compared with the original by `tests/dosdiff.c`: 1302 orders in `tests/dos*.txt` and
+    random ones give the same answers and the same disks. All 18 game disks and GEOS 1.2
+    (needs the real drive, writes files, too) run with it.
+    Different on purpose: more files can be open at once, `LOAD"*"` after a change of the
+    disk takes the first program of the new one, unfinished files can be scratched.
+  - Built-in ROMs use our DOS; own ROM files use the user's 1541 ROM if there is one. A
+    snapshot has the state of the DOS and brings the one it was saved with.
+
 ## Layout
 
 - `core/cpu6510.[ch]` – CPU, one cycle per `cpu_tick()`.
@@ -329,20 +365,24 @@ The core is portable C (C11) without dependencies; the app comes later in Swift/
 - `core/vic6569.[ch]` – VIC-II, one cycle per `vic_tick()`, frame buffer 504 × 312.
 - `core/sid6581.[ch]` – SID, one cycle per `sid_tick()`, samples in a ring buffer.
 - `core/c64.[ch]` – memory, banking, ROMs, keyboard, `.prg`.
+- `core/kernal.[ch]` – functions of our own KERNAL; `core/builtin_rom.[ch]` – our own ROMs,
+  built from `rom/` by `tools/mkroms.py`.
 - `core/c64keys.[ch]` – translate text into key presses and type them at the frame rate.
 - `core/d64.[ch]` – 1541 disk image: directory, reading, saving, formatting.
 - `core/gcr.[ch]` – the disk as GCR bit streams per half track, and back into the image.
 - `core/via6522.[ch]` – VIA 6522, one cycle per `via_tick()`.
-- `core/drive1541.[ch]` – real 1541: CPU, RAM, DOS ROM, two VIAs, head, serial bus side.
+- `core/drive1541.[ch]` – real 1541: CPU, RAM, ROM, two VIAs, head, serial bus side.
+- `core/dos.[ch]` – our own DOS for it.
 - `core/psid.[ch]` – load and play SID music files (PSID/RSID).
 - `core/t64.[ch]` – T64 tape images: directory, name search (LOAD on device 1 in `c64.c`).
 - `core/c64host.[ch]` – layer for host interfaces: clock via audio, keys, picture (RGBA),
   disk, joystick, snapshots.
 - `shared/` – Swift for Mac and iPhone: `Audio.swift` (sound, clock), `Joystick.swift`,
-  `Frame.swift` (picture), `KeyMap.swift` (character -> C64 key), `SidTune.swift`.
+  `Frame.swift` (picture), `KeyMap.swift` (character -> C64 key), `SidTune.swift`, `RomSet.swift`
+  (choice of the ROMs, licenses).
 - `mac/` – macOS window (`main.swift`, `C64View.swift`).
 - `ios/` – iOS app: `mC64.xcodeproj`, `mC64/` (`C64App.swift`, `Emulator.swift`,
-  `ScreenView.swift`, `KeyBar.swift`, `Fold.swift` for the iPhone Duo, `Shop.swift`),
+  `ScreenView.swift`, `KeyBar.swift`, `Fold.swift` for the iPhone Duo, `RomView.swift`, `Shop.swift`),
   `Tests/` (trial and purchase).
 - `demo/` – source of the built-in demo; `tools/mkdemo.py` turns it into `core/demo_rom.c`.
 - `appstore/` – texts, pictures, privacy policy, help and checklist for the App Store.
@@ -352,17 +392,18 @@ The core is portable C (C11) without dependencies; the app comes later in Swift/
 ## Usage
 
     make                                # builds build/c64cli and the tests
-    make test                           # CPU, Dormann (tests/ext/), CIA, VIA, VIC, SID, d64, GCR, 1541, host layer, BASIC
+    make test                           # CPU, Dormann (tests/ext/), CIA, VIA, VIC, SID, d64, GCR, 1541, host layer, BASIC, DOS
     make mac                            # builds build/moepC64.app (macOS window)
     open build/moepC64.app              # starts the C64 in a window
     make mactest                        # window self-test: type, load/save disk, build/fenster*.png
     make ios                            # build the iOS app for the simulator (build/ios)
     make ios-device                     # build the iOS app for the iPhone (unsigned)
-    build/c64cli                        # boots up to READY., prints the screen
+    build/c64cli                        # boots up to READY., prints the screen (files in roms/, else built-in ROMs)
+    build/c64cli -r builtin             # with the built-in ROMs
     build/c64cli -t 'PRINT 2+3\n'       # types text (\n = RETURN, \e = RUN/STOP, \w = wait 1 s)
     build/c64cli -p spiel.prg -t 'RUN\n' # loads a .prg and starts it
     build/c64cli -d spiel.d64 -t 'LOAD"$",8\nLIST\n'   # disk: show the directory
-    build/c64cli -1 -d spiel.d64 -t 'LOAD"$",8\nLIST\n' # the same with the real 1541 (DOS ROM in roms/)
+    build/c64cli -1 -d spiel.d64 -t 'LOAD"$",8\nLIST\n' # the same with the real 1541
     build/c64cli -S musik.sid -n 2 -s 60 -w lied2.wav     # SID music: song 2 as WAV
     build/c64cli -m 8580 -S musik.sid -w lied.wav         # with the SID 8580 instead of 6581
     build/c64cli -o bild.png            # saves the picture at the end (384 × 272)

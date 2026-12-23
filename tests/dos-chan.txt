@@ -1,0 +1,43 @@
+# buffer channels after a read error and after a change of the disk, see dosdiff.c
+!disk AAAA,A1
+o 2 #
+w 15 U1:2,0,18,1
+s
+r 2 4
+c 2
+# b: initialized, then an error, then a good block
+!disk BBBB,B1
+!err 18 5 23
+o 15 I
+s
+o 2 #
+w 15 U1:2,0,18,5
+s
+r 2 4
+w 15 U1:2,0,18,1
+s
+r 2 4
+c 2
+# c: not initialized, error, then a good block
+!disk CCCC,C1
+!err 18 5 23
+o 2 #
+w 15 U1:2,0,18,5
+s
+w 15 U1:2,0,18,1
+s
+r 2 4
+c 2
+# d: two channels, error in one
+o 2 #
+o 3 #
+w 15 U1:2,0,18,5
+s
+w 15 U1:3,0,18,1
+s
+r 3 4
+w 15 U1:2,0,18,1
+s
+r 2 4
+c 2
+c 3

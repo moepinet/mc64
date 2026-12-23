@@ -81,7 +81,7 @@ final class ShopTests: XCTestCase {
     func testMachineIsLocked() throws {
         let emu = Emulator()
         emu.setActive(true)
-        XCTAssertFalse(emu.audio.running, "no ROMs, no demo: nothing runs")
+        XCTAssertFalse(emu.audio.running, "no trial, no demo: nothing runs")
         emu.startDemo()
         XCTAssertTrue(emu.audio.running)
         RunLoop.main.run(until: Date() + 1.5)
@@ -97,13 +97,53 @@ final class ShopTests: XCTestCase {
         XCTAssertFalse(emu.audio.running)
         XCTAssertTrue(emu.savedGames().allSatisfy { $0.name != "Demo Test" })
 
-        emu.romsLoaded = true                  // as if the user's ROMs were there
         emu.setActive(true)
-        XCTAssertFalse(emu.audio.running, "ROMs without trial or purchase stay locked")
+        XCTAssertFalse(emu.audio.running, "the C64 without trial or purchase stays locked")
         emu.unlocked = true
         XCTAssertTrue(emu.audio.running)
         emu.unlocked = false
         XCTAssertFalse(emu.audio.running)
+        emu.audio.stop()
+    }
+
+    /// The C64 starts without any files; the user's choice of the ROMs is kept
+    func testBuiltinROMs() throws {
+        let old = RomSet.saved
+        defer { RomSet.saved = old }
+        RomSet.saved = .builtin
+        let emu = Emulator()
+        emu.unlocked = true
+        emu.setActive(true)
+        XCTAssertEqual(emu.romSet, .builtin)
+        RunLoop.main.run(until: Date() + 2)
+        var text = [CChar](repeating: 0, count: 25 * 41 + 1)
+        c64host_screen_text(emu.host, &text, text.count)
+        XCTAssertTrue(String(cString: text).contains("38911 BYTES FREE"))
+        let drive = emu.trueDrive
+        emu.trueDrive = true
+        XCTAssertTrue(emu.trueDrive, "the real 1541 needs no ROM file")
+        XCTAssertEqual(c64host_true_drive(emu.host), 1)
+        XCTAssertEqual(c64host_own_dos(emu.host), 1)
+        // switched off, it takes over when a program needs it, until the next restart
+        emu.trueDrive = false
+        let saved = UserDefaults.standard.bool(forKey: "trueDrive")
+        XCTAssertEqual(c64host_new_disk(emu.host, "TEST"), 0)
+        RunLoop.main.run(until: Date() + 1)
+        XCTAssertFalse(emu.trueDrive)
+        c64host_paste(emu.host, "open15,8,15,\"s:nothing\"\r")
+        RunLoop.main.run(until: Date() + 4)
+        XCTAssertTrue(emu.trueDrive, "the real 1541 takes over")
+        XCTAssertEqual(UserDefaults.standard.bool(forKey: "trueDrive"), saved, "without changing the setting")
+        emu.reset()
+        RunLoop.main.run(until: Date() + 1)
+        XCTAssertFalse(emu.trueDrive, "a restart brings the fast drive back")
+        c64host_eject_disk(emu.host)
+        emu.trueDrive = drive
+        if !emu.hasRomFiles {
+            emu.choose(.files)
+            XCTAssertEqual(emu.romSet, .builtin, "no files, no change")
+            XCTAssertEqual(RomSet.saved, .builtin)
+        }
         emu.audio.stop()
     }
 
@@ -157,7 +197,8 @@ final class ShopTests: XCTestCase {
         let emu = Emulator(), shop = Shop()
         await shop.loadProducts()
         await shop.refresh()
-        try await snap(RomSetupView(), emu, shop, dir + "/setup.png")
+        try await snap(RomView(), emu, shop, dir + "/roms.png")
+        try await snap(NavigationStack { LicensesView() }, emu, shop, dir + "/licenses.png")
         try await snap(ShopView(), emu, shop, dir + "/shop.png")
         await shop.buy(try XCTUnwrap(shop.trialProduct))
         try await snap(ShopView(asSheet: true), emu, shop, dir + "/trial.png")

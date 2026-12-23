@@ -1,14 +1,15 @@
 CC       = clang
 CFLAGS  ?= -std=c11 -O2 -Wall -Wextra -pedantic
 B        = build
-CORE     = core/cpu6510.c core/cia6526.c core/vic6569.c core/sid6581.c core/c64.c core/c64keys.c \
-           core/c64host.c core/d64.c core/psid.c core/t64.c core/via6522.c core/gcr.c core/drive1541.c core/demo_rom.c core/dither.c
-HDRS     = core/cpu6510.h core/cia6526.h core/vic6569.h core/sid6581.h core/c64.h core/c64keys.h \
-           core/c64host.h core/d64.h core/psid.h core/t64.h core/via6522.h core/gcr.h core/drive1541.h core/demo_rom.h core/dither.h
+CORE     = core/cpu6510.c core/cia6526.c core/vic6569.c core/sid6581.c core/c64.c core/kernal.c core/c64keys.c \
+           core/c64host.c core/d64.c core/psid.c core/t64.c core/via6522.c core/gcr.c core/drive1541.c core/dos.c core/demo_rom.c core/builtin_rom.c core/dither.c
+HDRS     = core/cpu6510.h core/cia6526.h core/vic6569.h core/sid6581.h core/c64.h core/kernal.h core/c64keys.h \
+           core/c64host.h core/d64.h core/psid.h core/t64.h core/via6522.h core/gcr.h core/drive1541.h core/dos.h core/demo_rom.h core/builtin_rom.h core/dither.h
 LDLIBS   = -lm -lpthread
 
 all: $(B)/c64cli $(B)/test_timing $(B)/test_dormann $(B)/test_cia $(B)/test_vic $(B)/test_sid \
-     $(B)/test_host $(B)/test_d64 $(B)/test_t64 $(B)/test_via $(B)/test_gcr $(B)/test_drive $(B)/test_demo $(B)/test_dither
+     $(B)/test_host $(B)/test_d64 $(B)/test_t64 $(B)/test_via $(B)/test_gcr $(B)/test_drive $(B)/test_demo $(B)/test_dither \
+     $(B)/basicdiff $(B)/dosdiff
 
 $(B):
 	mkdir -p $(B)
@@ -55,6 +56,20 @@ $(B)/test_gcr: tests/test_gcr.c core/gcr.c core/gcr.h core/d64.c core/d64.h | $(
 $(B)/test_drive: tests/test_drive.c $(CORE) $(HDRS) | $(B)
 	$(CC) $(CFLAGS) -Icore -o $@ tests/test_drive.c $(CORE) $(LDLIBS)
 
+# orders for the drive, compared with the original by build/dosdiff $(DOSTESTS)
+DOSTESTS = $(sort $(wildcard tests/dos*.txt))
+
+$(B)/dosdiff: tests/dosdiff.c $(CORE) $(HDRS) | $(B)
+	$(CC) $(CFLAGS) -Icore -o $@ tests/dosdiff.c $(CORE) $(LDLIBS)
+
+$(B)/basicdiff: tests/basicdiff.c $(CORE) $(HDRS) | $(B)
+	$(CC) $(CFLAGS) -Icore -o $@ tests/basicdiff.c $(CORE) $(LDLIBS)
+
+# our own ROMs, see rom/README.md; the result is in the repo
+core/builtin_rom.c: rom/basic.mac rom/kernal.asm rom/keys.py rom/chargen.py demo/font.txt core/kernal.h \
+                    tools/mkroms.py tools/macro10.py tools/mkdemo.py
+	python3 tools/mkroms.py
+
 # macOS window: Command Line Tools only (clang, swiftc), no Xcode
 MACMIN   = 14.0
 ARCH    := $(shell uname -m)
@@ -62,7 +77,7 @@ MACOBJ   = $(B)/mac-obj
 MACAPP   = $(B)/moepC64.app
 SWIFTSRC = mac/main.swift mac/C64View.swift shared/Audio.swift shared/Joystick.swift \
            shared/Frame.swift shared/KeyMap.swift shared/SidTune.swift shared/ScreenRenderer.swift \
-           shared/SaveGames.swift shared/VideoStandard.swift mac/JoystickKeys.swift
+           shared/SaveGames.swift shared/VideoStandard.swift shared/RomSet.swift mac/JoystickKeys.swift
 # one icon for the Mac and the iPhone (Icon Composer format, keeps its colors in dark mode)
 ICON     = ios/mC64/AppIcon.icon
 XCENV    = DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer
@@ -92,9 +107,10 @@ demo:
 # briefly opens a window, types via key events and checks the output;
 # then loads from a test disk, runs, saves and checks the write-back
 mactest: mac $(B)/test_d64 $(B)/c64cli
-	$(MACAPP)/Contents/MacOS/moepC64 --selftest $(B)/fenster.png
+	$(MACAPP)/Contents/MacOS/moepC64 -r builtin --selftest $(B)/fenster.png
+	[ ! -f roms/kernal.rom ] || $(MACAPP)/Contents/MacOS/moepC64 -r roms --selftest $(B)/fenster-roms.png
 	$(B)/test_d64 $(B)/test.d64
-	$(MACAPP)/Contents/MacOS/moepC64 -d $(B)/test.d64 --selftest $(B)/fenster-disk.png \
+	$(MACAPP)/Contents/MacOS/moepC64 -r builtin -d $(B)/test.d64 --selftest $(B)/fenster-disk.png \
 	  -t 'load"hallo",8\nrun\nsave"neu",8\n' --expect 'LOADING|HALLO VON DISKETTE|SAVING NEU'
 	$(B)/c64cli -d $(B)/test.d64 -t 'LOAD"$$",8\nLIST\n' 2>/dev/null | grep -q '"NEU"'
 	@echo "mactest: all good"
@@ -138,6 +154,9 @@ test: all
 	$(B)/test_demo
 	$(B)/test_dither
 	$(B)/test_host
+	$(B)/test_host builtin
+	$(B)/basicdiff -c tests/basic.sum tests/basic.txt tests/basic-disk.txt tests/basic-drive.txt
+	$(B)/dosdiff -c tests/dos.sum $(DOSTESTS)
 	tests/test_cli.sh
 
 clean:

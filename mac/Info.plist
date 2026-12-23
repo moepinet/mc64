@@ -27,7 +27,7 @@
 	<key>NSPrincipalClass</key>
 	<string>NSApplication</string>
 	<key>NSHumanReadableCopyright</key>
-	<string>© 2026 Stephan Günther, MIT License. ROMs not included.</string>
+	<string>© 2026 Stephan Günther, MIT License. BASIC © Microsoft Corporation, MIT License.</string>
 	<key>CFBundleDocumentTypes</key>
 	<array>
 		<dict>
