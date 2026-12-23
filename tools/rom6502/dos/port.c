@@ -566,7 +566,7 @@ void motor_off(void) { V(TIMER) = 0xFF; }
 void call_read_mode(void) { read_mode(); }
 
 /* these belong to the DOS */
-void led_on(void) { head_port(d, 0, LED); }
+void led_on(void) { asm("php; sei"); head_port(d, 0, LED); asm("plp"); }
 void data_high(void) { IO(VIA1 + PRB) &= ~DATA_OUT; }
 void data_low_out(void) { IO(VIA1 + PRB) |= DATA_OUT; }
 void clk_high(void) { IO(VIA1 + PRB) &= ~CLK_OUT; }
@@ -1040,9 +1040,12 @@ static int any_open(const drive1541 *d)
     return 0;
 }
 
+/* the same port as the motor, which an interrupt may switch off in between */
 static void light(uint8_t on)
 {
+    asm("php; sei");
     if (on) head_port(d, 0, LED); else head_port(d, LED, 0);
+    asm("plp");
 }
 
 static void blink(void)

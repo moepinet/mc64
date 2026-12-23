@@ -2036,13 +2036,15 @@ static int attention(drive1541 *d, int *at)
     rd(d, VIA1 + 1);                            /* its interrupt may still wait, after a job */
     for (;;) {
         DO(receive(d, at + 1));
-        if (!X.talking || X.byte < 0x60) interrupts(d, 1);      /* else talk() has to come before the next job */
         if (X.aborted) break;
+        /* not before talk(), and not at the end: the lines have to be free quickly then */
+        if (X.byte != 0x3F && X.byte != 0x5F && (!X.talking || X.byte < 0x60)) interrupts(d, 1);
         if (X.attention) {                      /* ATN was free for a moment, during a job */
             X.attention = V(ATNFLAG) = 0;
             X.listening = X.talking = X.opening = 0;
             if (X.pending) {                    /* the order before comes first, the C64 waits meanwhile */
                 X.kept = X.byte;
+                interrupts(d, 1);
                 DO(run_pending(d, at + 1));
                 X.byte = X.kept;
             }
@@ -2069,13 +2071,15 @@ static int attention(drive1541 *d, int *at)
         }
     }
     X.under_atn = 0;
-    let_go(d, ATN_ACK);
-    if (!called(d)) {
-        if (X.listening) DO(listen(d, at + 1));
-        else if (X.talking) DO(talk(d, at + 1));
+    if (X.listening || X.talking) {
+        let_go(d, ATN_ACK);
+        if (!called(d)) {
+            if (X.listening) DO(listen(d, at + 1));
+            else DO(talk(d, at + 1));
+        }
     }
+    let_go(d, ATN_ACK | DATA_OUT | CLK_OUT);    /* GEOS waits for this for 330 cycles only */
     interrupts(d, 1);
-    let_go(d, DATA_OUT | CLK_OUT);
     END;
 }
 

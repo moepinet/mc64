@@ -98,14 +98,12 @@ def source():
     t = t.replace("d->dos.", "X.")
     t = replace(t, "return &d->ram[COMMAND + X.part[i]];", "return (const uint8_t *)(COMMAND + X.part[i]);")
     # ATN may come again before the order from the last time has started, or while we still think about a byte
-    t = replace(t, "        if (!X.talking || X.byte < 0x60) interrupts(d, 1);", """        if (X.aborted) break;
-        uint8_t again = V(ATNFLAG) || IO(VIA1 + IFR) & 2;
+    t = replace(t, "        /* not before talk(), and not at the end", """        uint8_t again = V(ATNFLAG) || IO(VIA1 + IFR) & 2;
         if (again) {
             (void)IO(VIA1 + PRA);
             V(ATNFLAG) = 0;
         }
-        if (!X.talking || X.byte < 0x60) interrupts(d, 1);""")
-    t = re.sub(r"(X\.byte < 0x60\) interrupts\(d, 1\);.*\n) *if \(X\.aborted\) break;\n", r"\1", t, count=1)
+        /* not before talk(), and not at the end""")
     t = re.sub(r"if \(V\(ATNFLAG\)\) \{( .*\n) *V\(ATNFLAG\) = 0;\n", r"if (again || (X.pending && X.byte != 0x3F)) {\1", t)
     # between two bytes our code is slow enough without a pause
     for p in ("        PAUSE(50);\n        DO(send(d, at + 1));", "        PAUSE(200);\n        has_byte(d, X.sa);", "advance(d, at + 1, X.sa));\n        PAUSE(80);"):
