@@ -196,6 +196,10 @@ static void real_dos(int which)
     sc = type_wait(h, "verify \"prog\",8\r", 60);
     const char *vf = strstr(sc, "VERIFYING");
     check(vf && strstr(vf, "\nOK"), "real DOS: VERIFY OK");
+    /* The original ROMs have a race here: the drive answers TALK with a CLK pulse of
+     * 67 cycles, and the C64 looks every 27 cycles. If the VIC stops it for 43 cycles
+     * in this moment, it misses the pulse and waits forever. So not at any time. */
+    host_run(h, 0.1);
     sc = type_wait(h, "load \"missing\",8\r", 60);
     check(strstr(sc, "?FILE NOT FOUND") != NULL, "real DOS: missing file");
     sc = type_wait(h, "new\r10 open15,8,15:input#15,a,b$:printa;b$:close15\rrun\r", 20);

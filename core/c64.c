@@ -240,21 +240,22 @@ void c64_attach_drive(c64 *m, struct drive1541 *d)
 
 /* The drive sees what CIA 2 drives on PA3-5 (through inverters: 1 pulls
  * the line low; an input pin floats high and pulls as well) and runs its
- * share of 1 MHz against the C64's clock. */
+ * share of 1 MHz against the C64's clock. What the C64 changes in a cycle is seen
+ * in the next one: fast loaders with two bits every 8 cycles have no time to spare. */
 static void drive_cycle(c64 *m)
 {
     drive1541 *d = m->drive;
-    uint8_t pa = cia_pa_out(&m->cia2);
-    d->c64_atn = (pa >> 3) & 1;
-    d->c64_clk = (pa >> 4) & 1;
-    d->c64_data = (pa >> 5) & 1;
-    via_ca1(&d->via1, d->c64_atn);
     d->clock_frac += DRIVE1541_HZ;
     const uint32_t hz = c64_hz(m);
     while (d->clock_frac >= hz) {
         d->clock_frac -= hz;
         drive1541_tick(d);
     }
+    uint8_t pa = cia_pa_out(&m->cia2);
+    d->c64_atn = (pa >> 3) & 1;
+    d->c64_clk = (pa >> 4) & 1;
+    d->c64_data = (pa >> 5) & 1;
+    via_ca1(&d->via1, d->c64_atn);
 }
 
 /* ---------- Real 1541 beside the image ----------
