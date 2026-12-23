@@ -84,6 +84,11 @@ int main(void)
     for (int t = 1; t <= 35; t++) all &= gcr_to_d64(g, &e, t) == d64_sectors_in(t);
     check(all && memcmp(d.data, e.data, d.size) == 0, "all 683 sectors decoded back, identical");
 
+    /* the drive stops writing within the two bytes after the checksum */
+    memset(e.data, 0, 256);
+    memset(g->data[0] + 5 + 10 + 9 + 5 + 323, 0, 2);
+    check(gcr_to_d64(g, &e, 1) == 21 && memcmp(d.data, e.data, d.size) == 0, "cut end of a written sector does not matter");
+
     /* image with error bytes: 23 on 1/0, 21 on track 2, 29 on 3/5 */
     size_t elen = D64_SIZE_35_ERR;
     uint8_t *img = malloc(elen);
