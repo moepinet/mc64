@@ -55,6 +55,7 @@ YOUR FILES
 PLAYING
 • On-screen joystick with auto fire, also for left-handed players
 • Swipe control for games with a bat or paddle
+• Mouse for programs that support it: drag and tap on the picture
 • Game controllers and Bluetooth keyboards
 • Save games with a picture of the screen, plus quick save
 • Screen filters, adjustable border, portrait and landscape
@@ -117,6 +118,7 @@ DEINE DATEIEN
 SPIELEN
 • Joystick auf dem Bildschirm mit Dauerfeuer, auch für Linkshänder
 • Wischsteuerung für Spiele mit Schläger
+• Maus für Programme, die sie unterstützen: auf dem Bild wischen und tippen
 • Gamecontroller und Bluetooth-Tastaturen
 • Spielstände mit Bild, dazu ein Schnellspeicher
 • Bildfilter, einstellbarer Rahmen, Hoch- und Querformat

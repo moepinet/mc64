@@ -144,6 +144,24 @@ void c64host_joystick_stick(c64host *h, int port, int x, int y);
 void c64host_joystick_slide(c64host *h, int port, int dx, int dy);
 void c64host_joystick_stop(c64host *h);
 
+/* Mouse: the 1351 (c64_mouse) in port 1 or 2, or C64HOST_MOUSE_AUTO (default): in
+ * port 1 as long as GEOS is running. GEOS needs no driver for it (geos.h): its
+ * pointer goes where the host's one is.
+ * state: NONE = no mouse; MOVES = the program only gets the movement (move);
+ * POINTER = GEOS: also to and x, y (0-319, 0-199; may be NULL) are possible.
+ * move: C64 pixels, y down. to: same scale as x and y; the first pixel of the
+ * screen is C64HOST_SCREEN_X/Y in the frame. button: C64_MOUSE_LEFT or RIGHT; short
+ * clicks last long enough for the program, after the way that was asked for before. */
+enum { C64HOST_MOUSE_AUTO = -1 };
+enum { C64HOST_MOUSE_NONE = 0, C64HOST_MOUSE_MOVES = 1, C64HOST_MOUSE_POINTER = 2 };
+#define C64HOST_SCREEN_X 32
+#define C64HOST_SCREEN_Y 35
+void c64host_mouse(c64host *h, int port);
+int c64host_mouse_state(c64host *h, int *x, int *y);
+void c64host_mouse_move(c64host *h, double dx, double dy);
+void c64host_mouse_to(c64host *h, int x, int y);
+void c64host_mouse_button(c64host *h, int button, int down);
+
 /* SID chip: 6581 (SID_6581, default) or 8580 (SID_8580); persists across
  * reset and snapshots */
 void c64host_sid_model(c64host *h, int model);

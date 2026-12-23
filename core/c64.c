@@ -58,6 +58,7 @@ static uint8_t io_read(const c64 *m, uint16_t a)
     case 0x0: case 0x1: case 0x2: case 0x3:
         return vic_peek(&m->vic, a & 0x3F);
     case 0x4: case 0x5: case 0x6: case 0x7:
+        if (m->mouse_port && ((a & 0x1F) == 0x19 || (a & 0x1F) == 0x1A)) return m->pot[(a & 0x1F) - 0x19];
         return sid_read(&m->sid, a & 0x1F);
     case 0x8: case 0x9: case 0xA: case 0xB:
         return m->color[a & 0x3FF] & 0x0F;
@@ -227,6 +228,8 @@ void c64_set_ntsc(c64 *m, int ntsc)
 {
     m->vic.ntsc = ntsc != 0;
 }
+
+static void read_pots(c64 *m);
 
 /* ---------- Real 1541 on the serial bus ---------- */
 
@@ -936,8 +939,7 @@ int c64_snapshot_load(c64 *m, const uint8_t *in, size_t len)
     memcpy(s->kernal, m->kernal, sizeof s->kernal);
     memcpy(s->chargen, m->chargen, sizeof s->chargen);
     s->disk = m->disk;
-    s->drive = m->drive;
-    s->spare = m->spare;
+    memcpy((uint8_t *)s + SNAP_STATE, (const uint8_t *)m + SNAP_STATE, sizeof *s - SNAP_STATE);     /* what is plugged in */
     s->k = k;
     memcpy(m, s, sizeof *m);
     free(s);
@@ -975,6 +977,7 @@ void c64_tick(c64 *m)
     cpu_set_irq(&m->cpu, C64_IRQ_VIC, m->vic.irq);
     cpu_set_nmi(&m->cpu, C64_NMI_CIA2, m->cia2.irq);
     cpu_end_cycle(&m->cpu);
+    if (m->mouse_port && !(m->cycle & 511)) read_pots(m);
     m->cycle++;
 }
 
@@ -999,8 +1002,35 @@ static void lightpen_update(c64 *m)
 
 void c64_joystick(c64 *m, int port, uint8_t bits)
 {
-    if (port == 1 || port == 2) m->joy[port - 1] = bits & 0x1F;
+    if (port != 1 && port != 2) return;
+    m->stick[port - 1] = bits &= 0x1F;
+    if (m->mouse_port == port) {
+        if (m->mouse_buttons & C64_MOUSE_LEFT) bits |= C64_JOY_FIRE;
+        if (m->mouse_buttons & C64_MOUSE_RIGHT) bits |= C64_JOY_UP;
+    }
+    m->joy[port - 1] = bits;
     if (port == 1) lightpen_update(m);
+}
+
+void c64_mouse(c64 *m, int port, int x, int y, int buttons)
+{
+    if (port != m->mouse_port) m->pot[0] = m->pot[1] = 0xFF;
+    m->mouse_port = (uint8_t)port;
+    m->mouse_x = (uint8_t)(x & 63);
+    m->mouse_y = (uint8_t)(y & 63);
+    m->mouse_buttons = (uint8_t)buttons;
+    c64_joystick(m, 1, m->stick[0]);
+    c64_joystick(m, 2, m->stick[1]);
+}
+
+/* The SID has measured the paddle lines of the selected port. The mouse answers with
+ * 64 to 191; bit 0 is noise in a real one. */
+static void read_pots(c64 *m)
+{
+    uint8_t pa = (uint8_t)(m->cia1.pra | ~m->cia1.ddra);
+    int on = pa & (m->mouse_port == 1 ? 0x40 : 0x80);
+    m->pot[0] = on ? (uint8_t)(64 + 2 * m->mouse_x) : 0xFF;
+    m->pot[1] = on ? (uint8_t)(64 + 2 * m->mouse_y) : 0xFF;
 }
 
 int c64_load_prg(c64 *m, const uint8_t *data, size_t len, uint16_t *start, uint16_t *end)

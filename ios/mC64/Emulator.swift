@@ -17,6 +17,8 @@ final class Emulator: ObservableObject {
     let host: OpaquePointer = c64host_create()!
     let audio: EmulatorAudio
     let joystick: JoystickInput
+    let mouse: MouseInput
+    private var mouseExplained = false
     weak var screen: ScreenView?
 
     /// The ROMs in use, and whether the user's files are complete
@@ -53,6 +55,12 @@ final class Emulator: ObservableObject {
     @Published var cbmLatched = false { didSet { latch(Emulator.cbmID, C64K_CBM, cbmLatched) } }
     @Published var ctrlLatched = false { didSet { latch(Emulator.ctrlID, C64K_CTRL, ctrlLatched) } }
     @Published var joystickPort: Int32 = 2 { didSet { joystick.port = joystickPort } }
+    @Published var mousePort = MousePort.saved {
+        didSet {
+            mouse.port = mousePort
+            if mousePort != .auto { flash("Drag on the picture: mouse, tap: button") }
+        }
+    }
     @Published private(set) var tune: SidTune?
     @Published private(set) var keyboardHeight: CGFloat = 0     // iPhone keyboard, in points
     /// On-screen joystick instead of the key bar (stored)
@@ -258,6 +266,7 @@ final class Emulator: ObservableObject {
     init() {
         audio = EmulatorAudio(host: host)
         joystick = JoystickInput(host: host)
+        mouse = MouseInput(host: host)
         c64host_sid_model(host, sidModel)
         for (old, new) in [("Disketten", Emulator.diskDir), ("Spielstände", Emulator.saveDir),
                            ("Spiele", Emulator.gameDir), ("Bänder", Emulator.tapeDir),
@@ -274,6 +283,7 @@ final class Emulator: ObservableObject {
         timer = Timer.scheduledTimer(withTimeInterval: 0.5, repeats: true) { [weak self] _ in
             self?.writeBackDisk()
             self?.syncDrive()
+            self?.checkMouse()
         }
         let nc = NotificationCenter.default
         observers.append(nc.addObserver(forName: UIResponder.keyboardWillChangeFrameNotification,
@@ -289,6 +299,13 @@ final class Emulator: ObservableObject {
         })
     }
 
+    /// Says once what fingers do in GEOS
+    private func checkMouse() {
+        guard !mouseExplained, mouse.state == .pointer else { return }
+        mouseExplained = true
+        flash("GEOS: tap to click, drag to move the pointer, hold to press", for: 5)
+    }
+
     // ---------- Messages ----------
 
     func alert(_ title: String, _ text: String = "") {
@@ -297,9 +314,9 @@ final class Emulator: ObservableObject {
         showAlert = true
     }
 
-    func flash(_ text: String) {
+    func flash(_ text: String, for seconds: Double = 2) {
         note = text
-        DispatchQueue.main.asyncAfter(deadline: .now() + 2) { [weak self] in
+        DispatchQueue.main.asyncAfter(deadline: .now() + seconds) { [weak self] in
             if self?.note == text { self?.note = nil }
         }
     }

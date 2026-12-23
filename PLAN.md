@@ -263,6 +263,20 @@ The core is portable C (C11) without dependencies; the app comes later in Swift/
   the Mac and the iPhone: `ios/mC64/AppIcon.icon` (Icon Composer format). A plain
   PNG or icns gets a black frame from the system when dark icons are switched on.
   Open: tap-to-use on-screen joystick, switch the Mac code to the shared controls, RSID with a BASIC part.
+- Mouse 1351 (2026-12-23, menu "Automatic (GEOS)", "Mouse in Port 1", "Mouse in Port 2"):
+  position modulo 64 on the two paddle inputs of the SID ($D419/$D41A, bits 1-6,
+  read every 512 cycles, the port chosen by CIA 1 PA6/PA7), left button = fire,
+  right = up. Drivers look once per frame and can tell at most 31 steps, so the host
+  layer feeds one step per 700 cycles at most; a click waits for the movement and lasts
+  at least 3 frames. GEOS (`core/geos.[ch]`): recognized by its name in memory,
+  its pointer is written directly, so it needs no mouse driver and the pointer is
+  exactly where the Mac's one or the finger is; the button is joystick 1's fire. Two sets of
+  addresses: the first version (1985, tested with a real disk) and the later ones
+  (1.2 and up, tested only with a program that looks like them). "Automatic" plugs the mouse in
+  only while GEOS runs. Mac: other programs get the movement after a click into the picture,
+  ⌘ lets the mouse go. iPhone/iPad (`ios/mC64/TouchMouse.swift`): the picture is a
+  trackpad, tap = click (GEOS: where the finger is), hold = button down, two fingers =
+  right button. Open: a real mouse on the iPad in other programs stops at the edge of the picture.
 - Drive 8 over the serial bus (multi-disk games such as The Last Ninja): besides
   the LOAD/SAVE traps, the KERNAL's bus routines are answered from the image:
   ISOUR ($ED40, bytes under ATN: LISTEN, TALK, $6x/$Ex/$Fx, UNLISTEN, UNTALK),
@@ -373,12 +387,13 @@ The core is portable C (C11) without dependencies; the app comes later in Swift/
 - `core/via6522.[ch]` – VIA 6522, one cycle per `via_tick()`.
 - `core/drive1541.[ch]` – real 1541: CPU, RAM, ROM, two VIAs, head, serial bus side.
 - `core/dos.[ch]` – our own DOS for it.
+- `core/geos.[ch]` – recognize GEOS, read and set its pointer.
 - `core/psid.[ch]` – load and play SID music files (PSID/RSID).
 - `core/t64.[ch]` – T64 tape images: directory, name search (LOAD on device 1 in `c64.c`).
 - `core/c64host.[ch]` – layer for host interfaces: clock via audio, keys, picture (RGBA),
-  disk, joystick, snapshots.
+  disk, joystick, mouse, snapshots.
 - `shared/` – Swift for Mac and iPhone: `Audio.swift` (sound, clock), `Joystick.swift`,
-  `Frame.swift` (picture), `KeyMap.swift` (character -> C64 key), `SidTune.swift`, `RomSet.swift`
+  `Mouse.swift`, `Frame.swift` (picture), `KeyMap.swift` (character -> C64 key), `SidTune.swift`, `RomSet.swift`
   (choice of the ROMs, licenses).
 - `mac/` – macOS window (`main.swift`, `C64View.swift`).
 - `ios/` – iOS app: `mC64.xcodeproj`, `mC64/` (`C64App.swift`, `Emulator.swift`,
@@ -438,6 +453,7 @@ Keys apply by character: whatever your own keyboard produces appears on the C64
 | ⌘] / ⌘[                 | Next / previous song of a `.sid`      |
 | ⌘J                      | Arrow keys + ⌥ (fire) as joystick     |
 | ⌘1 / ⌘2                 | Joystick on port 1 / port 2           |
+| Mouse                   | GEOS: its pointer; other programs: menu “Mouse in Port …”, click into the picture, ⌘ releases it |
 | ⌃⌘F                     | Full screen                           |
 | Window › Screen Filter | screen filter (none, bilinear, bicubic, Lanczos, upscale 2 × and 4 ×, tube TV), mix dithered colors |
 

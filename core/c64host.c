@@ -3,6 +3,7 @@
  */
 #include "c64host.h"
 
+#include <math.h>
 #include <pthread.h>
 #include <stdlib.h>
 #include <string.h>
@@ -11,6 +12,7 @@
 #include "c64keys.h"
 #include "d64.h"
 #include "drive1541.h"
+#include "geos.h"
 #include "psid.h"
 #include "t64.h"
 
@@ -69,6 +71,17 @@ struct c64host {
     int stick_acc[2][2];
     int slide[2][2];                /* distance still to go, 1/256 frames */
     int pulse[2];                   /* directions pressed for this frame */
+
+    int mouse_port;                 /* C64HOST_MOUSE_AUTO or the port */
+    int geos;                       /* frames for which GEOS still counts as running */
+    double mouse_dx, mouse_dy;      /* way still to go */
+    int mouse_x, mouse_y;           /* position of the 1351 */
+    uint64_t mouse_cycle;           /* of its last step */
+    int mouse_to, mouse_tx, mouse_ty;   /* GEOS: go to this point */
+    int mouse_want, mouse_click;    /* buttons that are down, that have been pressed since */
+    int mouse_now;                  /* buttons as the C64 sees them */
+    uint64_t mouse_since[2];        /* and since which frame */
+    int mouse_wait;                 /* frames a button has waited for the way to end */
 
     uint64_t frame, vic_frames;
     int ready_seen;
@@ -218,6 +231,7 @@ static void release_all_locked(c64host *h)
         c64_restore(&h->m, 0);
         h->restore_down = 0;
     }
+    h->mouse_want = h->mouse_click = 0;
 }
 
 void c64host_release_all(c64host *h)
@@ -331,12 +345,99 @@ static void joystick_frame(c64host *h)
     }
 }
 
+/* ---------- Mouse ---------- */
+
+static int mouse_in(const c64host *h)
+{
+    return h->mouse_port != C64HOST_MOUSE_AUTO ? h->mouse_port : h->geos ? 1 : 0;
+}
+
+static void mouse_apply(c64host *h)
+{
+    int port = mouse_in(h);
+    if (port || h->m.mouse_port) c64_mouse(&h->m, port, h->mouse_x, h->mouse_y, h->mouse_now);
+}
+
+static int mouse_moving(const c64host *h)
+{
+    return h->mouse_to || fabs(h->mouse_dx) >= 1 || fabs(h->mouse_dy) >= 1;
+}
+
+/* Programs look at the 1351 once per frame and can tell up to 31 steps in one
+ * direction from the same way back: one step in 700 cycles stays below that. */
+enum { MOUSE_STEP_CYCLES = 700 };
+
+static void mouse_run(c64host *h)
+{
+    if (h->geos) {
+        int x, y;
+        if (!geos_pointer(&h->m, &x, &y)) return;
+        int dx = (int)h->mouse_dx, dy = (int)h->mouse_dy;
+        x = h->mouse_to ? h->mouse_tx : (int16_t)x + dx;
+        y = h->mouse_to ? h->mouse_ty : y + dy;
+        if (!geos_move_pointer(&h->m, x, y)) return;
+        h->mouse_to = 0;
+        h->mouse_dx -= dx;
+        h->mouse_dy -= dy;
+        return;
+    }
+    if (h->m.cycle - h->mouse_cycle < MOUSE_STEP_CYCLES) return;
+    h->mouse_cycle = h->m.cycle;
+    h->mouse_to = 0;
+    if (fabs(h->mouse_dx) >= 1) {
+        int d = h->mouse_dx > 0 ? 1 : -1;
+        h->mouse_dx -= d;
+        h->mouse_x += d;
+    }
+    if (fabs(h->mouse_dy) >= 1) {
+        int d = h->mouse_dy > 0 ? 1 : -1;
+        h->mouse_dy -= d;
+        h->mouse_y -= d;                        /* the 1351 counts upwards */
+    }
+    mouse_apply(h);
+}
+
+/* Once per frame: is it GEOS, and the buttons. They wait until the pointer is where
+ * it was when they were pressed, and stay long enough for programs to notice. */
+static void mouse_frame(c64host *h)
+{
+    int port = mouse_in(h);
+    if (geos_pointer(&h->m, NULL, NULL)) h->geos = 500;     /* not visible while it uses the disk */
+    else if (h->geos) h->geos--;
+    int now = h->mouse_now;
+    if (!mouse_moving(h) || ++h->mouse_wait > 25) {
+        for (int i = 0; i < 2; i++) {
+            int b = 1 << i;
+            uint64_t n = h->frame - h->mouse_since[i];
+            if (now & b ? (!(h->mouse_want & b) || (h->mouse_click & b)) && n >= 3 : (h->mouse_click & b) && n >= 2) {
+                if (!(now & b)) h->mouse_click &= ~b;
+                now ^= b;
+                h->mouse_since[i] = h->frame;
+                h->mouse_wait = 0;
+            }
+        }
+    }
+    if (now != h->mouse_now || port != mouse_in(h)) {
+        h->mouse_now = now;
+        mouse_apply(h);
+    }
+}
+
+static void mouse_reset(c64host *h)
+{
+    h->geos = 0;
+    h->mouse_dx = h->mouse_dy = 0;
+    h->mouse_to = h->mouse_want = h->mouse_click = h->mouse_now = 0;
+    mouse_apply(h);
+}
+
 static void frame_done(c64host *h)
 {
     h->frame++;
     publish_frame(h);
     process_events(h);
     joystick_frame(h);
+    mouse_frame(h);
     typer_frame(&h->typer, &h->m);
     h->ready_seen = screen_has_ready(&h->m);
     if (h->nheld || h->host_shift || h->restore_down || typer_busy(&h->typer) || h->sid_playing ||
@@ -376,6 +477,7 @@ int c64host_render(c64host *h, float *out, int n)
         if (r == 0) {
             if (h->tape) c64_run_tape(&h->m, 64, h->tape, h->tape_len);
             else c64_run(&h->m, 64);
+            if (mouse_moving(h)) mouse_run(h);
             if (h->m.drive) h->true_drive = 1;  /* a program needed it (c64_attach_spare) */
             if (h->m.vic.frames != h->vic_frames) {
                 h->vic_frames = h->m.vic.frames;
@@ -401,6 +503,7 @@ c64host *c64host_create(void)
     c64_init(&h->m);
     typer_init(&h->typer);
     h->roms = -1;
+    h->mouse_port = C64HOST_MOUSE_AUTO;
     for (int i = 0; i < 16; i++) {
         memcpy(h->pal[i], vic_palette[i], 3);
         h->pal[i][3] = 255;
@@ -482,6 +585,7 @@ static void reset_locked(c64host *h)
     h->sid_pending = h->sid_playing = 0;
     joystick_apply(h, 0);
     joystick_apply(h, 1);
+    mouse_reset(h);
 }
 
 /* Before a program is started: power off and on, unless nothing has happened
@@ -884,6 +988,63 @@ static int clamp(int v, int limit)
     return v < -limit ? -limit : v > limit ? limit : v;
 }
 
+void c64host_mouse(c64host *h, int port)
+{
+    pthread_mutex_lock(&h->lock);
+    h->mouse_port = port;
+    h->mouse_dx = h->mouse_dy = 0;
+    h->mouse_to = h->mouse_want = h->mouse_click = h->mouse_now = 0;
+    mouse_apply(h);
+    pthread_mutex_unlock(&h->lock);
+}
+
+int c64host_mouse_state(c64host *h, int *x, int *y)
+{
+    pthread_mutex_lock(&h->lock);
+    int state = mouse_in(h) == 0 ? C64HOST_MOUSE_NONE : h->geos ? C64HOST_MOUSE_POINTER : C64HOST_MOUSE_MOVES, gx, gy;
+    if (state == C64HOST_MOUSE_POINTER && geos_pointer(&h->m, &gx, &gy)) {
+        if (x) *x = gx;
+        if (y) *y = gy;
+    }
+    pthread_mutex_unlock(&h->lock);
+    return state;
+}
+
+static double limited(double v, double max) { return v < -max ? -max : v > max ? max : v; }
+
+void c64host_mouse_move(c64host *h, double dx, double dy)
+{
+    pthread_mutex_lock(&h->lock);
+    if (mouse_in(h)) {
+        double max = h->geos ? 320 : 120;       /* a longer way than that would lag behind */
+        h->mouse_dx = limited(h->mouse_dx + dx, max);
+        h->mouse_dy = limited(h->mouse_dy + dy, max);
+    }
+    pthread_mutex_unlock(&h->lock);
+}
+
+void c64host_mouse_to(c64host *h, int x, int y)
+{
+    pthread_mutex_lock(&h->lock);
+    if (mouse_in(h) && h->geos) {
+        h->mouse_to = 1;
+        h->mouse_tx = x;
+        h->mouse_ty = y;
+        h->mouse_dx = h->mouse_dy = 0;
+    }
+    pthread_mutex_unlock(&h->lock);
+}
+
+void c64host_mouse_button(c64host *h, int button, int down)
+{
+    pthread_mutex_lock(&h->lock);
+    if (mouse_in(h) && (button == C64_MOUSE_LEFT || button == C64_MOUSE_RIGHT)) {
+        if (down && !(h->mouse_want & button)) h->mouse_click |= button;
+        h->mouse_want = down ? h->mouse_want | button : h->mouse_want & ~button;
+    }
+    pthread_mutex_unlock(&h->lock);
+}
+
 void c64host_joystick_stick(c64host *h, int port, int x, int y)
 {
     if (port != 1 && port != 2) return;
@@ -1063,6 +1224,7 @@ int c64host_snapshot_load(c64host *h, const uint8_t *data, size_t len)
         h->restore_down = 0;
         joystick_apply(h, 0);
         joystick_apply(h, 1);
+        mouse_reset(h);
         h->m.disk_result = 0;
         typer_init(&h->typer);
         h->autostart = NULL;

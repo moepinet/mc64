@@ -461,6 +461,12 @@ struct MainView: View {
                 Text("Joystick in Port 1").tag(Int32(1))
                 Text("Joystick in Port 2").tag(Int32(2))
             }
+            Picker(selection: $emu.mousePort) {
+                ForEach(MousePort.allCases, id: \.self) { Text($0.title).tag($0) }
+            } label: {
+                Label("Mouse", systemImage: "computermouse")
+            }
+            .pickerStyle(.menu)
             Picker(selection: $emu.sidModel) {
                 Text("SID 6581 (Old C64)").tag(Int32(SID_6581))
                 Text("SID 8580 (C64C)").tag(Int32(SID_8580))

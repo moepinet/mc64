@@ -11,6 +11,10 @@
 // Joystick on keys (⌘J): the keys of a JoystickKeymap (JoystickKeys.swift)
 // steer the joystick instead of typing; a modifier key as fire loses its
 // SHIFT/CTRL meaning meanwhile.
+//
+// Mouse (Mouse.swift): in GEOS its pointer is where the Mac's one is, which hides
+// over the C64's screen. Other programs only get the movement: a click into the
+// picture catches the mouse, ⌘ lets it go.
 
 import AppKit
 
@@ -20,6 +24,7 @@ final class C64View: NSView {
     var joystick: JoystickInput?
     /// keys that steer the joystick while it is switched on (⌘J)
     var joyKeys = JoystickKeymap.load()
+    var mouse: MouseInput?
 
     private let imageLayer = CALayer()
     private let metalLayer = CAMetalLayer()
@@ -204,6 +209,7 @@ final class C64View: NSView {
 
     override func flagsChanged(with event: NSEvent) {
         var flags = event.modifierFlags
+        if flags.contains(.command) { releaseMouse() }
         if let j = joystick, j.keyboardEnabled, let fire = JoystickKeymap.modifier(for: joyKeys.fire) {
             // a modifier key as fire button: it no longer acts as SHIFT or CTRL
             if JoystickKeymap.modifier(for: event.keyCode) == fire {
@@ -219,8 +225,89 @@ final class C64View: NSView {
         }
     }
 
+    // ---------- Mouse ----------
+
+    /// The mouse belongs to the C64, the Mac's pointer stands still
+    private(set) var mouseCaught = false
+    private static let noPointer = NSCursor(image: NSImage(size: NSSize(width: 16, height: 16)), hotSpot: .zero)
+
+    override func updateTrackingAreas() {
+        super.updateTrackingAreas()
+        trackingAreas.forEach(removeTrackingArea)
+        addTrackingArea(NSTrackingArea(rect: .zero, options: [.mouseMoved, .mouseEnteredAndExited, .activeInKeyWindow, .inVisibleRect],
+                                       owner: self))
+    }
+
+    private static let frameRect = CGRect(x: 0, y: 0, width: width, height: height)
+
+    private func c64Point(_ event: NSEvent) -> CGPoint {
+        let p = convert(event.locationInWindow, from: nil)
+        return MouseInput.c64Point(CGPoint(x: p.x, y: bounds.height - p.y), in: bounds, shown: C64View.frameRect)
+    }
+
+    private func catchMouse(_ on: Bool) {
+        guard on != mouseCaught else { return }
+        mouseCaught = on
+        CGAssociateMouseAndMouseCursorPosition(on ? 0 : 1)
+        if on { NSCursor.hide() } else { NSCursor.unhide() }
+        if !on {
+            mouse?.left(false)
+            mouse?.right(false)
+        }
+    }
+
+    func releaseMouse() {
+        catchMouse(false)
+    }
+
+    /// Lets the mouse go when the program that used it has ended
+    func checkMouse() {
+        if mouseCaught && mouse?.state != .moves { releaseMouse() }
+    }
+
+    private func mouseMovement(_ event: NSEvent) {
+        guard let mouse else { return }
+        if mouseCaught {
+            let s = MouseInput.scale(bounds, shown: C64View.frameRect)
+            mouse.move(event.deltaX / s, event.deltaY / s)
+        } else if mouse.state == .pointer {
+            let p = c64Point(event)
+            mouse.go(to: p)
+            (MouseInput.screen.contains(p) ? C64View.noPointer : NSCursor.arrow).set()
+        }
+    }
+
+    override func mouseMoved(with event: NSEvent) { mouseMovement(event) }
+    override func mouseDragged(with event: NSEvent) { mouseMovement(event) }
+    override func rightMouseDragged(with event: NSEvent) { mouseMovement(event) }
+    override func mouseExited(with event: NSEvent) { if !mouseCaught { NSCursor.arrow.set() } }
+
+    /// true if the program gets the button
+    private func mousePressed(_ event: NSEvent) -> Bool {
+        guard let mouse, !event.modifierFlags.contains(.command) else { return false }
+        if !mouseCaught && mouse.state == .moves {
+            catchMouse(true)
+            return false
+        }
+        if mouse.state == .pointer { mouse.go(to: c64Point(event)) }
+        return mouse.state != .none
+    }
+
+    override func mouseDown(with event: NSEvent) {
+        if mousePressed(event) { mouse?.left(true) }
+    }
+
+    override func mouseUp(with event: NSEvent) { mouse?.left(false) }
+
+    override func rightMouseDown(with event: NSEvent) {
+        if mousePressed(event) { mouse?.right(true) }
+    }
+
+    override func rightMouseUp(with event: NSEvent) { mouse?.right(false) }
+
     func releaseAll() {
         controlDown = false
+        releaseMouse()
         joystick?.releaseKeys()
         c64host_release_all(host)
     }
