@@ -18,6 +18,7 @@
 #include <time.h>
 
 #include "d64.h"
+#include "datasette.h"
 #include "builtin_rom.h"
 #include "demo_rom.h"
 #include "drive1541.h"
@@ -35,7 +36,8 @@ static void port_update(c64 *m)
 static uint8_t port_read(const c64 *m)
 {
     /* Inputs: bits 0-2 pulled up, bit 4 (cassette switch) = 1 = no key pressed */
-    return (uint8_t)((m->port_data & m->port_ddr) | ((uint8_t)~m->port_ddr & 0x17));
+    uint8_t in = m->tape && m->tape->button != TAPE_STOP ? 0x07 : 0x17;
+    return (uint8_t)((m->port_data & m->port_ddr) | ((uint8_t)~m->port_ddr & in));
 }
 
 /* ---------- Memory as seen by the VIC-II ---------- */
@@ -970,6 +972,10 @@ void c64_tick(c64 *m)
         m->tod_acc -= c64_hz(m);
         cia_tod_pulse(&m->cia1);
         cia_tod_pulse(&m->cia2);
+    }
+    if (m->tape) {
+        uint8_t out = (uint8_t)(m->port_data & m->port_ddr);     /* the motor runs while bit 5 is low */
+        if (datasette_tick(m->tape, m->port_ddr & 0x20 && !(out & 0x20), out & 0x08)) cia_flag(&m->cia1);
     }
     if (m->drive) drive_cycle(m);
     else if (m->spare_wait && m->disk) spare_cycle(m);

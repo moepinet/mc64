@@ -1,0 +1,47 @@
+# SAVE, LOAD and VERIFY
+type 10 PRINT"HI"\n
+type 15 REM THE QUICK BROWN FOX JUMPS OVER THE LAZY DOG, TWICE\n
+type \cSAVE"TEST"\n
+until PLAY ON TAPE
+record
+ready
+type 20 PRINT"THERE"\n
+type SAVE"SECOND",1,1\n
+ready
+type PRINTST,PEEK(192)AND1,PEEK(1)AND63\n
+ready
+stop
+rewind
+swap
+type NEW\n
+type \cLOAD"SECOND"\n
+until PLAY ON TAPE
+play
+until FOUND TEST
+until FOUND SECOND
+until LOADING
+ready
+type LIST\n
+ready
+type PRINTST,PEEK(174)+256*PEEK(175),PEEK(192)AND1,PEEK(1)AND63\n
+ready
+mem 0801 0830
+mem 033C 03FC
+rewind
+type \cPOKE53280,0:VERIFY\n
+until PLAY ON TAPE
+play
+ready
+type PRINTST\n
+ready
+rewind
+type \cLOAD"TE",1\n
+until PLAY ON TAPE
+play
+until FOUND TEST
+press C= 200
+ready
+type RUN\n
+ready
+mem 0801 0830
+tape

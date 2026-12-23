@@ -7317,7 +7317,7 @@ FREMES:	147
 	DT"       **** MOEPC64 BASIC V2 ****"
 	13
 	13
-	DT"       64K RAM  "
+	DT"       64K RAM   "
 	0
 CKOUT:	PHA			;"PRINT" NEEDS [A] AGAIN.
 	JSR	KCHKOU

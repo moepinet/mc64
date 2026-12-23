@@ -1,0 +1,52 @@
+# STOP, illegal orders, messages off
+type \cLOAD"XX"\n
+until PLAY ON TAPE
+press STOP 100
+ready
+type \cLOAD"XX"\n
+until PLAY ON TAPE
+play
+until SEARCHING
+wait 1
+press STOP 100
+ready
+type 10 SAVE"P":PRINT"NOT HERE"\n
+type RUN\n
+wait 4
+press STOP 100
+ready
+type PRINTPEEK(192)AND1,PEEK(1)AND55,PEEK(53265)\n
+ready
+stop
+type \cOPEN1,1:PRINT#1\n
+until PLAY ON TAPE
+press STOP 100
+ready
+type POKE178,0:POKE179,1:LOAD\n
+ready
+type OPEN1,1\n
+ready
+type SAVE\n
+ready
+type POKE178,60:POKE179,3\n
+new
+type \cOPEN5,1,1\n
+until PLAY ON TAPE
+record
+ready
+type GET#5,A$\n
+ready
+type PRINT#5,"X":CLOSE5\n
+ready
+stop
+rewind
+type \cOPEN6,1\n
+until PLAY ON TAPE
+play
+ready
+type PRINT#6,A\n
+ready
+type GET#6,A$:PRINTA$;ST\n
+ready
+type CLOSE6\n
+ready

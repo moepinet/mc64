@@ -37,10 +37,12 @@ enum {
     KC_TURN, KC_TAKEN, KC_ATNHI, KC_CLKHI, KC_CLKLO, KC_DATHI, KC_DATLO, KC_BUSIN, KC_WAIT1MS,
     /* files */
     KC_GETIN, KC_CHRIN, KC_CHROUT, KC_CHKIN, KC_CHKOUT, KC_CLRCHN, KC_CLOSE, KC_CLALL, KC_OPEN, KC_SENDNAME,
-    KC_CLOSEFILE, KC_LOAD, KC_LOAD2, KC_LOADFILE, KC_NOTAPE, KC_LOADED, KC_SAVE, KC_SAVE2, KC_SAVEFILE,
+    KC_CLOSEFILE, KC_LOAD, KC_LOAD2, KC_LOADFILE, KC_TAPELOAD, KC_LOADED, KC_SAVE, KC_SAVE2, KC_SAVEFILE,
     KC_SEARCHING, KC_FILENAME, KC_LOADING, KC_SAVING, KC_ERROR,
     KC_SETNAM, KC_SETLFS, KC_READST, KC_SETMSG, KC_ORST, KC_SETTMO, KC_MEMTOP, KC_MEMTOPSET, KC_MEMBOT,
-    KC_COPYPTR, KC_ATEND, KC_INCPTR
+    KC_COPYPTR, KC_ATEND, KC_INCPTR,
+    /* not called from the ROM */
+    KC_TAPESAVE, KC_TAPEOPEN, KC_TAPECLOSE, KC_TAPEGET, KC_TAPEPUT
 };
 
 /* Addresses in our ROM that the functions continue at */
@@ -59,9 +61,9 @@ enum {
  * kernal_state_id. Without it a waiting function starts again. */
 typedef struct kernal_state {
     uint64_t until;         /* the last function takes until this cycle */
-    uint64_t since;         /* begin of a pause on the bus */
-    int job;                /* function that waits for the drive, 0 = none */
-    int at[4];              /* where it goes on: job, file, command, byte */
+    uint64_t since;         /* begin of a pause */
+    int job;                /* function that waits, 0 = none */
+    int at[4];              /* where it goes on: job, file, command or block, byte */
     int bit, last;
     uint8_t a, sa, out, in;
     int pos;

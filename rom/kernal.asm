@@ -208,9 +208,9 @@ irq1:   .call CURSOR
 * = $f4c4
         .call LOADFILE
         rts
-* = $f533                               ; c64_tape_trap() comes first if there is a tape
+* = $f533                               ; c64_tape_trap() comes first if there is a T64 file
         nop
-        .call NOTAPE
+        .call TAPELOAD
         rts
 * = $f5a9
         .call LOADED

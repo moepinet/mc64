@@ -82,6 +82,7 @@ typedef struct c64 {
 
     /* not in the state of a snapshot (k has a place of its own in it) */
     struct drive1541 *drive;   /* real 1541 on the serial bus (owned by the caller) or NULL */
+    struct datasette *tape;    /* datasette with TAP images (owned by the caller) or NULL */
     struct drive1541 *spare;   /* the same, switched on, but not connected (c64_attach_spare) */
     uint32_t spare_wait;       /* cycles until it is ready for the next step, */
     uint8_t spare_new;         /* which is to read the disk's ID and BAM */

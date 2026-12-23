@@ -4,7 +4,7 @@
  * What programs can see of the original is kept: entry points, registers, the
  * variables in pages 0 and 2, the logical lines of the screen editor, the
  * signals on the serial bus. How it gets done is our own; tests/romdiff.c
- * compares both from outside. No tape signals and no RS-232.
+ * compares both from outside. No RS-232.
  */
 #include "kernal.h"
 
@@ -26,6 +26,10 @@ enum {
     LAT = 0x0259, FAT = 0x0263, SAT = 0x026D, KEYD = 0x0277, MEMSTR = 0x0281, MEMSIZ = 0x0283, TIMOUT = 0x0285,
     COLOR = 0x0286, GDCOL = 0x0287, HIBASE = 0x0288, XMAX = 0x0289, RPTFLG = 0x028A, KOUNT = 0x028B,
     DELAY = 0x028C, SHFLAG = 0x028D, LSTSHF = 0x028E, KEYLOG = 0x028F, MODE = 0x0291, AUTODN = 0x0292,
+    /* tape */
+    PULSE = 0x92, FOUND = 0x96, SHORTS = 0x97, PARITY = 0x9B, HALF = 0x9C, WRONGS = 0x9E, NOTED = 0x9F, LEFT = 0xA5,
+    BUFPT = 0xA6, COPY = 0xA7, AGAIN = 0xA8, SEEKING = 0xA9, KEPT = 0xAA, BEGUN = 0xAB, AVERAGE = 0xB0, COUNT = 0xB0,
+    COMPARE = 0xB4, SUM = 0xB5, SUMKNOWN = 0xB6, TAPEBYTE = 0xBD, LONGFIRST = 0xBE,
     PALNTS = 0x02A6, CINV = 0x0314, ICLRCH = 0x0322, ISTOP = 0x0328, ILOAD = 0x0330, ISAVE = 0x0332
 };
 
@@ -1014,6 +1018,7 @@ static int open_file(c64 *m)
     V(FAT + n) = V(FA);
     V(SAT + n) = V(SA);
     if (V(FA) == 0 || V(FA) == 3) return fine(m);
+    if (V(FA) == 1) return start(m, KC_TAPEOPEN, 0);
     return V(FA) < 3 ? fail(m, E_NODEV) : start(m, KC_SENDNAME, 0);
 }
 
@@ -1031,6 +1036,7 @@ static int close_channel(c64 *m, int la)
     if (i < 0) return fine(m);
     use_file(m, i);
     remove_file(m, i);
+    if (V(FA) == 1 && (V(SA) & 0x0F)) return start(m, KC_TAPECLOSE, 0);
     return V(FA) > 3 ? start(m, KC_CLOSEFILE, 0) : fine(m);
 }
 
@@ -1042,7 +1048,8 @@ static int channel(c64 *m, int la, int job)
     V(ST) = 0;
     int fa = V(FA);
     if (fa == 0 && job == KC_CHKOUT) return fail(m, E_NOTOUTPUT);
-    if (fa == 1 || fa == 2) return fail(m, E_NODEV);
+    if (fa == 1 && (V(SA) == 0x60) != (job == KC_CHKIN)) return fail(m, job == KC_CHKIN ? E_NOTINPUT : E_NOTOUTPUT);
+    if (fa == 2) return fail(m, E_NODEV);
     if (fa > 3) return start(m, job, 0);
     V(job == KC_CHKIN ? DFLTN : DFLTO) = (uint8_t)fa;
     result(m, fa);
@@ -1153,7 +1160,8 @@ static int load_file(c64 *m)
 static int save(c64 *m)
 {
     if (V(FA) == 0 || V(FA) == 3) return fail(m, E_ILLEGAL);
-    if (V(FA) < 3) return fail(m, E_NODEV);
+    if (V(FA) == 1) return start(m, KC_TAPESAVE, 0);
+    if (V(FA) == 2) return fail(m, E_NODEV);
     if (!V(FNLEN)) return fail(m, E_NONAME);
     V(SA) = 0x61;
     if (m->disk && V(FA) == 8) {
@@ -1193,7 +1201,530 @@ static int save_file(c64 *m)
     END;
 }
 
-/* ---------- Functions that wait for the drive ---------- */
+/* ---------- Tape ----------
+ *
+ * Only the time between two falling edges counts: a short, a medium or a long
+ * pulse. A byte is a long and a medium one, eight bits, lowest first (short +
+ * medium = 0, medium + short = 1), and one more bit that makes the number of
+ * ones odd. A block: thousands of short pulses, the bytes $89 to $81, the data,
+ * all of them combined with exclusive or, a long and a short pulse. Then
+ * everything again, with $09 to $01 before the data: what was wrong in the first
+ * copy may be right in the second. A file begins with a block of 192 bytes: its
+ * kind, first address, end, name. The content of a program is one block, that of
+ * a data file blocks of 192 bytes, too, with the kind DATABLOCK. */
+
+enum { PROGRAM = 1, DATABLOCK, FIXEDPROGRAM, DATAFILE, ENDOFTAPE };
+enum { TAPEBLOCK = 192, NAME_AT = 5 };
+enum { ST_SHORT = 0x04, ST_LONG = 0x08, ST_WRONG = 0x10, ST_SUM = 0x20 };
+enum { SENSE = 0x10, WRITE = 0x08, MOTOR_OFF = 0x20 };             /* in $01 */
+enum { SHORT, MEDIUM, LONG, GAP };
+enum { SEEK, FIRST, SECOND, BIT0, PARITYBIT = 19, LASTPULSE };     /* PULSE: where in the byte */
+enum { GOOD, WRONG, MARK };                                        /* FOUND: what came in */
+enum { MARKED = 30, LEADER = 32, FIRSTCOPY = 0x80 };
+
+/* A pulse in units of four cycles: 8 bits are enough, even for a slow tape. */
+enum { USUAL = 96 };
+
+static void tape_on(c64 *m)
+{
+    interrupts(m, 0);
+    keys_done(m);
+    wr(m, 0xD011, rd(m, 0xD011) & 0x6F);            /* the VIC would steal too much time */
+    V(MOTOR) = 1;
+    wr(m, 1, rd(m, 1) & ~(MOTOR_OFF | WRITE));
+}
+
+static void tape_off(c64 *m)
+{
+    wr(m, 1, (rd(m, 1) | MOTOR_OFF) & ~WRITE);
+    wr(m, 0xD011, (rd(m, 0xD011) & 0x7F) | 0x10);
+    interrupts(m, 1);
+}
+
+/* timer B once, from now on */
+static void set_timer(c64 *m, int cycles)
+{
+    wr(m, CIA1 + 6, cycles);
+    wr(m, CIA1 + 7, cycles >> 8);
+    wr(m, CIA1 + 15, 0x19);
+}
+
+static int broken_off(c64 *m)
+{
+    tape_off(m);
+    result(m, 0);
+    carry(m, 1);
+    return NEXT;
+}
+
+static int press_key(c64 *m, int record)
+{
+    BEGIN(COMMAND)
+    if (!(rd(m, 1) & SENSE)) return NEXT;
+    message(m, record ? "PRESS RECORD & PLAY ON TAPE" : "\rPRESS PLAY ON TAPE");
+    UNTIL(!(rd(m, 1) & SENSE) || stop_pressed(m));
+    if (!stop_pressed(m)) message(m, "\rOK\r");
+    END;
+}
+
+/* Recording. A pulse is half low, half high: how long is half a pulse, in units
+ * of two cycles? */
+enum { HALFSHORT = 94, HALFMEDIUM = 130, HALFLONG = 170 };
+
+static int half_pulse(c64 *m)
+{
+    int i = V(PULSE);
+    if (i == FIRST) return HALFLONG;
+    if (i == SECOND) return HALFMEDIUM;
+    int bit = i < PARITYBIT ? V(TAPEBYTE) & 1 : V(PARITY);
+    if (i & 1) return bit ? HALFMEDIUM : HALFSHORT;
+    V(TAPEBYTE) >>= 1;
+    V(PARITY) ^= (uint8_t)bit;
+    return bit ? HALFSHORT : HALFMEDIUM;
+}
+
+static int time_over(c64 *m) { return rd(m, CIA1 + 13) & 0x02; }
+
+static int write_byte(c64 *m)
+{
+    BEGIN(BYTE)
+    V(PARITY) = 1;
+    for (V(PULSE) = FIRST; V(PULSE) <= LASTPULSE; V(PULSE)++) {
+        V(HALF) = (uint8_t)half_pulse(m);
+        UNTIL(time_over(m));
+        wr(m, 1, rd(m, 1) | WRITE);
+        set_timer(m, 2 * V(HALF));
+        UNTIL(time_over(m));
+        wr(m, 1, rd(m, 1) & ~WRITE);
+        set_timer(m, 2 * V(HALF));
+    }
+    scan_stop(m);
+    END;
+}
+
+/* COUNT short pulses, with LONGFIRST the first one is long */
+static int write_shorts(c64 *m)
+{
+    BEGIN(BYTE)
+    for (; word(m, COUNT); set_word(m, COUNT, word(m, COUNT) - 1)) {
+        V(HALF) = V(LONGFIRST) ? HALFLONG : HALFSHORT;
+        V(LONGFIRST) = 0;
+        UNTIL(time_over(m));
+        wr(m, 1, rd(m, 1) | WRITE);
+        set_timer(m, 2 * V(HALF));
+        UNTIL(time_over(m));
+        wr(m, 1, rd(m, 1) & ~WRITE);
+        set_timer(m, 2 * V(HALF));
+        scan_stop(m);
+        if (stop_pressed(m)) return NEXT;
+    }
+    END;
+}
+
+/* from STAL to before EAL, COUNT short pulses first */
+static int write_block(c64 *m)
+{
+    BEGIN(COMMAND)
+    tape_on(m);
+    for (V(LEFT) = 5; V(LEFT); V(LEFT)--) {         /* until the motor runs evenly */
+        set_timer(m, 0xFFFF);
+        UNTIL(time_over(m));
+    }
+    set_timer(m, 2 * HALFSHORT);
+    V(LONGFIRST) = 0;
+    V(COPY) = FIRSTCOPY;
+    for (;;) {
+        DO(write_shorts(m));
+        for (V(LEFT) = 9; V(LEFT) && !stop_pressed(m); V(LEFT)--) {
+            V(TAPEBYTE) = V(LEFT) | V(COPY);
+            DO(write_byte(m));
+        }
+        V(SUM) = 0;
+        for (memcpy(&V(SAL), &V(STAL), 2); word(m, SAL) < word(m, EAL); set_word(m, SAL, word(m, SAL) + 1)) {
+            if (stop_pressed(m)) return NEXT;
+            V(TAPEBYTE) = rd(m, word(m, SAL));
+            V(SUM) ^= V(TAPEBYTE);
+            DO(write_byte(m));
+        }
+        V(TAPEBYTE) = V(SUM);
+        DO(write_byte(m));
+        if (stop_pressed(m)) return NEXT;
+        if (!V(COPY)) break;
+        V(COPY) = 0;
+        V(LONGFIRST) = 1;
+        set_word(m, COUNT, 81);
+    }
+    UNTIL(time_over(m));                 /* one more edge ends the last pulse */
+    wr(m, 1, rd(m, 1) | WRITE);
+    set_timer(m, 2 * HALFSHORT);
+    UNTIL(time_over(m));
+    END;
+}
+
+/* Playing. While it looks for a byte (SEEK) every pulse that is not long counts
+ * as a short one, and AVERAGE follows the speed of the tape in small steps.
+ * Within the bytes the number of pulses says where the next one begins, so that
+ * a wrong pulse spoils only one of them. */
+
+static int next_pulse(c64 *m)
+{
+    wr(m, CIA1 + 15, 0);
+    int time = (0xFFFF - word(m, CIA1 + 6)) >> 2, average = V(AVERAGE);
+    set_timer(m, 0xFFFF);
+    if (!time || time > 0xFF) return GAP;           /* 0: the timer has stopped */
+    if (V(PULSE) == SEEK && time < average + (average >> 1)) {
+        if (time > average) V(AVERAGE)++;
+        if (time < average) V(AVERAGE)--;
+        return SHORT;
+    }
+    if (time < average + (average >> 3) + (average >> 4)) return SHORT;
+    return time < average + (average >> 1) + (average >> 3) ? MEDIUM : LONG;
+}
+
+/* takes a pulse, 1 = that was the last one of the byte */
+static int byte_complete(c64 *m, int kind)
+{
+    int i = V(PULSE);
+    if (i == SEEK) {
+        if (kind == LONG) V(PULSE) = SECOND;
+        else if (kind != SHORT) V(SHORTS) = 0;
+        else if (V(SHORTS) < 0xFF) V(SHORTS)++;
+        return 0;
+    }
+    if (kind == LONG && i != FIRST) {               /* here a byte begins */
+        V(PULSE) = SECOND;
+        if (i > 10) {
+            V(BEGUN) = 1;
+            V(FOUND) = WRONG;
+            return 1;
+        }
+        V(FOUND) = GOOD;
+        return 0;
+    }
+    if (i == FIRST) {
+        if (kind != LONG) V(FOUND) = WRONG;
+    } else if (i == SECOND) {
+        V(PARITY) = 1;
+        if (kind == SHORT && V(FOUND) == GOOD) {
+            V(FOUND) = MARK;
+            return 1;
+        }
+        if (kind != MEDIUM) V(FOUND) = WRONG;
+    } else if (i & 1) {                             /* first half of a bit */
+        V(HALF) = (uint8_t)kind;
+    } else {
+        if (kind + V(HALF) != SHORT + MEDIUM) V(FOUND) = WRONG;
+        if (V(HALF)) V(PARITY) ^= 1;
+        if (i < PARITYBIT) V(TAPEBYTE) = (uint8_t)(V(TAPEBYTE) >> 1 | (V(HALF) ? 0x80 : 0));
+    }
+    V(PULSE)++;
+    if (i < LASTPULSE) return 0;
+    if (V(PARITY)) V(FOUND) = WRONG;
+    return 1;
+}
+
+/* the next byte into TAPEBYTE; the pulses between the bytes are counted if it
+ * looks for them (SEEKING) */
+static int read_byte(c64 *m)
+{
+    BEGIN(BYTE)
+    V(PULSE) = V(BEGUN) ? SECOND : V(SEEKING) ? SEEK : FIRST;
+    if (V(SEEKING)) V(SHORTS) = 0;
+    V(BEGUN) = 0;
+    V(FOUND) = GOOD;
+    do {
+        UNTIL(rd(m, CIA1 + 13) & 0x10 || (scan_stop(m), stop_pressed(m)));
+        if (stop_pressed(m)) return NEXT;
+    } while (!byte_complete(m, next_pulse(m)));
+    END;
+}
+
+/* 1 if the byte is right now, in the memory or compared with it */
+static int byte_taken(c64 *m)
+{
+    int a = word(m, SAL);
+    if (V(FOUND) != GOOD) return 0;
+    if (V(COMPARE)) return rd(m, a) == V(TAPEBYTE);
+    wr(m, a, V(TAPEBYTE));
+    return 1;
+}
+
+/* A block to STAL up to before EAL. Bytes that were wrong in the first copy are
+ * noted at the bottom of the stack (WRONGS: how many). If there are too many or
+ * the copy was too short, only the second one counts. */
+static int read_block(c64 *m)
+{
+    BEGIN(COMMAND)
+    tape_on(m);
+    set_timer(m, 0xFFFF);
+    rd(m, CIA1 + 13);
+    V(AVERAGE) = USUAL;
+    V(BEGUN) = 0;
+    V(AGAIN) = 0;
+    do {
+        V(LEFT) = 0;
+        do {                                        /* many short pulses, then $x9 to $x1 */
+            V(SEEKING) = !V(LEFT);
+            DO(read_byte(m));
+            if (stop_pressed(m)) return NEXT;
+            if (V(LEFT)) V(LEFT)--;
+            else if (V(SHORTS) >= LEADER && V(FOUND) == WRONG) V(LEFT) = 8;
+        } while (V(SHORTS) < LEADER || V(FOUND) != GOOD || !(V(TAPEBYTE) & 0x7F) || (V(TAPEBYTE) & 0x7F) > 9);
+        V(SEEKING) = 0;
+        V(COPY) = V(TAPEBYTE) & FIRSTCOPY;
+        for (V(LEFT) = V(TAPEBYTE) & 0x7F; V(LEFT) > 1; V(LEFT)--) {
+            DO(read_byte(m));
+            if (stop_pressed(m)) return NEXT;
+        }
+        if (!V(AGAIN)) {
+            V(ST) = 0;
+            V(WRONGS) = 0;
+            V(SUMKNOWN) = 0;
+        }
+        V(NOTED) = 0;
+        V(KEPT) = 0;
+        for (memcpy(&V(SAL), &V(STAL), 2); word(m, SAL) < word(m, EAL); set_word(m, SAL, word(m, SAL) + 1)) {
+            DO(read_byte(m));
+            if (stop_pressed(m)) return NEXT;
+            if (V(FOUND) == MARK) {
+                V(ST) |= ST_SHORT;
+                break;
+            }
+            if (!V(AGAIN)) {
+                if (byte_taken(m)) continue;
+                if (V(WRONGS) < MARKED) memcpy(&V(0x100 + 2 * V(WRONGS)), &V(SAL), 2);
+                if (V(WRONGS) <= MARKED) V(WRONGS)++;
+            } else if (V(NOTED) < V(WRONGS) && word(m, 0x100 + 2 * V(NOTED)) == word(m, SAL)) {
+                V(NOTED)++;
+                if (!byte_taken(m)) V(KEPT)++;
+            }
+        }
+        if (V(AGAIN)) V(WRONGS) = V(KEPT);
+        if (V(FOUND) != MARK) {
+            DO(read_byte(m));
+            if (stop_pressed(m)) return NEXT;
+            if (V(FOUND) == GOOD) {
+                V(SUM) = V(TAPEBYTE);
+                V(SUMKNOWN) = 1;
+            }
+            if (V(COPY)) {
+                DO(read_byte(m));
+                if (stop_pressed(m)) return NEXT;
+                if (V(FOUND) == GOOD) V(ST) |= ST_LONG;
+            }
+        }
+        V(AGAIN) = !(V(ST) & ST_SHORT) && V(WRONGS) <= MARKED;
+    } while (V(COPY));
+    if (V(WRONGS)) V(ST) |= ST_WRONG;
+    for (memcpy(&V(SAL), &V(STAL), 2); word(m, SAL) < word(m, EAL); set_word(m, SAL, word(m, SAL) + 1))
+        V(SUM) ^= rd(m, word(m, SAL));
+    if (V(SUM) || !V(SUMKNOWN)) V(ST) |= ST_SUM;
+    END;
+}
+
+/* ---------- Files on tape ---------- */
+
+static int buffer(c64 *m) { return word(m, TAPEBUF); }
+static int no_buffer(const c64 *m) { return m->ram[TAPEBUF + 1] < 2; }
+
+static void block_is_buffer(c64 *m)
+{
+    set_word(m, STAL, buffer(m));
+    set_word(m, EAL, buffer(m) + TAPEBLOCK);
+}
+
+static int write_header(c64 *m, int kind)
+{
+    int b = buffer(m);
+    BEGIN(TRANSFER)
+    memset(&V(b), SPACE, TAPEBLOCK);
+    V(b) = (uint8_t)kind;
+    memcpy(&V(b + 1), &V(STAL), 2);
+    memcpy(&V(b + 3), &V(EAL), 2);
+    for (int i = 0; i < V(FNLEN) && i < TAPEBLOCK - NAME_AT; i++) V(b + NAME_AT + i) = rd(m, word(m, FNADR) + i);
+    block_is_buffer(m);
+    set_word(m, COUNT, 27136);
+    DO(write_block(m));
+    END;
+}
+
+static int write_buffer(c64 *m)
+{
+    BEGIN(TRANSFER)
+    DO(press_key(m, 1));
+    if (stop_pressed(m)) return NEXT;
+    V(buffer(m)) = DATABLOCK;
+    block_is_buffer(m);
+    set_word(m, COUNT, 5376);
+    DO(write_block(m));
+    tape_off(m);
+    V(BUFPT) = 1;
+    END;
+}
+
+static int is_wanted(c64 *m, int data)
+{
+    int b = buffer(m);
+    if (data ? V(b) != DATAFILE : V(b) != PROGRAM && V(b) != FIXEDPROGRAM) return 0;
+    for (int i = 0; i < V(FNLEN); i++) if (rd(m, word(m, FNADR) + i) != V(b + NAME_AT + i)) return 0;
+    return 1;
+}
+
+/* the header of the file into the buffer, or that of the end of the tape */
+static int find_header(c64 *m, int data)
+{
+    int kind;
+    BEGIN(TRANSFER)
+    say_searching(m);
+    UNTIL(!still_busy(m));
+    do {
+        block_is_buffer(m);
+        V(COMPARE) = 0;
+        DO(read_block(m));
+        if (stop_pressed(m)) return NEXT;
+        kind = V(buffer(m));
+        if (V(ST) & (ST_SHORT | ST_LONG) || !kind || kind == DATABLOCK || kind > ENDOFTAPE) continue;
+        if (kind == ENDOFTAPE) return NEXT;
+        if (talkative(m)) {
+            tape_off(m);
+            message(m, "\rFOUND ");
+            for (int i = 0; i < 16; i++) screen_out(m, V(buffer(m) + NAME_AT + i));
+            V(LEFT) = V(TIME + 1);                  /* time to read it, or a key next to STOP */
+            UNTIL((uint8_t)(V(TIME + 1) - V(LEFT)) >= 2 || V(STKEY) != 0xFF);
+            if (stop_pressed(m)) return NEXT;
+        }
+    } while (V(ST) & (ST_SHORT | ST_LONG) || !is_wanted(m, data));
+    END;
+}
+
+static int load_from_tape(c64 *m)
+{
+    int b = buffer(m), from = word(m, b + 1), end = word(m, b + 3);
+    BEGIN(JOB)
+    if (no_buffer(m)) return fail(m, E_ILLEGAL);
+    DO(press_key(m, 0));
+    if (stop_pressed(m)) return broken_off(m);
+    DO(find_header(m, 0));
+    if (stop_pressed(m)) return broken_off(m);
+    if (V(b) == ENDOFTAPE) {
+        tape_off(m);
+        return fail(m, E_NODEV);
+    }
+    if (V(b) == PROGRAM && !V(SA)) {                /* not to its own address */
+        end += word(m, MEMUSS) - from;
+        from = word(m, MEMUSS);
+    }
+    set_word(m, STAL, from);
+    set_word(m, EAL, end);
+    say_loading(m);
+    UNTIL(!still_busy(m));
+    V(COMPARE) = V(VERCK);
+    DO(read_block(m));
+    if (stop_pressed(m)) return broken_off(m);
+    tape_off(m);
+    loaded(m);
+    END;
+}
+
+static int save_to_tape(c64 *m)
+{
+    int b = buffer(m);
+    BEGIN(JOB)
+    if (no_buffer(m)) return fail(m, E_ILLEGAL);
+    DO(press_key(m, 1));
+    if (stop_pressed(m)) return broken_off(m);
+    say_saving(m);
+    UNTIL(!still_busy(m));
+    DO(write_header(m, V(SA) & 1 ? FIXEDPROGRAM : PROGRAM));
+    if (stop_pressed(m)) return broken_off(m);
+    memcpy(&V(STAL), &V(b + 1), 2);
+    memcpy(&V(EAL), &V(b + 3), 2);
+    set_word(m, COUNT, 5376);
+    DO(write_block(m));
+    if (V(SA) & 2 && !stop_pressed(m)) DO(write_header(m, ENDOFTAPE));
+    if (stop_pressed(m)) return broken_off(m);
+    tape_off(m);
+    carry(m, 0);
+    END;
+}
+
+static int open_on_tape(c64 *m)
+{
+    int write = V(SA) & 0x0F;
+    BEGIN(JOB)
+    if (no_buffer(m)) return fail(m, E_ILLEGAL);
+    DO(press_key(m, write));
+    if (stop_pressed(m)) return broken_off(m);
+    if (write) DO(write_header(m, DATAFILE));
+    if (!write) DO(find_header(m, 1));
+    if (stop_pressed(m)) return broken_off(m);
+    tape_off(m);
+    if (!write && V(buffer(m)) == ENDOFTAPE) return fail(m, E_NODEV);
+    V(BUFPT) = write ? 1 : TAPEBLOCK - 1;           /* the next free one, the last one read */
+    carry(m, 0);
+    END;
+}
+
+static int put_on_tape(c64 *m)
+{
+    BEGIN(JOB)
+    if (V(BUFPT) >= TAPEBLOCK) DO(write_buffer(m));
+    if (stop_pressed(m)) return broken_off(m);
+    V(buffer(m) + V(BUFPT)) = m->k.a;
+    V(BUFPT)++;
+    result(m, m->k.a);
+    carry(m, 0);
+    END;
+}
+
+/* the byte 0 ends the file */
+static int close_on_tape(c64 *m)
+{
+    BEGIN(JOB)
+    if (V(BUFPT) >= TAPEBLOCK) DO(write_buffer(m));
+    V(buffer(m) + V(BUFPT)) = 0;
+    if (!stop_pressed(m)) DO(write_buffer(m));
+    if (V(SA) & 2 && !stop_pressed(m)) DO(write_header(m, ENDOFTAPE));
+    if (stop_pressed(m)) return broken_off(m);
+    tape_off(m);
+    carry(m, 0);
+    END;
+}
+
+/* the next byte of the file into k->in */
+static int next_from_tape(c64 *m)
+{
+    BEGIN(TRANSFER)
+    if (++V(BUFPT) >= TAPEBLOCK) {
+        DO(press_key(m, 0));
+        if (stop_pressed(m)) return NEXT;
+        block_is_buffer(m);
+        V(COMPARE) = 0;
+        DO(read_block(m));
+        if (stop_pressed(m)) return NEXT;
+        tape_off(m);
+        V(BUFPT) = 1;
+    }
+    m->k.in = V(buffer(m) + V(BUFPT));
+    END;
+}
+
+static int get_from_tape(c64 *m)
+{
+    BEGIN(JOB)
+    DO(next_from_tape(m));
+    if (stop_pressed(m)) return broken_off(m);
+    m->k.a = m->k.in;
+    DO(next_from_tape(m));                          /* was that the last one? */
+    if (stop_pressed(m)) return broken_off(m);
+    if (!m->k.in) V(ST) |= ST_EOF;
+    V(BUFPT)--;
+    result(m, m->k.a);
+    carry(m, 0);
+    END;
+}
+
+/* ---------- Functions that wait ---------- */
 
 static int go_on(c64 *m)
 {
@@ -1228,6 +1759,12 @@ static int go_on(c64 *m)
     case KC_ERROR: return report_error(m);
     case KC_LOADFILE: return load_file(m);
     case KC_SAVEFILE: return save_file(m);
+    case KC_TAPELOAD: return load_from_tape(m);
+    case KC_TAPESAVE: return save_to_tape(m);
+    case KC_TAPEOPEN: return open_on_tape(m);
+    case KC_TAPECLOSE: return close_on_tape(m);
+    case KC_TAPEGET: return get_from_tape(m);
+    case KC_TAPEPUT: return put_on_tape(m);
     default:                                        /* e.g. a snapshot from the middle of LOAD */
         result(m, E_NODEV);
         carry(m, 1);
@@ -1377,6 +1914,7 @@ static int call(c64 *m, int function)
             result(m, CR);
             return fine(m);
         }
+        if (V(DFLTN) == 1) return start(m, KC_TAPEGET, 0);
         if (V(DFLTN) == 3) {                        /* the screen as a file */
             V(CRSW) = 3;
             V(INDX) = V(LNMX);
@@ -1390,6 +1928,7 @@ static int call(c64 *m, int function)
         return jump(m, 0xE632);
     case KC_CHROUT:
         if (V(DFLTO) == 3) return call(m, KC_SCREENOUT);
+        if (V(DFLTO) == 1) return start(m, KC_TAPEPUT, c->a);
         return V(DFLTO) > 3 ? start(m, KC_CIOUT, c->a) : fine(m);
     case KC_CHKIN: case KC_CHKOUT: return channel(m, c->x, function);
     case KC_CLALL: V(LDTND) = 0; return start(m, KC_CLRCHN, 0);
@@ -1405,7 +1944,7 @@ static int call(c64 *m, int function)
             return JUMP;
         }
         return start(m, function, 0);
-    case KC_NOTAPE: return fail(m, E_NODEV);
+    case KC_TAPELOAD: return start(m, function, 0);
     case KC_LOADED: return loaded(m);
     case KC_SAVE:
         V(EAL) = c->x;

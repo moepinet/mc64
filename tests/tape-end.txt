@@ -1,0 +1,16 @@
+# a tape with an end mark
+type 15 REM THE QUICK BROWN FOX JUMPS OVER THE LAZY DOG, TWICE\n
+type \cSAVE"END",1,2\n
+until PLAY ON TAPE
+record
+ready
+stop
+rewind
+type \cLOAD"NONE"\n
+until PLAY ON TAPE
+play
+ready
+type PRINTST\n
+ready
+screen
+tape
