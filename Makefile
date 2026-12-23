@@ -71,6 +71,9 @@ $(B)/dosdiff: tests/dosdiff.c $(CORE) $(HDRS) | $(B)
 $(B)/romdiff: tests/romdiff.c $(CORE) $(HDRS) | $(B)
 	$(CC) $(CFLAGS) -Icore -o $@ tests/romdiff.c $(CORE) $(LDLIBS)
 
+$(B)/bench: tests/bench.c $(CORE) $(HDRS) | $(B)
+	$(CC) $(CFLAGS) -Icore -o $@ tests/bench.c $(CORE) $(LDLIBS)
+
 $(B)/basicdiff: tests/basicdiff.c $(CORE) $(HDRS) | $(B)
 	$(CC) $(CFLAGS) -Icore -o $@ tests/basicdiff.c $(CORE) $(LDLIBS)
 
