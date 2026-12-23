@@ -8,6 +8,7 @@
  *   dosdiff [-v] [-t] script ...     compare with roms/ (-t: times, too)
  *   dosdiff -r seeds [n [first]]     random orders
  *   dosdiff -c sums script ...       only ours, against checksums (-w: write them)
+ *   dosdiff -m file ...              another ROM file as ours: our DOS as 6502 code
  *
  * Script, one order per line (SA = secondary address):
  *   o SA NAME      open             c SA           close
@@ -113,12 +114,14 @@ static void release(side *s)
     run(s, 100);
 }
 
+static int after_atn = 100;     /* cycles until the first byte; the KERNAL needs about 190 at least, BASIC far more */
+
 static void listen(side *s, int sa)
 {
     command(s, 0x28, sa);
     int st = s->st;
     atn(s, 0);
-    run(s, 100);
+    run(s, after_atn);
     s->st = st;
 }
 
@@ -434,9 +437,11 @@ int main(int argc, char **argv)
 {
     uint8_t rom[16384];
     int a = 1, random = 0;
+    const char *file = NULL;
     for (; a < argc && argv[a][0] == '-'; a++) {
         if (argv[a][1] == 'v') verbose = 1;
         if (argv[a][1] == 't') times = 1;
+        if (argv[a][1] == 'm' && a + 1 < argc) { file = argv[++a]; after_atn = 600; }   /* it lets go of DATA later there */
         if (argv[a][1] == 'r') { random = 1; a++; break; }
         if ((argv[a][1] == 'c' || argv[a][1] == 'w') && a + 1 < argc) {
             first = 1;
@@ -449,6 +454,11 @@ int main(int argc, char **argv)
     for (int k = first; k < 2; k++) {
         drive1541_init(&S[k].d);
         if (k) dos_make_rom(rom);
+        if (k && file) {
+            FILE *in = fopen(file, "rb");
+            if (!in || fread(rom, 1, sizeof rom, in) != sizeof rom) { perror(file); return 1; }
+            fclose(in);
+        }
         drive1541_load_rom(&S[k].d, rom, sizeof rom);
         switch_on(k);
     }

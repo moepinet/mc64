@@ -18,6 +18,9 @@ own files (“C64 ROMs …”, on the Mac “Machine”).
 The ROM of the 1541 is `core/dos.c`: C functions like those of the KERNAL, called
 by the 6502 in the drive.
 
+`tools/rom6502` compiles the KERNAL and the DOS to 6502 machine code as well. The
+program does not use that.
+
 ## Tests
 
 - `make test` types the lines of `tests/basic.txt` and `tests/basic-disk.txt`
@@ -27,4 +30,5 @@ by the 6502 in the drive.
   `tests/dos*.txt` for the 1541.
 - With original ROMs in `roms/`: `build/basicdiff tests/basic.txt` and
   `build/basicdiff -r 10` (random lines) compare BASIC, `tests/romdiff.c` the
-  KERNAL, `build/dosdiff tests/dos.txt` and `build/dosdiff -r 10` the DOS of the 1541, `tools/romsim.py` lists bytes that are equal.
+  KERNAL, `make tapetest` its tape routines, `build/dosdiff tests/dos.txt` and
+  `build/dosdiff -r 10` the DOS of the 1541, `tools/romsim.py` lists bytes that are equal.

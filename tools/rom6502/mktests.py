@@ -17,7 +17,7 @@ def change(text, *pairs):
         text = text.replace(a, b)
     return text
 # the cells for its variables (free without tape and RS-232) are different, of course
-cells = " || ".join(f"a == {a}" for a in json.load(open(OUT + "memory.json")))
+cells = " || ".join(f"a == {a}" for a in json.load(open(OUT + "memory.json")) + [0xA4])   # $A4: the last byte from a drive, CR if nothing came
 # the key hook test: the start takes a different time, so the timers would be in a different phase
 hook = "        memcpy(&M[k]->ram[0xC410], hook, sizeof hook);"
 open(OUT + "romdiff.c", "w").write(change(open("tests/romdiff.c").read(),

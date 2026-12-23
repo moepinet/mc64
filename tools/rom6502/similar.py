@@ -1,40 +1,64 @@
-"""similar.py - equal byte sequences between the machine code KERNAL and the original ROMs in roms/ (local check)"""
-import os, sys
-os.chdir(os.path.dirname(os.path.abspath(__file__)) + "/../.."); sys.path[:0] = ["tools"]
-import mkroms as mk
-o = open("roms/kernal.rom", "rb").read(); u = open("build/rom6502/kernal.rom", "rb").read()
-r = mk.RomAssembler(open("build/rom6502/kernal6502.asm").read(), "k"); r.run()
-used = {a for a in r.used if a >= 0xE500}
-f = mk.RomAssembler("* = $eb79\n.keys\n", "t"); f.run()
-tab = set(f.used) | set(range(0xFD30, 0xFD50)) | set(range(0xFF80, 0xFFF6)) | set(range(0xFFFA, 0x10000))
-code = sorted(used - tab)
-sym = r.sym
-print("used", len(used), "tables", len(used & tab), "code", len(code))
-def share(mem, codeset, ref, mn, detail=False):
-    """bytes of code in runs of at least mn bytes that occur anywhere in ref"""
-    x, tot, out = min(codeset), 0, []
-    top = max(codeset)
-    while x <= top:
+"""similar.py - equal byte sequences between our machine code (KERNAL, DOS) and the original ROMs in roms/ (local check)"""
+import os
+import re
+
+os.chdir(os.path.dirname(os.path.abspath(__file__)) + "/../..")
+RUNS = 4, 6, 8, 12, 16, 24
+
+
+def rom(*names):
+    return b"".join(open("roms/" + n, "rb").read() for n in names)
+
+
+ORIGINALS = {"KERNAL": rom("kernal.rom"), "BASIC": rom("basic.rom"),
+             "1541": rom("1541-c000.325302-01.bin", "1541-e000.901229-05.bin")}
+
+
+def listing(name):
+    """address -> (function, is it a table) for each byte of the compiled code"""
+    out, function = {}, None
+    for l in open(name):
+        m = re.match(r"([A-Za-z_][\w.']*):", l)
+        if m:
+            function = m[1] if "." not in m[1] else function
+            continue
+        m = re.match(r"  ([0-9A-F]{4})  (\S+) ?([^;]*)", l)
+        if not m:
+            continue
+        a, op, arg = int(m[1], 16), m[2], m[3].strip()
+        n = arg.count(",") + 1 if op == ".byte" else 1 if arg in ("", "a") else 2 if op[0] == "b" and op != "bit" else 3 if re.search(r"\$[0-9A-F]{4}", arg) else 2
+        for i in range(n):
+            out[a + i] = function, op == ".byte"
+    return out
+
+
+def runs(rom, base, code, other, least):
+    """(address, length) of the sequences of our code that are anywhere in the other ROM"""
+    out, a, end = [], min(code), max(code)
+    while a <= end:
         n = 0
-        while x + n in codeset and bytes(mem[x + i] for i in range(n + 1)) in ref: n += 1
-        if n >= mn: tot += n; out.append((x, n)); x += n
-        else: x += 1
-    return (tot, out) if detail else tot
-mem = {0xE000 + i: b for i, b in enumerate(u)}
-cs = set(code)
-refs = {"KERNAL": o, "BASIC": open("roms/basic.rom", "rb").read(), "1541": open("roms/1541-c000.325302-01.bin", "rb").read() + open("roms/1541-e000.901229-05.bin", "rb").read()}
-for name, ref in refs.items():
-    print(name, " ".join(f">={mn}: {share(mem, cs, ref, mn)} ({100 * share(mem, cs, ref, mn) / len(cs):.1f} %)" for mn in (4, 6, 8, 12, 16, 24)))
-back = {v: k for k, v in sorted(sym.items(), reverse=True)}
-near = lambda a: max((v, k) for k, v in sym.items() if v and v <= a and "_L" not in k)
-for a, n in share(mem, cs, o, 8, True)[1]:
-    v, k = near(a); print(f"  ${a:04X} {n:3d}  {k}+{a - v}  {'same address' if o[a - 0xE000:a - 0xE000 + n] == bytes(mem[a + i] for i in range(n)) else ''}  {bytes(mem[a + i] for i in range(n)).hex(' ')}")
-print("equal at the same address", sum(mem[a] == o[a - 0xE000] for a in code))
-data = set()
-t = open("build/rom6502/kernal6502.asm").read().splitlines()
-for i, l in enumerate(t):
-    if ".byte" in l and l.count(",") > 2:
-        n = l.count(",") + 1
-        data |= set(range(sym[t[i - 1].rstrip(":")], sym[t[i - 1].rstrip(":")] + n))
-runs = share(mem, cs, o, 8, True)[1]
-print("tables and texts", len(data), "of them in runs >= 8:", sum(a + i in data for a, n in runs for i in range(n)), "all", sum(n for a, n in runs), "runs", len(runs))
+        while a + n in code and rom[a - base:a - base + n + 1] in other:
+            n += 1
+        if n >= least:
+            out.append((a, n))
+        a += n if n >= least else 1
+    return out
+
+
+def report(name, file, asm, base, original):
+    ours, code = open(file, "rb").read(), listing(asm)
+    print(f"{name}: {len(code)} bytes from the compiler, {sum(t for _, t in code.values())} of them tables and texts")
+    for n, other in ORIGINALS.items():
+        found = [sum(k for _, k in runs(ours, base, code, other, least)) for least in RUNS]
+        print(f"  {n:6s}", ", ".join(f">= {least}: {f} ({100 * f / len(code):.1f} %)" for least, f in zip(RUNS, found)))
+    other = ORIGINALS[original]
+    print("  the longest:")
+    for a, n in sorted(runs(ours, base, code, other, 8), key=lambda r: -r[1])[:12]:
+        f, table = code[a]
+        same = other[a - base:a - base + n] == ours[a - base:a - base + n]
+        print(f"    ${a:04X} {n:3d}  {f}{' (table)' if table else ''}{', same address' if same else ''}: {ours[a - base:a - base + n].hex(' ')}")
+
+
+report("KERNAL", "build/rom6502/kernal.rom", "build/rom6502/kernal6502.asm", 0xE000, "KERNAL")
+if os.path.exists("build/rom6502/dos1541.rom"):
+    report("DOS", "build/rom6502/dos1541.rom", "build/rom6502/dos1541.asm", 0xC000, "1541")
