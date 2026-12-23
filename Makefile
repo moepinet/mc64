@@ -9,7 +9,7 @@ LDLIBS   = -lm -lpthread
 
 all: $(B)/c64cli $(B)/test_timing $(B)/test_dormann $(B)/test_cia $(B)/test_vic $(B)/test_sid \
      $(B)/test_host $(B)/test_d64 $(B)/test_t64 $(B)/test_via $(B)/test_gcr $(B)/test_drive $(B)/test_demo $(B)/test_dither \
-     $(B)/basicdiff $(B)/dosdiff $(B)/tapediff
+     $(B)/basicdiff $(B)/dosdiff $(B)/tapediff $(B)/rs232diff
 
 $(B):
 	mkdir -p $(B)
@@ -61,6 +61,9 @@ DOSTESTS = $(sort $(wildcard tests/dos*.txt))
 
 $(B)/tapediff: tests/tapediff.c $(CORE) $(HDRS) | $(B)
 	$(CC) $(CFLAGS) -Icore -o $@ tests/tapediff.c $(CORE) $(LDLIBS)
+
+$(B)/rs232diff: tests/rs232diff.c $(CORE) $(HDRS) | $(B)
+	$(CC) $(CFLAGS) -Icore -o $@ tests/rs232diff.c $(CORE) $(LDLIBS)
 
 $(B)/dosdiff: tests/dosdiff.c $(CORE) $(HDRS) | $(B)
 	$(CC) $(CFLAGS) -Icore -o $@ tests/dosdiff.c $(CORE) $(LDLIBS)
@@ -143,6 +146,10 @@ appstore:
 	  -destination 'generic/platform=iOS' -configuration AppStore -archivePath $(ARCHIVE) \
 	  $(if $(TEAM),DEVELOPMENT_TEAM=$(TEAM) -allowProvisioningUpdates,CODE_SIGNING_ALLOWED=NO) archive
 
+# RS-232, compared with the original KERNAL in roms/ (run 27 differs: the original misreads a bit at 2400 baud)
+rs232test: $(B)/rs232diff
+	$(B)/rs232diff 20
+
 # the tape, compared with the original KERNAL in roms/
 tapetest: $(B)/tapediff
 	for t in tests/tape-*.txt; do echo $$t; $(B)/tapediff $$t || exit 1; done
@@ -169,4 +176,4 @@ test: all
 clean:
 	rm -rf $(B)
 
-.PHONY: all test tapetest clean mac mactest ios ios-device iostest appstore demo
+.PHONY: all test tapetest rs232test clean mac mactest ios ios-device iostest appstore demo

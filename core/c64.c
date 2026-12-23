@@ -189,8 +189,8 @@ static uint8_t cia1_port(void *ctx, int port, uint8_t pa, uint8_t pb)
 static uint8_t cia2_port(void *ctx, int port, uint8_t pa, uint8_t pb)
 {
     (void)pb;
-    if (port == 1) return 0xFF;
     c64 *m = ctx;
+    if (port == 1) return (uint8_t)~m->user_low;
     int clk_low = (pa & 0x10) || (m->drive && drive1541_clk_out(m->drive));
     int data_low = (pa & 0x20) || (m->drive && drive1541_data_out(m->drive));
     return (uint8_t)(0x3F | (clk_low ? 0 : 0x40) | (data_low ? 0 : 0x80));
@@ -993,6 +993,12 @@ void c64_key(c64 *m, int key, int down)
     if (key < 0 || key > 63) return;
     uint8_t bit = (uint8_t)(1 << (key & 7));
     if (down) m->keys[key >> 3] |= bit; else m->keys[key >> 3] &= (uint8_t)~bit;
+}
+
+void c64_rxd(c64 *m, int level)
+{
+    if (!level && !(m->user_low & 1)) cia_flag(&m->cia2);
+    m->user_low = (uint8_t)((m->user_low & ~1) | !level);
 }
 
 void c64_restore(c64 *m, int down)

@@ -3,8 +3,8 @@
  *
  * What programs can see of the original is kept: entry points, registers, the
  * variables in pages 0 and 2, the logical lines of the screen editor, the
- * signals on the serial bus. How it gets done is our own; tests/romdiff.c
- * compares both from outside. No RS-232.
+ * signals on the serial bus, the tape, and RS-232. How it gets done is our own;
+ * tests/romdiff.c, tapediff.c and rs232diff.c compare both from outside.
  */
 #include "kernal.h"
 
@@ -30,6 +30,10 @@ enum {
     PULSE = 0x92, FOUND = 0x96, SHORTS = 0x97, PARITY = 0x9B, HALF = 0x9C, WRONGS = 0x9E, NOTED = 0x9F, LEFT = 0xA5,
     BUFPT = 0xA6, COPY = 0xA7, AGAIN = 0xA8, SEEKING = 0xA9, KEPT = 0xAA, BEGUN = 0xAB, AVERAGE = 0xB0, COUNT = 0xB0,
     COMPARE = 0xB4, SUM = 0xB5, SUMKNOWN = 0xB6, TAPEBYTE = 0xBD, LONGFIRST = 0xBE,
+    /* RS-232 */
+    BITCI = 0xA8, RIDATA = 0xAA, RIPRTY = 0xAB, BITTS = 0xB4, RODATA = 0xB6, RIBUF = 0xF7, ROBUF = 0xF9,
+    M51CTR = 0x0293, M51CDR = 0x0294, M51AJB = 0x0295, RSSTAT = 0x0297, BITNUM = 0x0298, BAUDOF = 0x0299,
+    RIDBE = 0x029B, RIDBS = 0x029C, RODBS = 0x029D, RODBE = 0x029E, ENABL = 0x02A1,
     PALNTS = 0x02A6, CINV = 0x0314, ICLRCH = 0x0322, ISTOP = 0x0328, ILOAD = 0x0330, ISAVE = 0x0332
 };
 
@@ -37,6 +41,10 @@ enum { CR = 13, QUOTE = 0x22, SPACE = 32, ROWS = 25, COLS = 40, NOKEY = 64, FILE
 enum { ST_WRITE = 0x03, ST_READ = 0x02, ST_VERIFY = 0x10, ST_EOF = 0x40, ST_NODEV = 0x80 };
 enum { E_TOOMANY = 1, E_OPEN, E_NOTOPEN, E_NOTFOUND, E_NODEV, E_NOTINPUT, E_NOTOUTPUT, E_NONAME, E_ILLEGAL };
 enum { CIA1 = 0xDC00, CIA2 = 0xDD00 };
+/* RS-232: bits of ENABL and RSSTAT */
+enum { SENDING = 0x01, RECEIVING = 0x02, LISTENING = 0x10 };
+enum { RS_PARITY = 0x01, RS_FRAME = 0x02, RS_OVERRUN = 0x04, RS_EMPTY = 0x08, RS_NOCTS = 0x10, RS_NODSR = 0x40,
+       RS_BREAK = 0x80 };
 
 #define V(a) (m->ram[a])
 
@@ -642,14 +650,21 @@ static int warm_start(c64 *m)
     return jump(m, word(m, 0xA002));
 }
 
-/* RESTORE key (or CIA 2): with STOP held, back to BASIC */
+static void rs232_event(c64 *m, int what);
+
+/* RESTORE key: with STOP held, back to BASIC. CIA 2: RS-232 */
 static int nmi(c64 *m)
 {
     push(m, m->cpu.a);
     push(m, m->cpu.x);
     push(m, m->cpu.y);
     wr(m, CIA2 + 13, 0x7F);
-    if (rd(m, CIA2 + 13) & 0x80) return jump(m, 0xFEBC);
+    int from = rd(m, CIA2 + 13);
+    if (from & 0x80) {
+        rs232_event(m, from);
+        return jump(m, 0xFEBC);
+    }
+    if (V(ENABL)) wr(m, CIA2 + 13, 0x80 | V(ENABL));
     if (cartridge(m)) return jump(m, word(m, 0x8002));
     scan_stop(m);
     return jump(m, stop_pressed(m) ? 0xFE66 : 0xFEBC);
@@ -697,6 +712,9 @@ enum { ATN = 0x08, CLK = 0x10, DATA = 0x20 };
 static void pull(c64 *m, int line) { wr(m, CIA2, rd(m, CIA2) | line); }
 static void let_go(c64 *m, int line) { wr(m, CIA2, rd(m, CIA2) & ~line); }
 static int clk_free(c64 *m) { return rd(m, CIA2) & 0x40; }
+static int rs232_open(c64 *m);
+static void rs232_nmi(c64 *m, int bits);
+
 static int data_free(c64 *m) { return rd(m, CIA2) & 0x80; }
 
 static int send_failed(c64 *m, int status)
@@ -808,6 +826,10 @@ static int command(c64 *m, int byte)
         V(EOI) |= 0x80;
         DO(send_byte(m));
         V(C3PO) = V(EOI) = 0;
+    }
+    if (rs232_open(m)) {                            /* its NMIs would disturb */
+        UNTIL(!(V(ENABL) & (SENDING | RECEIVING)));
+        rs232_nmi(m, 0);
     }
     V(BSOUR) = (uint8_t)byte;
     interrupts(m, 0);
@@ -1005,6 +1027,202 @@ static int close_file(c64 *m)
     END;
 }
 
+/* ---------- RS-232 ----------
+ *
+ * Device 2: a serial interface at the user port, made of two timers of CIA 2.
+ * Every bit has its own NMI: timer A sends (PA2), timer B receives (PB0), and
+ * FLAG reports the falling edge at the beginning of a byte. ENABL has the NMIs
+ * that are switched on. Each direction has a buffer of 256 bytes, they lie at
+ * the top of the memory while a file is open. */
+
+static int rs232_open(c64 *m)
+{
+    for (int i = 0; i < V(LDTND); i++) if (V(FAT + i) == 2) return 1;
+    return 0;
+}
+
+static void rs232_nmi(c64 *m, int bits)
+{
+    V(ENABL) = (uint8_t)(0x80 | bits);
+    wr(m, CIA2 + 13, 0x7F);
+    wr(m, CIA2 + 13, V(ENABL));
+}
+
+static int word_length(c64 *m) { return 8 - (V(M51CTR) >> 5 & 3); }
+static int has_parity(c64 *m) { return V(M51CDR) >> 5 & 1; }
+
+static int parity_bit(c64 *m, int byte)
+{
+    int kind = V(M51CDR) >> 6;                      /* odd, even, always 1, always 0 */
+    if (kind > 1) return kind == 2;
+    for (kind ^= 1; byte; byte >>= 1) kind ^= byte & 1;
+    return kind;
+}
+
+/* the next bit that goes out; BITTS counts them, 0 is the start bit */
+static void send_bit(c64 *m)
+{
+    int n = V(BITTS)++, last = word_length(m), bit = 1;
+    if (!n) {
+        int lines = V(M51CDR) & 1 ? rd(m, CIA2 + 1) : 0xFF;     /* only with handshake */
+        if (!(lines & 0x80)) V(RSSTAT) |= RS_NODSR;
+        else if (!(lines & 0x40)) V(RSSTAT) |= RS_NOCTS;
+        if ((lines & 0xC0) != 0xC0 || V(RODBS) == V(RODBE)) {
+            V(BITTS) = 0;
+            wr(m, CIA2 + 14, 0x08);
+            V(ENABL) &= (uint8_t)~SENDING;
+            return;
+        }
+        V(RODATA) = V(word(m, ROBUF) + V(RODBS));
+        V(RODBS)++;
+        bit = 0;
+    } else if (n <= last) {
+        bit = V(RODATA) >> (n - 1) & 1;
+    } else if (n > last + has_parity(m)) {          /* one or two stop bits */
+        if (n > last + has_parity(m) + (V(M51CTR) >> 7)) V(BITTS) = 0;
+    } else {
+        bit = parity_bit(m, V(RODATA) & (0xFF >> (8 - last)));
+    }
+    wr(m, CIA2, (rd(m, CIA2) & ~4) | bit << 2);
+}
+
+static void timer_b(c64 *m, int cycles)
+{
+    wr(m, CIA2 + 6, cycles - 1);
+    wr(m, CIA2 + 7, (cycles - 1) >> 8);
+    wr(m, CIA2 + 15, 0x11);
+}
+
+/* in the middle of a bit that comes in; BITCI counts them */
+static void receive_bit(c64 *m)
+{
+    int n = V(BITCI)++, last = word_length(m), bit = rd(m, CIA2 + 1) & 1;
+    if (!n) {
+        V(RIDATA) = 0;
+        timer_b(m, word(m, BAUDOF));
+        if (!bit) return;                           /* else it was no start bit */
+    } else if (n <= last) {
+        V(RIDATA) |= (uint8_t)(bit << (n - 1));
+        return;
+    } else if (n <= last + has_parity(m)) {
+        V(RIPRTY) = (uint8_t)bit;
+        return;
+    } else {
+        if (has_parity(m) && !(V(M51CDR) & 0x80) && V(RIPRTY) != parity_bit(m, V(RIDATA))) V(RSSTAT) |= RS_PARITY;
+        else if (!bit) V(RSSTAT) |= V(RIDATA) ? RS_FRAME : RS_BREAK;
+        if ((uint8_t)(V(RIDBE) + 1) == V(RIDBS)) {
+            V(RSSTAT) |= RS_OVERRUN;
+        } else {
+            V(word(m, RIBUF) + V(RIDBE)) = V(RIDATA);
+            V(RIDBE)++;
+        }
+    }
+    wr(m, CIA2 + 15, 0x08);
+    V(ENABL) = (uint8_t)((V(ENABL) & ~RECEIVING) | LISTENING);
+}
+
+static void rs232_event(c64 *m, int what)
+{
+    what &= V(ENABL);
+    if (what & SENDING) send_bit(m);
+    if (what & RECEIVING) receive_bit(m);
+    if (what & LISTENING) {
+        V(BITCI) = 0;
+        timer_b(m, word(m, BAUDOF) / 2);
+        V(ENABL) = (uint8_t)((V(ENABL) & ~LISTENING) | RECEIVING);
+    }
+    rs232_nmi(m, V(ENABL));
+}
+
+/* BASIC gets the new top of the memory and clears its variables */
+static int new_memory(c64 *m, int change)
+{
+    V(MEMSIZ + 1) = (uint8_t)(V(MEMSIZ + 1) + change);
+    m->cpu.x = V(MEMSIZ);
+    m->cpu.y = V(MEMSIZ + 1);
+    result(m, 0xF0);
+    carry(m, 1);
+    return NEXT;
+}
+
+static void rs232_lines(c64 *m)
+{
+    wr(m, CIA2 + 14, 0x08);
+    wr(m, CIA2 + 15, 0x08);
+    rs232_nmi(m, 0);
+    V(ENABL) = 0;
+    wr(m, CIA2 + 3, 0x06);                          /* RTS and DTR */
+    wr(m, CIA2 + 1, 0x06);
+    wr(m, CIA2, rd(m, CIA2) | 4);
+}
+
+/* the name has the control and the command register, and the time of a bit for other rates */
+static int open_rs232(c64 *m)
+{
+    static const uint16_t rates[] = { 500, 750, 1100, 1345, 1500, 3000, 6000, 12000, 18000, 24000 };   /* in 0.1 baud */
+    for (int i = 0; i < 4; i++) if (i < V(FNLEN)) V(M51CTR + i) = rd(m, word(m, FNADR) + i);
+    int rate = V(M51CTR) & 0x0F;
+    if (rate >= 1 && rate <= 10) set_word(m, BAUDOF, (int)((m->vic.ntsc ? 10227270 : 9852480) / rates[rate - 1]));
+    else set_word(m, BAUDOF, word(m, M51AJB) * 2 + 200);
+    rs232_lines(m);
+    V(BITNUM) = (uint8_t)(word_length(m) + 1);
+    V(RSSTAT) = V(BITTS) = V(RIDBS) = V(RIDBE) = V(RODBS) = V(RODBE) = 0;
+    if (V(RIBUF + 1)) return fine(m);               /* there are buffers already */
+    set_word(m, RIBUF, word(m, MEMSIZ) - 0x100);
+    set_word(m, ROBUF, word(m, MEMSIZ) - 0x200);
+    return new_memory(m, -2);
+}
+
+static int close_rs232(c64 *m)
+{
+    rs232_lines(m);
+    if (!V(RIBUF + 1)) return fine(m);
+    V(RIBUF + 1) = V(ROBUF + 1) = 0;
+    return new_memory(m, 2);
+}
+
+static void listen_to_rs232(c64 *m)
+{
+    if (!(V(ENABL) & (RECEIVING | LISTENING))) rs232_nmi(m, V(ENABL) | LISTENING);
+}
+
+static int from_rs232(c64 *m)
+{
+    if (V(RIDBS) == V(RIDBE)) {
+        V(RSSTAT) |= RS_EMPTY;
+        return 0;
+    }
+    V(RSSTAT) &= (uint8_t)~RS_EMPTY;
+    int byte = V(word(m, RIBUF) + V(RIDBS));
+    V(RIDBS)++;
+    return byte;
+}
+
+static int wait_for_rs232(c64 *m)
+{
+    BEGIN(JOB)
+    UNTIL(V(RIDBS) != V(RIDBE));
+    result(m, from_rs232(m));
+    carry(m, 0);
+    END;
+}
+
+static int put_on_rs232(c64 *m)
+{
+    BEGIN(JOB)
+    UNTIL((uint8_t)(V(RODBE) + 1) != V(RODBS));     /* the buffer is full */
+    V(word(m, ROBUF) + V(RODBE)) = m->k.a;
+    V(RODBE)++;
+    if (!(V(ENABL) & SENDING)) {
+        wr(m, CIA2 + 4, word(m, BAUDOF) - 1);
+        wr(m, CIA2 + 5, (word(m, BAUDOF) - 1) >> 8);
+        wr(m, CIA2 + 14, 0x11);
+        rs232_nmi(m, V(ENABL) | SENDING);
+    }
+    carry(m, 0);
+    END;
+}
+
 static int open_file(c64 *m)
 {
     int n = V(LDTND);
@@ -1019,7 +1237,7 @@ static int open_file(c64 *m)
     V(SAT + n) = V(SA);
     if (V(FA) == 0 || V(FA) == 3) return fine(m);
     if (V(FA) == 1) return start(m, KC_TAPEOPEN, 0);
-    return V(FA) < 3 ? fail(m, E_NODEV) : start(m, KC_SENDNAME, 0);
+    return V(FA) == 2 ? open_rs232(m) : start(m, KC_SENDNAME, 0);
 }
 
 static void remove_file(c64 *m, int i)              /* the last one fills the gap */
@@ -1037,6 +1255,7 @@ static int close_channel(c64 *m, int la)
     use_file(m, i);
     remove_file(m, i);
     if (V(FA) == 1 && (V(SA) & 0x0F)) return start(m, KC_TAPECLOSE, 0);
+    if (V(FA) == 2) return close_rs232(m);
     return V(FA) > 3 ? start(m, KC_CLOSEFILE, 0) : fine(m);
 }
 
@@ -1049,7 +1268,7 @@ static int channel(c64 *m, int la, int job)
     int fa = V(FA);
     if (fa == 0 && job == KC_CHKOUT) return fail(m, E_NOTOUTPUT);
     if (fa == 1 && (V(SA) == 0x60) != (job == KC_CHKIN)) return fail(m, job == KC_CHKIN ? E_NOTINPUT : E_NOTOUTPUT);
-    if (fa == 2) return fail(m, E_NODEV);
+    if (fa == 2 && job == KC_CHKIN) listen_to_rs232(m);
     if (fa > 3) return start(m, job, 0);
     V(job == KC_CHKIN ? DFLTN : DFLTO) = (uint8_t)fa;
     result(m, fa);
@@ -1227,6 +1446,7 @@ enum { USUAL = 96 };
 
 static void tape_on(c64 *m)
 {
+    if (rs232_open(m)) rs232_nmi(m, 0);
     interrupts(m, 0);
     keys_done(m);
     wr(m, 0xD011, rd(m, 0xD011) & 0x6F);            /* the VIC would steal too much time */
@@ -1765,6 +1985,8 @@ static int go_on(c64 *m)
     case KC_TAPECLOSE: return close_on_tape(m);
     case KC_TAPEGET: return get_from_tape(m);
     case KC_TAPEPUT: return put_on_tape(m);
+    case KC_RS232GET: return wait_for_rs232(m);
+    case KC_RS232PUT: return put_on_rs232(m);
     default:                                        /* e.g. a snapshot from the middle of LOAD */
         result(m, E_NODEV);
         carry(m, 1);
@@ -1907,8 +2129,13 @@ static int call(c64 *m, int function)
             result(m, V(NDX) ? key_from_buffer(m) : 0);
             return fine(m);
         }
+        if (V(DFLTN) == 2) {
+            result(m, from_rs232(m));
+            return fine(m);
+        }
         /* fall through */
     case KC_CHRIN:
+        if (V(DFLTN) == 2) return start(m, KC_RS232GET, 0);
         if (V(DFLTN) > 3) {
             if (!V(ST)) return start(m, KC_ACPTR, 0);
             result(m, CR);
@@ -1929,6 +2156,7 @@ static int call(c64 *m, int function)
     case KC_CHROUT:
         if (V(DFLTO) == 3) return call(m, KC_SCREENOUT);
         if (V(DFLTO) == 1) return start(m, KC_TAPEPUT, c->a);
+        if (V(DFLTO) == 2) return start(m, KC_RS232PUT, c->a);
         return V(DFLTO) > 3 ? start(m, KC_CIOUT, c->a) : fine(m);
     case KC_CHKIN: case KC_CHKOUT: return channel(m, c->x, function);
     case KC_CLALL: V(LDTND) = 0; return start(m, KC_CLRCHN, 0);
@@ -1961,7 +2189,10 @@ static int call(c64 *m, int function)
 
     case KC_SETNAM: V(FNLEN) = c->a; V(FNADR) = c->x; V(FNADR + 1) = c->y; return NEXT;
     case KC_SETLFS: V(LA) = c->a; V(FA) = c->x; V(SA) = c->y; return NEXT;
-    case KC_READST: result(m, V(ST)); return NEXT;
+    case KC_READST:
+        result(m, V(FA) == 2 ? V(RSSTAT) : V(ST));
+        if (V(FA) == 2) V(RSSTAT) = 0;
+        return NEXT;
     case KC_SETMSG: V(MSGFLG) = c->a; result(m, V(ST)); return NEXT;
     case KC_ORST: V(ST) |= c->a; result(m, V(ST)); return NEXT;
     case KC_SETTMO: V(TIMOUT) = c->a; return NEXT;

@@ -30,5 +30,5 @@ program does not use that.
   `tests/dos*.txt` for the 1541.
 - With original ROMs in `roms/`: `build/basicdiff tests/basic.txt` and
   `build/basicdiff -r 10` (random lines) compare BASIC, `tests/romdiff.c` the
-  KERNAL, `make tapetest` its tape routines, `build/dosdiff tests/dos.txt` and
+  KERNAL, `make tapetest` its tape routines, `make rs232test` RS-232, `build/dosdiff tests/dos.txt` and
   `build/dosdiff -r 10` the DOS of the 1541, `tools/romsim.py` lists bytes that are equal.
