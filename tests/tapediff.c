@@ -16,6 +16,7 @@
  *   tape            compare the bytes on tape   swap                 the machines swap their tapes
  *   new             empty tapes                 reset                both C64
  *   load FILE       a TAP file for both         damage P N           N pulses with a wrong length from pulse P on
+ *   copy            both get the tape of ours, at its start
  *   speed P J       the tape runs with P percent of its speed, each pulse up to J * 8 cycles off
  */
 #include <pthread.h>
@@ -257,6 +258,15 @@ static void order(char *l)
         datasette t = S[0].tape;
         S[0].tape = S[1].tape;
         S[1].tape = t;
+        return;
+    }
+    if (!strcmp(l, "copy")) {
+        size_t n;
+        const uint8_t *f = datasette_file(&S[1].tape, &n);
+        uint8_t *b = malloc(n);
+        memcpy(b, f, n);
+        for (int i = 0; i < 2; i++) datasette_insert(&S[i].tape, b, n);
+        free(b);
         return;
     }
     job jobs[2];

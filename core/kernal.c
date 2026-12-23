@@ -34,7 +34,7 @@ enum {
     BITCI = 0xA8, RIDATA = 0xAA, RIPRTY = 0xAB, BITTS = 0xB4, RODATA = 0xB6, RIBUF = 0xF7, ROBUF = 0xF9,
     M51CTR = 0x0293, M51CDR = 0x0294, M51AJB = 0x0295, RSSTAT = 0x0297, BITNUM = 0x0298, BAUDOF = 0x0299,
     RIDBE = 0x029B, RIDBS = 0x029C, RODBS = 0x029D, RODBE = 0x029E, ENABL = 0x02A1,
-    PALNTS = 0x02A6, CINV = 0x0314, ICLRCH = 0x0322, ISTOP = 0x0328, ILOAD = 0x0330, ISAVE = 0x0332
+    PALNTS = 0x02A6, IRQTMP = 0x029F, CINV = 0x0314, ICLRCH = 0x0322, ISTOP = 0x0328, ILOAD = 0x0330, ISAVE = 0x0332
 };
 
 enum { CR = 13, QUOTE = 0x22, SPACE = 32, ROWS = 25, COLS = 40, NOKEY = 64, FILES = 10 };
@@ -1703,10 +1703,15 @@ static int byte_taken(c64 *m)
 
 /* A block to STAL up to before EAL. Bytes that were wrong in the first copy are
  * noted at the bottom of the stack (WRONGS: how many). If there are too many or
- * the copy was too short, only the second one counts. */
+ * the copy was too short, only the second one counts.
+ *
+ * The original reads the tape in the interrupt. If the block contains the vector
+ * CINV, the program on the tape has the interrupt from then on, and nobody reads
+ * the rest: many fast loaders start like this. SAL is before EAL then. */
 static int read_block(c64 *m)
 {
     BEGIN(COMMAND)
+    V(IRQTMP + 1) = V(CINV + 1);
     tape_on(m);
     set_timer(m, 0xFFFF);
     rd(m, CIA1 + 13);
@@ -1742,6 +1747,7 @@ static int read_block(c64 *m)
                 V(ST) |= ST_SHORT;
                 break;
             }
+            if (word(m, SAL) == CINV + 1 && !V(COMPARE) && byte_taken(m)) return NEXT;
             if (!V(AGAIN)) {
                 if (byte_taken(m)) continue;
                 if (V(WRONGS) < MARKED) memcpy(&V(0x100 + 2 * V(WRONGS)), &V(SAL), 2);
@@ -1873,7 +1879,12 @@ static int load_from_tape(c64 *m)
     V(COMPARE) = V(VERCK);
     DO(read_block(m));
     if (stop_pressed(m)) return broken_off(m);
-    tape_off(m);
+    if (word(m, SAL) < word(m, EAL)) {              /* the tape runs on, each pulse is an interrupt */
+        wr(m, CIA1 + 13, 0x90);
+        interrupts(m, 1);
+        UNTIL(V(CINV + 1) == V(IRQTMP + 1) || (scan_stop(m), stop_pressed(m)));
+        if (stop_pressed(m)) return broken_off(m);
+    } else tape_off(m);
     loaded(m);
     END;
 }
