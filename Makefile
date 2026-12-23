@@ -68,6 +68,9 @@ $(B)/rs232diff: tests/rs232diff.c $(CORE) $(HDRS) | $(B)
 $(B)/dosdiff: tests/dosdiff.c $(CORE) $(HDRS) | $(B)
 	$(CC) $(CFLAGS) -Icore -o $@ tests/dosdiff.c $(CORE) $(LDLIBS)
 
+$(B)/romdiff: tests/romdiff.c $(CORE) $(HDRS) | $(B)
+	$(CC) $(CFLAGS) -Icore -o $@ tests/romdiff.c $(CORE) $(LDLIBS)
+
 $(B)/basicdiff: tests/basicdiff.c $(CORE) $(HDRS) | $(B)
 	$(CC) $(CFLAGS) -Icore -o $@ tests/basicdiff.c $(CORE) $(LDLIBS)
 

@@ -27,7 +27,7 @@ enum {
     COLOR = 0x0286, GDCOL = 0x0287, HIBASE = 0x0288, XMAX = 0x0289, RPTFLG = 0x028A, KOUNT = 0x028B,
     DELAY = 0x028C, SHFLAG = 0x028D, LSTSHF = 0x028E, KEYLOG = 0x028F, MODE = 0x0291, AUTODN = 0x0292,
     /* tape */
-    PULSE = 0x92, FOUND = 0x96, SHORTS = 0x97, PARITY = 0x9B, HALF = 0x9C, WRONGS = 0x9E, NOTED = 0x9F, LEFT = 0xA5,
+    PULSE = 0x92, FOUND = 0x96, SHORTS = 0x97, PARITY = 0x9B, HALF = 0x9C, WRONGS = 0x9E, NOTED = 0x9F, LEFT = 0xA5, BITS = 0xA5,
     BUFPT = 0xA6, COPY = 0xA7, AGAIN = 0xA8, SEEKING = 0xA9, KEPT = 0xAA, BEGUN = 0xAB, AVERAGE = 0xB0, COUNT = 0xB0,
     COMPARE = 0xB4, SUM = 0xB5, SUMKNOWN = 0xB6, TAPEBYTE = 0xBD, LONGFIRST = 0xBE,
     /* RS-232 */
@@ -545,15 +545,27 @@ static void vectors(c64 *m, int table, int read)
     }
 }
 
+/* Where the memory for BASIC begins and ends (X/Y), and the page of the screen */
+static void set_memory(c64 *m)
+{
+    V(MEMSTR + 1) = 0x08;
+    V(MEMSIZ) = m->cpu.x;
+    V(MEMSIZ + 1) = m->cpu.y;
+    result(m, V(HIBASE) = 0x04);
+}
+
 static void clear_memory(c64 *m)
 {
+    uint8_t old = rd(m, 0x8000);
     memset(&V(2), 0, 0xFE);
     memset(&V(0x200), 0, 0x200);
     set_word(m, TAPEBUF, 0x033C);
-    set_word(m, STAL, 0xA000);
-    set_word(m, MEMSTR, 0x0800);
-    set_word(m, MEMSIZ, 0xA000);
-    V(HIBASE) = 0x04;
+    wr(m, 0x8000, (uint8_t)~old);                   /* a cartridge there does not change */
+    m->cpu.x = 0;
+    m->cpu.y = rd(m, 0x8000) == old ? 0x80 : 0xA0;
+    if (m->cpu.y == 0xA0) wr(m, 0x8000, old);
+    set_word(m, STAL, m->cpu.y << 8);
+    set_memory(m);
 }
 
 /* keyboard interrupt 60 times a second */
@@ -756,6 +768,7 @@ static int send_byte(c64 *m)
         pull(m, CLK);
         let_go(m, DATA);
     }
+    V(BITS) = 0;                                    /* the bits left: loaders look here whether the bus was used */
     V(BSOUR) = 0xFF;
     rd(m, CIA1 + 13);                               /* some programs (GEOS) rely on no interrupt waiting now */
     k->since = m->cycle;
@@ -811,6 +824,7 @@ static int receive_byte(c64 *m)
         k->in = (uint8_t)(k->in >> 1 | (data_free(m) ? 0x80 : 0));
         UNTIL(!clk_free(m));
     }
+    V(BITS) = 0;
     V(SHIFTIN) = k->in;
     pull(m, DATA);
     if (V(ST) & ST_EOF) DO(free_bus(m));
@@ -1332,9 +1346,24 @@ static int load(c64 *m, int verify)
     return start(m, KC_LOADFILE, 0);
 }
 
+/* Calls the STOP routine of a program that has put its own one into the vector.
+ * LOAD and SAVE do it before each byte: some programs show there that something
+ * happens, others move the address (EAL) from there. Its RTS leads back to BUSY. */
+static int own_stop(c64 *m)
+{
+    push(m, (KERNAL_AT_BUSY - 1) >> 8);
+    push(m, (KERNAL_AT_BUSY - 1) & 0xFF);
+    return jump(m, word(m, ISTOP));
+}
+
+#define ASK_STOP(stopped) do { if (word(m, ISTOP) == 0xF6ED) stopped = stop_pressed(m); \
+                               else { *at = __LINE__; return own_stop(m); case __LINE__: \
+                                      stopped = m->cpu.p & CPU_FLAG_Z; } } while (0)
+
 static int load_file(c64 *m)
 {
     kernal_state *k = &m->k;
+    int stopped;
     BEGIN(JOB)
     k->sa = V(SA);
     V(SA) = 0x60;
@@ -1353,7 +1382,8 @@ static int load_file(c64 *m)
     while (!(V(ST) & ST_EOF)) {
         LET_IRQ_IN;
         V(ST) &= (uint8_t)~ST_READ;
-        if (stop_pressed(m)) {
+        ASK_STOP(stopped);
+        if (stopped) {
             DO(untalk(m));
             DO(close_file(m));
             result(m, 0);
@@ -1392,6 +1422,7 @@ static int save(c64 *m)
 
 static int save_file(c64 *m)
 {
+    int stopped;
     BEGIN(JOB)
     DO(send_name(m));
     if (V(ST) & ST_NODEV) return fail(m, E_NODEV);
@@ -1404,7 +1435,8 @@ static int save_file(c64 *m)
     DO(data_out(m, V(SAL + 1)));
     while (word(m, SAL) < word(m, EAL)) {
         LET_IRQ_IN;
-        if (stop_pressed(m)) {
+        ASK_STOP(stopped);
+        if (stopped) {
             DO(unlisten(m));
             DO(close_file(m));
             result(m, 0);
@@ -2034,6 +2066,7 @@ static int call(c64 *m, int function)
     case KC_RESTOR: vectors(m, 0xFD30, 0); return NEXT;
     case KC_VECTOR: vectors(m, c->x | c->y << 8, c->p & CPU_FLAG_C); return NEXT;
     case KC_RAMTAS: clear_memory(m); return NEXT;
+    case KC_MEMORY: set_memory(m); return NEXT;
     case KC_IOINIT: init_io(m); return NEXT;
     case KC_CINT: init_editor(m); return NEXT;
     case KC_TIMER: start_timer(m); return NEXT;
@@ -2082,6 +2115,12 @@ static int call(c64 *m, int function)
     case KC_UDTIM: clock_tick(m); return NEXT;
     case KC_STOPSCAN: scan_stop(m); return NEXT;
     case KC_STOP:                                   /* no RTS behind this one, see rom/kernal.asm */
+        if (V(STKEY) == 0x7F && (m->k.job == KC_LOADFILE || m->k.job == KC_SAVEFILE)) {
+            V(NDX) = 0;                             /* from own_stop(): they end by themselves */
+            result(m, 0);
+            carry(m, 1);
+            return jump(m, KERNAL_AT_RTS);
+        }
         if (V(STKEY) == 0x7F) return start(m, KC_STOP, 0) == JUMP ? JUMP : jump(m, KERNAL_AT_RTS);
         result(m, V(STKEY));
         carry(m, c->a > 0x7F);

@@ -487,6 +487,8 @@ int main(int argc, char **argv)
     }
     int seeds = argc > 1 ? atoi(argv[1]) : 200, len = argc > 2 ? atoi(argv[2]) : 600;
     both("RAMTAS", 0xFF87, 0, 0, 0, 0, "");
+    both("end of RAMTAS", 0xFD8C, 0, 0x34, 0x56, 0, "axy");
+    both("RAMTAS", 0xFF87, 0, 0, 0, 0, "axy");
     both("RESTOR", 0xFF8A, 0, 0, 0, 0, "");
     both("IOINIT", 0xFF84, 0, 0, 0, 0, "");
     both("CINT", 0xFF81, 0, 0, 0, 0, "");

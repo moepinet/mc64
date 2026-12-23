@@ -316,6 +316,9 @@ irq1:   .call CURSOR
 * = $fd50
         .call RAMTAS
         rts
+* = $fd8c                               ; X/Y = end of the memory; cartridges start here,
+        .call MEMORY                    ; because the memory test takes two seconds
+        rts
 * = $fda3
         .call IOINIT
         rts
