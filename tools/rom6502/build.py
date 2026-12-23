@@ -27,7 +27,7 @@ HEAD = '''#include <stdint.h>
 #define BEGIN(level)
 #define END
 #define UNTIL(cond) while (!(cond)) {}
-#define WITHIN(cond, type, n) do { type t = n; while (!(cond) && --t) {} } while (0)      /* about 20 us each */
+#define WITHIN(cond, type, n) do { type t = n; while (!(cond) && --t) {} } while (0)      /* 11 cycles each */
 #define PAUSE(n) pause((n) / 5)
 #define DO(function) function
 #define LET_IRQ_IN
@@ -35,7 +35,7 @@ HEAD = '''#include <stdint.h>
 #define carry(m, on) do { if (on) set_carry(); else clear_carry(); } while (0)
 #define interrupts(m, on) do { if (on) allow_interrupts(); else no_interrupts(); } while (0)
 enum { CPU_FLAG_C = 1, CPU_FLAG_Z = 2, CPU_FLAG_I = 4, CPU_FLAG_D = 8, CPU_FLAG_B = 16, CPU_FLAG_N = 128 };
-typedef struct { uint8_t a, sa, out, in, bit, pos; } kernal_state;
+typedef struct { uint8_t a, sa, out, in, pos; } kernal_state;
 static uint8_t A_, X_, Y_, P_, S_;      /* registers of the program that calls us; the stack pointer */
 #pragma split kernal_state
 #pragma scratch K
@@ -47,7 +47,7 @@ VALUES = {"row_address", "begins_line", "cell", "cell_color", "column", "screen_
           "clk_free", "to_byte", "data_free", "stop_pressed", "find_file", "talkative", "row_address"}
 # entries where port.c or FRAME has something of its own
 OWN = {0xE513: "plot", 0xE510: "KC_LOCATE", 0xE56C: "KC_LOCATE", 0xEDD6: "taken", 0xEEB3: "wait", 0xF5DD: "save", 0xFCE2: "reset", 0xFCEF: "reset2",
-       0xFD50: "ramtas", 0xFE66: "warm", 0xF6E1: "nostop", 0xFE25: "memtop", 0xFE34: "membot", 0xFD02: "cartridge"}
+       0xFD50: "ramtas", 0xFD8C: "memory", 0xFE66: "warm", 0xF6E1: "nostop", 0xFE25: "memtop", 0xFE34: "membot", 0xFD02: "cartridge"}
 IN_FRAME = {"PLOT", "PLOTSET", "CLOCK", "CURSOR", "STOP", "ERROR", "NMI", "FAKE", "INTERRUPT"}
 PORT = ["entry_stop", "entry_error", "entry_nmi", "entry_KC_PLOTSET", "entry_KC_READY"]
 IRQ = ["KC_UDTIM", "cursor", "KC_SCNKEY", "KC_KEYTABLE", "KC_KEYDECODE", "KC_STOPSCAN"]
@@ -55,7 +55,7 @@ SMALL = {"KC_UDTIM", "KC_SCNKEY", "KC_KEYTABLE", "KC_KEYDECODE", "KC_STOPSCAN"} 
 # These change A, X and Y, as the manuals say for the original, and no flag is a result
 LOOSE = set("SCREENINIT CLEAR HOME LOCATE DEVICES SCROLL COLORPTR RESTOR IOINIT TIMER CINT FILENAME SEARCHING LOADING SAVING COPYPTR INCPTR".split())
 FRAME = """* = $e4f0
-        .asc "MOEPC64 6502 ROM"
+        .asc "MOEPC64"
 * = $e50a
         bcs $e513
         jmp entry_KC_PLOTSET
@@ -125,6 +125,19 @@ def source():
             s = s[:a] + s[b:]
     s = re.sub(r"static int start\(c64 \*m, int job, int a\);\n", "", s)
 
+    # RS-232 does not fit
+    s = re.sub(r"/\* -+ RS-232 -+\n.*?(?=static int open_file)", "", s, flags=re.S)
+    s = re.sub(r"static (int|void) rs232_\w+\([^)]*\);\n", "", s)
+    s = re.sub(r"    if \(rs232_open\(m\)\) \{.*?\n    \}\n|    if \(rs232_open\(m\)\) [^\n]*\n", "", s, flags=re.S)
+    s = replace(s, "    return V(FA) == 2 ? open_rs232(m) : start(m, KC_SENDNAME, 0);", "    return V(FA) == 2 ? fail(m, E_NODEV) : start(m, KC_SENDNAME, 0);")
+    s = replace(s, "    if (V(FA) == 2) return close_rs232(m);\n", "")
+    s = re.sub(r"    case KC_RS232\w+: [^\n]*\n", "", s)
+    s = re.sub(r"\n        if \(V\(DFLT[NO]\) == 2\) (\{.*?\n        \}|[^\n]*)", "", s, flags=re.S)
+    s = replace(s, """        result(m, V(FA) == 2 ? V(RSSTAT) : V(ST));
+        if (V(FA) == 2) V(RSSTAT) = 0;
+""", "        result(m, V(ST));\n")
+    s = re.sub(r"/\* Calls the STOP routine of a program.*?(?=static int load_file)", "", s, flags=re.S)
+    s = re.sub(r"ASK_STOP\(stopped\);\s*if \(stopped\)", "if (stop_wanted())", s).replace("    int stopped;\n", "")
     # what only the emulator needs
     s = replace(s, "takes(m, 460000);", "slow();")
     s = re.sub(r"\n *takes\([^;]*;", "", s)
@@ -133,11 +146,15 @@ def source():
     s = re.sub(r"\n    if \(m->disk && [^\n]*\{\n.*?\n    \}", "", s, flags=re.S)
     s = re.sub(r"\n *kernal_state \*k = &m->k;", "", s)
     s = re.sub(r"\n *(m->)?k(\.|->)since = m->cycle;", "", s)
+    s = re.sub(r"    V\(BITS\) = 0;.*\n", "", s)              # here, the bits are counted in this cell
     s = replace(s, "    if (!m->disk) PAUSE(110);", "    PAUSE(110);")
+    # a sent bit: with the other instructions, CLK is low for at least 70 cycles and high for 31
+    s = replace(s, "        PAUSE(70);                                  /* usual times of the bus */\n", "        pause(1);\n")
+    s = replace(s, "        PAUSE(30);\n", '        asm("nop; nop; nop");\n')
     s = re.sub(r"UNTIL\((.*?) \|\| m->cycle - (?:m->)?k(?:\.|->)since > (\d+)\);",
-               lambda x: f"WITHIN({x[1]}, uint{8 if int(x[2]) < 5000 else 16}_t, {int(x[2]) // 20});", s)
+               lambda x: f"WITHIN({x[1]}, uint{8 if int(x[2]) < 5000 else 16}_t, {int(x[2]) // 11 + 1});", s)
     s = re.sub(r"!m->vic\.ntsc", "is_pal()", s)
-    s = replace(s, "WITHIN(!clk_free(m), uint8_t, 12);", "wait_for_clk();", 2)
+    s = replace(s, "WITHIN(!clk_free(m), uint8_t, 23);", "wait_for_clk();", 2)
     # LOAD and SAVE
     s = replace(s, "        if (!V(VERCK)) wr(m, a, k->in);\n        else if (rd(m, a) != k->in) V(ST) |= ST_VERIFY;\n        set_word(m, EAL, a + 1);",
                 "        if (!V(VERCK)) *AT(EAL) = k->in;\n        else if (*AT(EAL) != k->in) V(ST) |= ST_VERIFY;\n        if (!++V(EAL)) V(EAL + 1)++;")
@@ -148,7 +165,7 @@ def source():
     s = replace(s, "case KC_COPYPTR: memcpy(&V(SAL), &V(STAL), 2); return NEXT;", "case KC_COPYPTR: begin_block(m); return NEXT;")
     s = replace(s, "case KC_ATEND: carry(m, word(m, SAL) >= word(m, EAL)); return NEXT;", "case KC_ATEND: carry(m, at_end()); return NEXT;")
     s = replace(s, "case KC_INCPTR: set_word(m, SAL, word(m, SAL) + 1); return NEXT;", "case KC_INCPTR: next_address(m); return NEXT;")
-    s = replace(s, "for (k->bit = 0; k->bit < 8; k->bit++)", "for (k->bit = 8; k->bit; k->bit--)", 2)
+    s = replace(s, "for (k->bit = 0; k->bit < 8; k->bit++)", "for (V(BITS) = 8; V(BITS); V(BITS)--)", 2)
     s = replace(s, "if (!(V(BSOUR) >> k->bit & 1)) pull(m, DATA);", "if (!(V(BSOUR) & 1)) pull(m, DATA);\n        V(BSOUR) >>= 1;")
     s = replace(s, "case KC_MEMTOP: case KC_MEMBOT: case KC_MEMTOPSET: {", "case KC_MEMTOPSET: V(MEMSIZ) = c->x; V(MEMSIZ + 1) = c->y; return NEXT;\n    case KC_MEMTOP: case KC_MEMBOT: {")
     s = replace(s, "(data_free(m) ? 0x80 : 0)", "data_free(m)")
@@ -242,6 +259,8 @@ def make():
     value = lambda e: str(eval(e, {}, known))
     out, first = [], []
     for n, body in cases(t, "go_on")[0].items():
+        if n.startswith("RS232"):
+            continue
         head = f"static void go_{n}(c64 *m{', uint8_t a' if n in WITH_A else ''})"
         body = body.replace("_tape(m)", "_tape()")
         first.append(head + ";")
@@ -301,7 +320,7 @@ def make():
     return whole, {a: direct.get(n[3:]) or "entry_" + n for a, n in entries.items()}, frame
 
 
-ZERO = [0xA5, 0xA7, 0xA8, 0xA9, 0xAA, 0xAB, 0xB4, 0xB5, 0xB6, 0xBD, 0xBE, 0xBF, 0x9B, 0x9C, 0x9E, 0x9F, 0xB0, 0xB1, 0x92, 0x96, 0xF7, 0xF8, 0xF9, 0xFA]
+ZERO = [0xA7, 0xA8, 0xA9, 0xAA, 0xAB, 0xB4, 0xB5, 0xB6, 0xBD, 0xBE, 0xBF, 0x9B, 0x9C, 0x9E, 0x9F, 0xB0, 0xB1, 0x92, 0x96, 0xF7, 0xF8, 0xF9, 0xFA]
 
 
 # the hardware, and what an interrupt changes
@@ -332,7 +351,8 @@ if __name__ == "__main__":
     irq = ["entry_" + n for n in IRQ]
     named = entries
     roots = sorted((set(named.values()) | set(PORT) | {"entry_fake"}) - set(irq))
-    regions = [(0xE500, 0xFFF9)] + ([(0x4000, 0x5FFF)] if "BIG" in os.environ else [])       # BIG: only to look at the code
+    basic = open(REPO + "/build/free/kernal.rom", "rb").read()[:0x4F0]           # its end is in this ROM, too
+    regions = [(0xE000 + len(basic.rstrip(b"\xEA")), 0xE4EF), (0xE4F7, 0xFFF9)] + ([(0x4000, 0x5FFF)] if "BIG" in os.environ else [])       # BIG: only to look at the code
     t = build.Target(roots, ZERO, HIGH, regions, interrupt=irq, volatile=VOLATILE,
                      entries=named, fixed=fixed, raw=registers_matter(text) | {"enter"})
     try:
@@ -349,7 +369,7 @@ if __name__ == "__main__":
     where = {n: linker.where[n] for n in set(re.findall(r"entry_\w+", frame))}
     frame = assemble(frame, where)
     rom = bytearray(b"\x60" * 8192)
-    rom[:0x4F0] = open(REPO + "/build/free/kernal.rom", "rb").read()[:0x4F0]      # the end of BASIC
+    rom[:0x4F0] = basic
     for a, b in linker.memory.items():
         rom[a - 0xE000] = b
     for a in frame.used:

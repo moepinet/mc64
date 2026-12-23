@@ -355,13 +355,14 @@ static void vectors(c64 *m, uint16_t table, uint8_t read)
 
 static void clear_memory(c64 *m)
 {
-    asm("lda #0; tax; a: sta $0200,x; sta $0300,x; inx; bne a; ldx #2; b: sta $00,x; inx; bne b");
+    asm("lda #0; tay; a: sta $0002,y; sta $0200,y; sta $0300,y; iny; bne a");
     V(TAPEBUF) = 0x3C;
     V(TAPEBUF + 1) = 0x03;
-    V(STAL + 1) = V(MEMSIZ + 1) = 0xA0;
-    V(MEMSTR + 1) = 0x08;
-    V(HIBASE) = 0x04;
+    asm("ldy #$A0; lda $8000; inc $8000; cmp $8000; bne a; ldy #$80;"               /* a cartridge at $8000? */
+        "a: dec $8000; sty $C2; ldx #0; jsr entry_memory");
 }
+/* X/Y = end of the memory for BASIC; cartridges call this */
+void entry_memory(void) { asm("stx $0283; sty $0284; lda #8; sta $0282; lda #4; sta $0288"); }
 
 #pragma noinline both_cias
 static void both_cias(uint8_t reg, uint8_t v) { asm("ldx {reg}; lda {v}; sta $DC00,x; sta $DD00,x"); }
@@ -382,10 +383,15 @@ static void init_io(c64 *m)
     start_timer(m);
 }
 
+/* 0 (and Z) = there is one at $8000 */
+static const uint8_t sign[6] = { 0, 0xC3, 0xC2, 0xCD, '8', '0' };
+#pragma noinline entry_cartridge
+uint8_t entry_cartridge(void) { asm("ldx #5; a: lda $8003,x; cmp {sign},x; bne b; dex; bne a; b: txa"); }
+
 void entry_reset(void)
 {
     asm("ldx #$FF; sei; txs; cld");
-    if (cartridge(m)) asm("jmp ($8000)");
+    if (!entry_cartridge()) asm("jmp ($8000)");
     asm("jmp $FCEF");
 }
 
@@ -411,7 +417,7 @@ void entry_nmi(void)
 {
     V(CIA2 + 13) = 0x7F;
     if (V(CIA2 + 13) & 0x80) asm("jmp $FEBC");
-    if (cartridge(m)) asm("jmp ($8002)");
+    if (!entry_cartridge()) asm("jmp ($8002)");
     scan_stop(m);
     if (stop_pressed(m)) asm("jmp $FE66");
     asm("jmp $FEBC");
@@ -451,11 +457,6 @@ static void scan_keys(c64 *m)
     asm("jmp ($028F)");
 }
 
-void entry_cartridge(void)                          /* Z = there is one */
-{
-    enter();
-    result(m, cartridge(m) ^ 1);
-}
 void entry_ramtas(void) { clear_memory(m); }
 void entry_taken(void)
 {
@@ -556,9 +557,9 @@ static void limit_of_memory(uint8_t i)
 void entry_memtop(void) { enter(); limit_of_memory(MEMSIZ - MEMSTR); }
 void entry_membot(void) { enter(); limit_of_memory(0); }
 
-/* CLK low within 0.25 ms? */
+/* CLK low within 0.25 ms? 11 cycles for each round */
 #pragma noinline wait_for_clk
-static void wait_for_clk(void) { WITHIN(!clk_free(m), uint8_t, 12); }
+static void wait_for_clk(void) { WITHIN(!clk_free(m), uint8_t, 23); }
 
 static void turn_around(c64 *m)
 {
@@ -600,6 +601,10 @@ static void tape_off(void)
     V(0xD011) = (V(0xD011) & 0x7F) | 0x10;
     allow_interrupts();
 }
+
+/* LOAD and SAVE before each byte: a program may have its own routine in the vector */
+#pragma noinline stop_wanted
+static uint8_t stop_wanted(void) { asm("jsr $FFE1; php; pla; and #2"); }     /* the Z flag counts */
 
 /* the STOP key ends everything */
 #pragma noinline look_for_stop scan_and_stop
@@ -811,16 +816,14 @@ static void read_block(uint8_t comparing)
 {
     uint8_t wrongs, noted, kept, again = 0, copy, left, found, sum = 0;
     compare = comparing;
+    V(IRQTMP + 1) = V(CINV + 1);
     tape_on();
     set_timer(0xFF, 0xFF);
     speed = USUAL;
     do {
-        do {
-            seek();
-            found = read_byte();
-            copy = tape_byte & FIRSTCOPY;
-            left = (tape_byte & 0x7F) - 1;
-        } while (found || left >= 9);
+        do seek();
+        while (read_byte() || (left = (tape_byte & 0x7F) - 1) >= 9);
+        copy = tape_byte & FIRSTCOPY;
         for (; left; left--) read_byte();
         if (!again) V(ST) = wrongs = 0;
         noted = kept = 0;
@@ -829,6 +832,10 @@ static void read_block(uint8_t comparing)
             if (found == MARK) {
                 V(ST) |= ST_SHORT;
                 break;
+            }
+            if (!((V(SAL + 1) ^ (CINV >> 8)) | (V(SAL) ^ ((CINV + 1) & 0xFF)) | compare | found)) {
+                *AT(SAL) = tape_byte;               /* the high byte of the vector, see core/kernal.c */
+                return;
             }
             if (!again) {
                 if (byte_taken(found) || wrongs > MARKED) continue;
@@ -943,6 +950,15 @@ static void find_header(uint8_t wanted)          /* DATAFILE or 0 for programs *
     }
 }
 
+/* the vector was loaded, see core/kernal.c */
+#pragma noinline tape_runs_on
+static void tape_runs_on(void)
+{
+    V(CIA1 + 13) = 0x90;
+    allow_interrupts();
+    while (V(CINV + 1) != V(IRQTMP + 1)) scan_and_stop();
+}
+
 static void load_from_tape(void)
 {
     need_buffer();
@@ -954,7 +970,7 @@ static void load_from_tape(void)
     }
     say_loading(m);
     read_block(V(VERCK));
-    tape_off();
+    if (at_end()) tape_off(); else tape_runs_on();
     loaded(m);
 }
 
@@ -1034,7 +1050,7 @@ static void get_from_tape(void)
 
 void entry_plot(void) { asm("ldx $D6; ldy $D3"); }
 void stop_key(void) { enter(); stop(m); }
-void entry_stop(void) { asm("cmp #$7F; bne a; jsr stop_key; a: rts"); }
+void entry_stop(void) { asm("cmp #$7F; bne a; ldx {S_}; jsr stop_key; stx {S_}; a: rts"); }     /* perhaps from stop_wanted() */
 void entry_nostop(void) { asm("php; pla; and #$FD; pha; plp"); }
 void entry_save(void) { asm("stx $AE; sty $AF; tax; lda $00,x; sta $C1; lda $01,x; sta $C2; jmp ($0332)"); }
 void entry_wait(void) { asm("txa; ldx #200; a: dex; bne a; tax"); }

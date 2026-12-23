@@ -52,8 +52,8 @@ def compile_c(files, target, defines=(), include=(), startup=None, show=None):
     code = {}
     for n in names:
         code[n] = gen.Gen(FUNCS[n], target).code
-    code.update(runtime.routines(target.helpers))
-    for n, c in runtime.routines(target.helpers).items():
+    code.update(runtime.routines(sorted(target.helpers, reverse=True)))
+    for n, c in runtime.routines(sorted(target.helpers, reverse=True)).items():
         base = n[:-2] if n.endswith("_i") else n
         context = "_i" if n.endswith("_i") else ""
         target.routines[n] = 0, (opt.A | opt.X if base == "CALLF" else 0), [r + context for r in runtime.RESULT[base]]

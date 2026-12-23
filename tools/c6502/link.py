@@ -244,13 +244,18 @@ def outline(code, keep, minimum=4):
             if g > gain:
                 best, gain = (s, spots, tail), g
         if not best:
+            for name, c in code.items():                # a call at the end is a jump, also for the new subroutines
+                if name not in keep:
+                    code[name] = [("jmp", *x[1:]) if x[0] == "jsr" and x[1] == "lab" and x[2] not in keep and y and y[0] == "rts" else x
+                                  for x, y in zip(c, c[1:] + [None])]
+                    code[name] = [x for x, y in zip(code[name], [None] + code[name]) if not (x[0] == "rts" and y and y[0] == "jmp")]
             return made
         s, spots, tail = best
         made += 1
         label = f"SAME{made}"
         while label in code:
             label += "_"
-        for name in {n for n, _, _ in spots}:
+        for name in dict.fromkeys(n for n, _, _ in spots):
             c = code[name]
             for _, i, j in sorted((p for p in spots if p[0] == name), key=lambda p: -p[1]):
                 c = c[:i] + [("jmp" if tail else "jsr", "lab", label, 0)] + c[j:]
@@ -263,6 +268,8 @@ def outline(code, keep, minimum=4):
 
 # ---------- places for functions ----------
 
+ATTEMPTS = [(share, small) for small in (0, 5, 8, 12, 20) for share in (0.6, 0.5, 0.7, 0.4, 0.8, 0.3, 0.9, 2)]
+
 class Linker:
     def __init__(self, code, regions, fixed=None, entries=None):
         """regions: free areas (from, to); fixed: address -> byte that is there already;
@@ -271,6 +278,13 @@ class Linker:
         self.regions, self.fixed, self.entries = regions, dict(fixed or {}), dict(entries or {})
 
     def place(self):
+        try:
+            return self.place_all(False)
+        except Error:
+            return self.place_all(True)
+
+    def place_all(self, heads):
+        """heads: the first instructions of a function may fill the gap behind its entry"""
         used = set(self.fixed)
         reserved = set(used)
         for a in self.entries:
@@ -300,7 +314,15 @@ class Linker:
                     c = c[:-1] + units.pop(next_one(c))
                 out.append((a, c))
             else:
-                out.append((a, [("jmp", "lab", n, 0)]))
+                c, i = units.get(n), 1
+                if heads and c and c[0] == ("label", n):
+                    while c[i][0] not in ("label", ".byte", "bra", "jmp", "rts", "rti") and c[i][0] not in INV and total(c[1:i + 1]) + 3 <= gap(a):
+                        i += 1
+                if i > 1:
+                    out.append((a, c[:i] + [("jmp", "lab", n + ".rest", 0)]))
+                    units[n] = [("label", n + ".rest")] + c[i:]
+                else:
+                    out.append((a, [("jmp", "lab", n, 0)]))
         for a, c in out:
             used |= set(range(a, a + total(c)))
         for n in list(units):                           # who jumps to somebody else at the end: put him there
@@ -311,8 +333,8 @@ class Linker:
                 m = next_one(c)
                 c = c[:-1] + units.pop(m)
             units[n] = c
-        pending, cut = list(units.values()), 0
-        gaps = []
+        pending = list(units.values())
+        free = []
         for lo, hi in self.regions:
             a = lo
             while a <= hi:
@@ -322,10 +344,26 @@ class Linker:
                 b = a
                 while b <= hi and b not in used:
                     b += 1
-                gaps.append([b - a, a])
+                free.append([b - a, a])
                 a = b
+        # in a full memory, the last pieces fit or not depending on where the others are cut: several attempts
+        for attempt in ATTEMPTS:
+            try:
+                more, gaps, cut = self.fill(list(pending), [list(g) for g in free], *attempt)
+                break
+            except Error:
+                if attempt == ATTEMPTS[-1]:
+                    raise
+        self.left = sum(g[0] for g in gaps)
+        self.cuts = cut
+        return out + more
+
+    def fill(self, pending, gaps, share, small):
+        """the functions go into the gaps, those up to "small" bytes first, then the largest;
+        a jump at more than this share of a gap is a good place to cut"""
+        out, cut = [], 0
         while pending:
-            pending.sort(key=total, reverse=True)
+            pending.sort(key=lambda c: (total(c) <= small, total(c)), reverse=True)
             c = pending.pop(0)
             n = total(c)
             fit = [g for g in gaps if g[0] >= n]
@@ -333,13 +371,13 @@ class Linker:
                 g = min(fit)
             else:                                       # cut in two
                 g = max(gaps)
-                if g[0] < 12:
-                    raise Error(f"does not fit: {n + sum(map(total, pending))} bytes for {sum(x[0] for x in gaps)}")
+                if g[0] < 6:
+                    raise Error(f"does not fit: {n + sum(map(total, pending))} bytes for {sum(x[0] for x in gaps)}, gaps {sorted((x[0] for x in gaps if x[0] > 2), reverse=True)}, left {[n] + [total(x) for x in pending]}")
                 i, k, best = 0, 0, None
                 while k + length(c[i]) + 3 <= g[0]:
                     k += length(c[i])
                     i += 1
-                    if c[i - 1][0] in ("jmp", "rts", "bra") and k >= g[0] * 0.6:
+                    if c[i - 1][0] in ("jmp", "rts", "bra") and k >= g[0] * share:
                         best = i
                 if best:
                     head, rest = c[:best], c[best:]
@@ -351,9 +389,7 @@ class Linker:
             out.append((g[1], c))
             g[0] -= n
             g[1] += n
-        self.left = sum(g[0] for g in gaps)
-        self.cuts = cut
-        return out
+        return out, gaps, cut
 
     def link(self):
         for _ in range(60):

@@ -8,6 +8,7 @@ normal ROMs come out:
     python3 tools/rom6502/build.py      # build/rom6502/kernal.rom, kernal6502.asm
     python3 tools/rom6502/mktests.py    # test programs with this KERNAL
     tools/rom6502/test.sh               # comparison with the original in roms/
+                                        # (after dos/build.py also LOAD with both of our ROMs)
     build/tapediff -k build/rom6502/kernal.rom tests/tape-save.txt      # the same for the tape
     python3 tools/rom6502/dos/build.py  # build/rom6502/dos1541.rom, dos1541.asm
     build/dosdiff -m build/rom6502/dos1541.rom tests/dos.txt
@@ -19,9 +20,10 @@ It needs Python with `pycparser`. The program itself does not use the result.
   `port.c`, adds the fixed entry points and writes the ROM
 - `port.c`: what is different on a real processor: registers and stack, waiting,
   the pulses of the tape, and shorter versions of a few functions, as the ROM
-  has room for 6450 bytes
+  has room for 6530 bytes, including the unused end of BASIC below $E4F0
 - `dos/`: the same for the DOS
 
 The compiler knows the entry points (`rom/kernal.asm`) and nothing else about the
 originals. The variables of the KERNAL are in cells that only the tape recorder
-and RS-232 need in the original. RS-232 (device 2) is not there.
+and RS-232 need in the original. RS-232 (device 2) is left out, there is no room
+for it.
