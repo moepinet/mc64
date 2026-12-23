@@ -219,11 +219,21 @@ The core is portable C (C11) without dependencies; the app comes later in Swift/
   ACPTR ($EE13, last byte with EOI) and the turnaround wait in TKSA ($EDD6).
   Works: OPEN/CLOSE, GET#/INPUT# on files and "$", error channel 15 ("73,CBM DOS
   V2.6 1541" after power on, "62,FILE NOT FOUND", "00, OK"; read once), commands
-  I, V, UI/UJ. Not yet: writing via OPEN ("26,WRITE PROTECT ON"), other commands
-  ("31,SYNTAX ERROR"). Drive state lives in `struct d64` (`d64_drive`), so the
+  I, UI/UJ. Everything else goes to the real drive if its ROM is there (next item),
+  otherwise "26,WRITE PROTECT ON" or "31,SYNTAX ERROR". Its state lives in `struct d64` (`d64_drive`), so the
   snapshot layout stays the same. The Last Ninja (4 disks): the loader reads the
   error channel after a failed LOAD, then the game asks "INSERT NINJA SIDE 2";
   with disk B inserted and fire pressed, level 2 loads and runs.
+- The fast drive hands over to the real 1541 by itself when a program needs it: own code
+  in the drive (M-E, U3-U8, B-E), blocks ("#", U1/U2, B-x), writing or relative files,
+  N, S, R, C, V. `c64_attach_spare`: the real one is switched on beside the image with
+  the same disk, reads ID and BAM (about 2 s of its time) and stops; M-W and M-R go to its memory
+  over a bus of its own (`drive1541_listen`, `drive1541_talk`), so games that only write
+  a few bytes there stay fast. With the first order that needs it, it opens the files
+  that are open, reads as far as the C64 has read, gets the order and is on the C64's bus
+  from then on until the next restart (`take_over` in `core/c64.c`). A snapshot between
+  M-W and M-E has the drive, too. Programs that talk to the drive only with bus routines
+  of their own are not noticed: switch it on in the menu for them.
 - Real 1541 (optional, switch "Real 1541 floppy (original speed)" in the menu, CLI `-1`): its own 6502 at
   1 MHz, 2 KB RAM, the DOS ROM (16 KB, from the user like the C64 ROMs, never in the
   repo), VIA 6522 ×2 (`core/via6522.[ch]`: timers N+2, interrupts, latching, CA2/CB2

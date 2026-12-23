@@ -7,7 +7,8 @@
  *   -r  directory with basic, kernal, chargen (default: roms)
  *   -d  disk in drive 8 (LOAD/SAVE; the file itself stays unchanged)
  *   -1  real 1541 instead of the fast image traps (DOS ROM from romdir,
- *       e.g. 1541.rom or dos1541); loads at the original speed
+ *       e.g. 1541.rom or dos1541); loads at the original speed. With the ROM it
+ *       also takes over by itself when a program needs it
  *   -T  tape in the datasette (.t64): LOAD on device 1, e.g. -t 'LOAD\nRUN\n'
  *   -S  play a SID music file (.sid), -n song number (default: start song);
  *       with -s seconds and -w save as WAV
@@ -356,7 +357,10 @@ static int insert_disk_file(const char *path)
         return -1;
     }
     if (machine.drive) drive1541_insert(machine.drive, &disk);
-    else c64_attach_disk(&machine, &disk);
+    else {
+        c64_attach_disk(&machine, &disk);
+        if (machine.spare) drive1541_insert(machine.spare, &disk);
+    }
     return 0;
 }
 
@@ -469,16 +473,18 @@ int main(int argc, char **argv)
         fprintf(stderr, "ROMs: %s\n", err);
         return 1;
     }
-    if (real_drive) {
+    if (real_drive || diskpath) {               /* without -1 it only waits until something needs it */
         static drive1541 drive;
         static uint8_t rom[16384];
         drive1541_init(&drive);
-        if (drive1541_find_rom(romdir, rom) != 0) {
+        int found = drive1541_find_rom(romdir, rom) == 0;
+        if (!found && real_drive) {
             fprintf(stderr, "-1: no 1541 DOS ROM in %s (e.g. 1541.rom, 16 KB)\n", romdir);
             return 1;
         }
-        drive1541_load_rom(&drive, rom, sizeof rom);
-        c64_attach_drive(&machine, &drive);
+        if (found) drive1541_load_rom(&drive, rom, sizeof rom);
+        if (real_drive) c64_attach_drive(&machine, &drive);
+        else if (found) c64_attach_spare(&machine, &drive);
     }
     c64_reset(&machine);
     if (diskpath && insert_disk_file(diskpath) != 0) return 1;

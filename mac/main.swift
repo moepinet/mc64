@@ -552,7 +552,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         updateTitle()
     }
 
-    /// Window title: the real 1541 with its LED
+    /// Window title: the real 1541 with its LED. It may have taken over by itself because
+    /// a program needs it; that lasts until the next restart and is not saved
     func updateTitle() {
         guard let window = window else { return }
         let st = c64host_drive_status(host)

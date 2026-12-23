@@ -142,6 +142,7 @@ final class Emulator: ObservableObject {
         loadROMs()
         timer = Timer.scheduledTimer(withTimeInterval: 0.5, repeats: true) { [weak self] _ in
             self?.writeBackDisk()
+            self?.syncDrive()
         }
         let nc = NotificationCenter.default
         observers.append(nc.addObserver(forName: UIResponder.keyboardWillChangeFrameNotification,
@@ -155,6 +156,17 @@ final class Emulator: ObservableObject {
                                         object: nil, queue: .main) { [weak self] _ in
             self?.keyboardHeight = 0
         })
+    }
+
+    /// The real 1541 takes over when a program needs it, and leaves again with a restart.
+    /// That does not change the saved setting
+    func syncDrive(tell: Bool = true) {
+        let on = c64host_true_drive(host) != 0
+        guard on != trueDrive else { return }
+        settingDrive = true
+        trueDrive = on
+        settingDrive = false
+        if on && tell { flash("This program needs the real 1541 floppy") }
     }
 
     // ---------- Messages ----------
@@ -555,9 +567,7 @@ final class Emulator: ObservableObject {
             c64host_snapshot_load(host, raw.bindMemory(to: UInt8.self).baseAddress, raw.count)
         }
         if rc == 0 {
-            settingDrive = true                 // a snapshot may switch the real 1541 on
-            trueDrive = c64host_true_drive(host) != 0
-            settingDrive = false
+            syncDrive(tell: false)              // a snapshot may switch the real 1541 on
             flash(note.map { "Save game loaded (\($0))" } ?? "Save game loaded")
         } else {
             alert("Save Game Doesn't Fit", "It comes from a different version of the emulator.")

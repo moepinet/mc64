@@ -165,6 +165,139 @@ static void real_dos(void)
     c64host_destroy(h);
 }
 
+/* ---------- the fast drive hands over to the real one ---------- */
+
+static c64host *host_with(const d64 *disk)
+{
+    c64host *h = c64host_create();
+    char err[256];
+    if (c64host_load_roms(h, "roms", err, sizeof err) != 0 || c64host_load_drive_rom(h, "roms") != 0) {
+        c64host_destroy(h);
+        return NULL;
+    }
+    c64host_insert_disk(h, disk->data, disk->size, 0);
+    host_run(h, 3.0);
+    return h;
+}
+
+/* what is in the files, one after the other */
+static uint32_t files_crc(c64host *h)
+{
+    size_t len = 0;
+    uint8_t *img = c64host_take_dirty_disk(h, &len);
+    static const char *const names[] = { "DATA", "COPY", "NEW", "RELATIVE", "OTHER" };
+    uint32_t crc = 0;
+    d64 d = { 0 };
+    if (img && d64_open(&d, img, len) == 0)
+        for (int i = 0; i < 5; i++) {
+            d64_entry e;
+            size_t n = 0;
+            if (d64_find(&d, (const uint8_t *)names[i], (int)strlen(names[i]), &e) != 0) continue;
+            uint8_t *f = d64_read_file(&d, &e, &n);
+            if (f) crc = crc * 31 + c64_crc32(f, n) + e.type;
+            free(f);
+        }
+    d64_free(&d);
+    free(img);
+    return crc;
+}
+
+/* The same programs with the real drive from the start and with the fast one, which
+ * has to hand over: same screen, same files. */
+static void take_over(void)
+{
+    static const struct { const char *what, *text, *want; } programs[] = {
+        { "a file is written while another one is read",
+          "10 open2,8,2,\"data,s,r\":fori=1to300:get#2,a$:s=s+asc(a$+chr$(0)):next\r"
+          "20 open3,8,3,\"copy,s,w\":fori=1to200:get#2,a$:print#3,a$;\r"
+          "25 s=s+asc(a$+chr$(0)):next:close3:get#2,a$:printasc(a$+chr$(0));s\r"
+          "30 close2:open15,8,15:input#15,a,b$:printa;b$:close15\rrun\r", "\n 0 OK" },
+        { "a program in the drive's memory",
+          "10 a$=\"m-w\"+chr$(0)+chr$(3)+chr$(6)+chr$(169)+chr$(77)+chr$(141)\r"
+          "15 open15,8,15:print#15,a$+chr$(0)+chr$(4)+chr$(96)\r"
+          "20 print#15,\"m-e\"chr$(0)chr$(3):print#15,\"m-r\"chr$(0)chr$(4)\r"
+          "30 get#15,a$:printasc(a$+chr$(0)):close15\rrun\r", "\n 77" },
+        { "blocks",
+          "10 open15,8,15:open2,8,2,\"#\":print#15,\"u1 2 0 18 0\":print#15,\"b-p 2 144\"\r"
+          "20 fori=1to8:get#2,a$:printa$;:next:close2:close15\rrun\r", "\nTAKEOVER" },
+        { "a relative file",
+          "10 open2,8,2,\"relative,l,\"+chr$(20):print#2,\"first\":print#2,\"second\":close2\r"
+          "20 open2,8,2,\"relative\":input#2,a$,b$:printa$;b$:close2\rrun\r", "\nFIRST" },
+        { "rename and scratch",
+          "10 open15,8,15,\"r:other=copy\":input#15,a,b$:printa;b$\r"
+          "20 print#15,\"s:rel*\":input#15,a,b$,c:printa;b$;c:close15\rrun\r", "\n 1 FILES SCRATCHED 1" },
+    };
+    d64 disk = { 0 };
+    uint8_t data[700];
+    for (int i = 0; i < 700; i++) data[i] = (uint8_t)(i * 7 + (i >> 8));
+    d64_format(&disk, "TAKEOVER", "TO");
+    d64_save(&disk, (const uint8_t *)"DATA", 4, data, sizeof data);
+    d64_sector(&disk, 18, 1)[2] = 0x80 | D64_SEQ;
+    c64host *real = host_with(&disk), *h = host_with(&disk);
+    if (!real || !h) {
+        printf("(no C64 or 1541 ROMs in roms/: skipped)\n");
+        return;
+    }
+    c64host_set_true_drive(real, 1);
+    char want[sizeof screen];
+    for (size_t i = 0; i < sizeof programs / sizeof programs[0]; i++) {
+        c64host_reset(real);
+        c64host_reset(h);
+        host_run(real, 3.0);
+        host_run(h, 3.0);
+        int fast = !c64host_true_drive(h) && c64host_true_drive(real);
+        memcpy(want, type_wait(real, programs[i].text, 90), sizeof want);
+        const char *got = type_wait(h, programs[i].text, 90);
+        int ok = fast && c64host_true_drive(h) && !strcmp(want, got) && strstr(got, programs[i].want) && files_crc(h) == files_crc(real);
+        check(ok, programs[i].what);
+        if (!ok) printf("fast before %d, real now %d, expected:\n%s\ngot:\n%s\n", fast, c64host_true_drive(h), want, got);
+    }
+    c64host_destroy(real);
+
+    /* what the fast drive has saved is there, too */
+    c64host_reset(h);
+    host_run(h, 3.0);
+    type_wait(h, "new\r10 rem\rsave\"new\",8\rnew\r", 20);
+    int fast = !c64host_true_drive(h);
+    const char *sc = type_wait(h, "10 open2,8,2,\"new,p,r\":get#2,a$:open3,8,3,\"#\":get#2,b$\r"
+                                  "20 printasc(a$);asc(b$):close3:close2\rrun\r", 60);
+    check(fast && c64host_true_drive(h) && strstr(sc, "\n 1  8"), "after SAVE with the fast drive");
+
+    /* memory orders alone stay with the fast one; a snapshot between M-W and M-E */
+    c64host_reset(h);
+    host_run(h, 3.0);
+    sc = type_wait(h, "new\r10 a$=\"m-w\"+chr$(0)+chr$(3)+chr$(6)+chr$(169)+chr$(78)+chr$(141)\r"
+                      "15 open15,8,15:print#15,a$+chr$(0)+chr$(4)+chr$(96)\r"
+                      "20 print#15,\"m-r\"chr$(1)chr$(3)chr$(3)\r"
+                      "30 get#15,a$,b$,c$:printasc(a$);asc(b$);len(c$):close15\rrun\r", 20);
+    check(!c64host_true_drive(h) && strstr(sc, "\n 78  141  0"), "M-W and M-R do not need it");
+    size_t len = 0;
+    uint8_t *snap = c64host_snapshot_save(h, &len);
+    c64host_reset(h);
+    host_run(h, 1.0);
+    check(c64host_snapshot_check(h, snap, len, NULL) == 0 && c64host_snapshot_load(h, snap, len) == 0, "snapshot after M-W");
+    sc = type_wait(h, "new\r10 open15,8,15:print#15,\"m-e\"chr$(0)chr$(3):print#15,\"m-r\"chr$(0)chr$(4)\r"
+                      "20 get#15,a$:printasc(a$+chr$(0)):close15\rrun\r", 60);
+    check(c64host_true_drive(h) && strstr(sc, "\n 78"), "M-E goes on after it");
+    free(snap);
+
+    /* another disk */
+    c64host_reset(h);
+    host_run(h, 3.0);
+    c64host_new_disk(h, "second");
+    host_run(h, 0.5);
+    sc = type_wait(h, "new\r10 open15,8,15:open2,8,2,\"#\":print#15,\"u1 2 0 18 0\":print#15,\"b-p 2 144\"\r"
+                      "20 fori=1to6:get#2,a$:printa$;:next:close2:close15\rrun\r", 60);
+    check(strstr(sc, "\nSECOND") != NULL, "after another disk was inserted");
+    c64host_reset(h);
+    check(!c64host_true_drive(h), "a restart brings the fast drive back");
+    c64host_set_true_drive(h, 1);
+    c64host_reset(h);
+    check(c64host_true_drive(h), "but not if the real one was chosen");
+    c64host_destroy(h);
+    d64_free(&disk);
+}
+
 int main(void)
 {
     d64 img = { 0 };
@@ -303,6 +436,8 @@ int main(void)
     c64host_destroy(h);
 
     real_dos();
+    printf("the real 1541 takes over:\n");
+    take_over();
 
     drive1541_eject(d);
     free(d);

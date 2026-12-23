@@ -45,8 +45,11 @@ int c64host_load_roms(c64host *h, const char *dir, char *err, size_t errlen);
  * dos1541, the two chips 325302-01 + 901229-06, or any 16 KB 1541 DOS).
  * 0 = found. Then the drive can replace the fast image traps: it loads at
  * the original speed, and games' own fast loaders work. The disk stays
- * inserted when switching. drive_status: bit 0 LED, bit 1 motor, bits 8+
- * track (0 when the real drive is off). */
+ * inserted when switching. While it is off, it takes over by itself as soon as a
+ * program needs it (own code for the drive, blocks, writing files; see
+ * c64_attach_spare), until the next restart: true_drive says what is in use now.
+ * A snapshot switches in the same way. drive_status: bit 0 LED, bit 1 motor,
+ * bits 8+ track (0 when the real drive is off). */
 int c64host_load_drive_rom(c64host *h, const char *dir);
 int c64host_set_true_drive(c64host *h, int on);     /* -1 = no ROM */
 int c64host_true_drive(c64host *h);

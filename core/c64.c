@@ -213,6 +213,7 @@ void c64_reset(c64 *m)
     m->cycle = 0;
     cpu_init(&m->cpu, bus_read, bus_write, m);
     if (m->drive) drive1541_reset(m->drive);
+    c64_attach_spare(m, m->spare);
 }
 
 /* Reset button (RESET line): CPU, CIAs and SID start again, the RAM keeps
@@ -229,6 +230,7 @@ void c64_reset_button(c64 *m)
     port_update(m);
     cpu_reset(&m->cpu);
     if (m->drive) drive1541_reset(m->drive);
+    c64_attach_spare(m, m->spare);
 }
 
 /* ---------- Real 1541 on the serial bus ---------- */
@@ -254,6 +256,56 @@ static void drive_cycle(c64 *m)
         d->clock_frac -= C64_PAL_HZ;
         drive1541_tick(d);
     }
+}
+
+/* ---------- Real 1541 beside the image ----------
+ *
+ * It runs only after it was switched on or got another disk: until then it needs
+ * about 2 s, like after LOAD in a real one. When an order comes before that, the rest
+ * is made up for at once. */
+
+enum { SPARE_START = 1200000, SPARE_DISK = 300000, SPARE_READ = 1000000 };
+
+void c64_attach_spare(c64 *m, struct drive1541 *d)
+{
+    m->spare = d;
+    m->spare_wait = d ? SPARE_START : 0;
+    m->spare_new = d != NULL;
+    m->spare_stale = m->spare_loaded = 0;
+    if (d) {
+        drive1541_reset(d);
+        d->c64_atn = d->c64_clk = d->c64_data = 0;
+    }
+}
+
+void c64_spare_disk(c64 *m)
+{
+    if (!m->spare) return;
+    if (!m->spare_new) m->spare_wait = 0;
+    if (m->spare_wait < SPARE_DISK) m->spare_wait = SPARE_DISK;
+    m->spare_new = 1;
+    m->spare_stale = 0;
+}
+
+static void spare_cycle(c64 *m)
+{
+    drive1541_tick(m->spare);
+    if (--m->spare_wait || !m->spare_new) return;
+    m->spare_new = 0;
+    drive1541_listen(m->spare, 0x6F, (const uint8_t *)"I0", 2, 0);
+    m->spare_wait = SPARE_READ;
+}
+
+/* it has read the disk and waits for orders */
+static void spare_ready(c64 *m)
+{
+    if (m->spare_stale) {
+        drive1541_insert(m->spare, m->disk);
+        c64_spare_disk(m);
+    }
+    while (m->spare_new) spare_cycle(m);
+    m->spare_wait = 0;
+    drive1541_listen(m->spare, 0, NULL, 0, 0);
 }
 
 /* ---------- Drive 8: LOAD and SAVE via the KERNAL ---------- */
@@ -331,6 +383,7 @@ static void trap_save(c64 *m)
         for (size_t i = 0; i < n; i++) buf[2 + i] = c64_peek(m, (uint16_t)(start + i));
         int rc = d64_save(m->disk, name, len, buf, n + 2);
         m->disk_result = rc == 0 ? 1 : rc;
+        m->spare_stale = 1;
         if (rc == 0) drive_status(m->disk, 0, " OK");
         else if (rc == -1) drive_status(m->disk, 72, "DISK FULL");
         else drive_status(m->disk, 33, "SYNTAX ERROR");
@@ -348,8 +401,9 @@ static void trap_save(c64 *m)
  * C64 sends passes through ISOUR ($ED40; under ATN: LISTEN, TALK, secondary
  * address, UNLISTEN, UNTALK), every byte it receives through ACPTR
  * ($EE13). There the drive answers straight from the image, without the
- * handshake on the lines. Reading works; files cannot be written this way
- * (the error channel then says 26,WRITE PROTECT ON). */
+ * handshake on the lines. Reading works. For everything else the real drive takes
+ * over if there is one (c64_attach_spare), otherwise the error channel says
+ * 26,WRITE PROTECT ON or 31,SYNTAX ERROR. */
 
 /* back to the caller of a KERNAL routine, like CLI, RTS */
 static void kernal_return(c64 *m)
@@ -359,6 +413,7 @@ static void kernal_return(c64 *m)
     m->cpu.s = (uint8_t)(m->cpu.s + 2);
     m->cpu.pc = (uint16_t)((lo | hi << 8) + 1);
     m->cpu.p &= (uint8_t)~CPU_FLAG_I;
+    cia_read(&m->cia1, 13);                     /* its timeout does this, too; GEOS relies on it */
 }
 
 static void channel_set(d64_channel *c, uint8_t *buf, size_t len)
@@ -395,6 +450,15 @@ static void drive_command(d64 *d, const uint8_t *in, int len)
     else drive_status(d, 31, "SYNTAX ERROR");
 }
 
+/* does this OPEN write a file? */
+static int opens_to_write(int sa, const uint8_t *in, int len)
+{
+    if (sa == 1 || in[0] == '@') return 1;
+    for (int i = 0; i + 1 < len; i++)
+        if (in[i] == ',' && (in[i + 1] == 'W' || in[i + 1] == 'A')) return 1;
+    return 0;
+}
+
 /* OPEN sa,8,sa,"name": "0:NAME,P,R" -> NAME; "$" = directory */
 static void drive_open(d64 *d, int sa, const uint8_t *in, int len)
 {
@@ -405,10 +469,7 @@ static void drive_open(d64 *d, int sa, const uint8_t *in, int len)
         if (in[i] == ':') colon = i;
     int start = colon + 1, end = start;
     while (end < len && in[end] != ',') end++;
-    int write = sa == 1;
-    for (int i = end; i < len; i++)
-        if (in[i] == ',' && i + 1 < len && (in[i + 1] == 'W' || in[i + 1] == 'A')) write = 1;
-    if (len > 0 && (in[0] == '@' || write)) {
+    if (len > 0 && opens_to_write(sa, in, len)) {
         drive_status(d, 26, "WRITE PROTECT ON");
         return;
     }
@@ -428,14 +489,100 @@ static void drive_open(d64 *d, int sa, const uint8_t *in, int len)
         return;
     }
     channel_set(c, data, n);
+    memcpy(c->name, in, (size_t)len);
+    c->namelen = len;
     drive_status(d, 0, " OK");
 }
 
-/* end of a LISTEN: carry out what the C64 has sent */
-static void drive_unlisten(d64 *d)
+/* What an order that the C64 has sent needs: nothing but the image, the real drive's
+ * memory, or the real drive itself. */
+enum { IMAGE_ONLY, MEMORY_WRITE, MEMORY_READ, REAL_DRIVE };
+
+static int needs(const d64 *d, const d64_drive *v)
 {
+    const uint8_t *in = v->in;
+    int len = v->inlen;
+    if (len == 0) return IMAGE_ONLY;
+    if (v->sa == 15) {
+        switch (in[0]) {
+        case 'M':
+            if (len < 5 || in[1] != '-') return IMAGE_ONLY;
+            return in[2] == 'W' ? MEMORY_WRITE : in[2] == 'R' ? MEMORY_READ : in[2] == 'E' ? REAL_DRIVE : IMAGE_ONLY;
+        case 'U':
+            return len > 1 && (in[1] & 15) >= 1 && (in[1] & 15) <= 8 ? REAL_DRIVE : IMAGE_ONLY;
+        case 'B': case 'C': case 'N': case 'P': case 'R': case 'S': case 'V':
+            return REAL_DRIVE;
+        }
+        return IMAGE_ONLY;
+    }
+    if (!v->opening) return IMAGE_ONLY;
+    if (in[0] == '#' || opens_to_write(v->sa, in, len)) return REAL_DRIVE;
+    for (int i = 0; i + 1 < len; i++) if (in[i] == ',' && in[i + 1] == 'L') return REAL_DRIVE;
+    int start = 0, end;
+    for (end = 0; end < len && in[end] != ','; end++) if (in[end] == ':') start = end + 1;
+    d64_entry e;
+    return in[0] != '$' && end > start && d64_find(d, in + start, end - start, &e) == 0 && (e.type & 7) == D64_REL
+        ? REAL_DRIVE : IMAGE_ONLY;
+}
+
+/* M-R: the bytes come from channel 15 */
+static void read_memory(c64 *m)
+{
+    d64_drive *v = &m->disk->drive;
+    int a = v->in[3] | v->in[4] << 8, n = v->inlen > 5 ? v->in[5] : 1;
+    uint8_t *buf = malloc((size_t)n + 1);
+    if (!buf) return;
+    for (int i = 0; i < n; i++) buf[i] = m->spare->cpu.read(m->spare, (uint16_t)(a + i));
+    buf[n] = 0x0D;
+    channel_set(&v->ch[15], buf, (size_t)n + 1);
+}
+
+/* The real drive takes the image's place on the bus. It opens the files that are open
+ * and reads as far as the C64 has read, then it gets the order. The C64 has just sent
+ * UNLISTEN, so ATN and CLK are low. */
+static void take_over(c64 *m)
+{
+    uint8_t skipped[256];
+    drive1541 *s = m->spare;
+    d64_drive *v = &m->disk->drive;
+    for (int c = 0; c < 15; c++) {
+        d64_channel *f = &v->ch[c];
+        if (f->buf && !(v->opening && c == v->sa)) {
+            drive1541_listen(s, 0xF0 | c, f->name, f->namelen, 0);
+            for (size_t left = f->pos, n; left; left -= n) {
+                n = left < sizeof skipped ? left : sizeof skipped;
+                if (drive1541_talk(s, c, skipped, n) < n) break;
+            }
+        }
+        channel_set(f, NULL, 0);
+    }
+    channel_set(&v->ch[15], NULL, 0);
+    drive1541_listen(s, (v->opening ? 0xF0 : 0x60) | v->sa, v->in, v->inlen, 1);
+    v->opening = v->inlen = v->listening = v->talking = 0;
+    v->status[0] = 0;
+    s->clock_frac = 0;
+    m->drive = s;
+    m->disk = NULL;
+    m->spare = NULL;
+}
+
+/* end of a LISTEN: carry out what the C64 has sent */
+static void drive_unlisten(c64 *m)
+{
+    d64 *d = m->disk;
     d64_drive *v = &d->drive;
-    if (v->sa == 15) drive_command(d, v->in, v->inlen);
+    int what = m->spare ? needs(d, v) : IMAGE_ONLY;
+    if (what != IMAGE_ONLY) spare_ready(m);
+    if (what == REAL_DRIVE) {
+        take_over(m);
+        return;
+    }
+    if (what == MEMORY_WRITE) {
+        drive1541_listen(m->spare, 0x6F, v->in, v->inlen, 0);
+        m->spare_loaded = 1;
+        drive_status(d, 0, " OK");
+    } else if (what == MEMORY_READ) read_memory(m);
+    else if (v->sa == 15) drive_command(d, v->in, v->inlen);
     else if (v->opening) drive_open(d, v->sa, v->in, v->inlen);
     v->opening = 0;
     v->inlen = 0;
@@ -458,7 +605,7 @@ static int drive_isour(c64 *m)
     case 0x20:                                  /* LISTEN / UNLISTEN */
         if (b == 0x3F) {
             if (!v->listening) return 0;
-            drive_unlisten(d);
+            drive_unlisten(m);
             return 1;
         }
         if ((b & 0x1F) != 8) return 0;
@@ -776,12 +923,14 @@ int c64_snapshot_load(c64 *m, const uint8_t *in, size_t len)
     memcpy(s->chargen, m->chargen, sizeof s->chargen);
     s->disk = m->disk;
     s->drive = m->drive;
+    s->spare = m->spare;
     memcpy(m, s, sizeof *m);
     free(s);
     m->cpu.read = bus_read; m->cpu.write = bus_write; m->cpu.ctx = m;
     m->vic.mem = vic_mem; m->vic.ctx = m; m->vic.color_ram = m->color;
     m->cia1.port_in = cia1_port; m->cia1.ctx = m;
     m->cia2.port_in = cia2_port; m->cia2.ctx = m;
+    c64_attach_spare(m, m->spare);              /* what was in it belongs to another program */
     return 0;
 }
 
@@ -804,6 +953,7 @@ void c64_tick(c64 *m)
         cia_tod_pulse(&m->cia2);
     }
     if (m->drive) drive_cycle(m);
+    else if (m->spare_wait && m->disk) spare_cycle(m);
     cpu_set_irq(&m->cpu, C64_IRQ_CIA1, m->cia1.irq);
     cpu_set_irq(&m->cpu, C64_IRQ_VIC, m->vic.irq);
     cpu_set_nmi(&m->cpu, C64_NMI_CIA2, m->cia2.irq);
