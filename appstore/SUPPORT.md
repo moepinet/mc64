@@ -37,7 +37,20 @@ Tap “Choose ROM Files …” and pick your own. The names don't matter.
   there to get them back while you need them. “Hide Key Bar” in the menu turns this off. On the
   iPhone Duo and the iPad there is always space for the keys.
 - Game controllers and Bluetooth keyboards work as soon as they are connected.
-- A tap on the picture shows or hides the keyboard.
+- A tap on the picture shows or hides the keyboard, unless a mouse is plugged in.
+
+## Mouse
+
+- GEOS works with taps right away: tap to click, tap twice to open, drag to move the
+  pointer, hold to press the button (then drag to move things). A tap on or next to the
+  pointer clicks exactly where the pointer is.
+- Other programs that support the 1351 mouse: choose “Mouse in Port 1” or “Port 2” in the menu.
+  Dragging on the picture moves the mouse, a tap is the left button, two fingers are the
+  right one.
+- “Automatic (GEOS)” plugs the mouse in only while GEOS is running. The keyboard is then
+  on the key with the keyboard symbol.
+- On a Mac, the pointer of GEOS follows yours. In other programs, click into the picture
+  to use the mouse and press ⌘ to get it back.
 
 ## Free trial and full version
 

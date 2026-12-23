@@ -2,9 +2,9 @@ CC       = clang
 CFLAGS  ?= -std=c11 -O2 -Wall -Wextra -pedantic
 B        = build
 CORE     = core/cpu6510.c core/cia6526.c core/vic6569.c core/sid6581.c core/c64.c core/c64keys.c \
-           core/c64host.c core/d64.c core/psid.c core/t64.c core/via6522.c core/gcr.c core/drive1541.c core/demo_rom.c core/dither.c
+           core/c64host.c core/d64.c core/psid.c core/t64.c core/via6522.c core/gcr.c core/drive1541.c core/geos.c core/demo_rom.c core/dither.c
 HDRS     = core/cpu6510.h core/cia6526.h core/vic6569.h core/sid6581.h core/c64.h core/c64keys.h \
-           core/c64host.h core/d64.h core/psid.h core/t64.h core/via6522.h core/gcr.h core/drive1541.h core/demo_rom.h core/dither.h
+           core/c64host.h core/d64.h core/psid.h core/t64.h core/via6522.h core/gcr.h core/drive1541.h core/geos.h core/demo_rom.h core/dither.h
 LDLIBS   = -lm -lpthread
 
 all: $(B)/c64cli $(B)/test_timing $(B)/test_dormann $(B)/test_cia $(B)/test_vic $(B)/test_sid \
@@ -62,7 +62,7 @@ MACOBJ   = $(B)/mac-obj
 MACAPP   = $(B)/moepC64.app
 SWIFTSRC = mac/main.swift mac/C64View.swift shared/Audio.swift shared/Joystick.swift \
            shared/Frame.swift shared/KeyMap.swift shared/SidTune.swift shared/ScreenRenderer.swift \
-           shared/SaveGames.swift shared/VideoStandard.swift mac/JoystickKeys.swift
+           shared/SaveGames.swift shared/VideoStandard.swift shared/Mouse.swift mac/JoystickKeys.swift
 # one icon for the Mac and the iPhone (Icon Composer format, keeps its colors in dark mode)
 ICON     = ios/mC64/AppIcon.icon
 XCENV    = DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer

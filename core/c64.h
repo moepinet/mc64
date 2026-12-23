@@ -86,6 +86,10 @@ typedef struct c64 {
     uint8_t spare_new;         /* which is to read the disk's ID and BAM */
     uint8_t spare_stale;       /* the image has changed since the spare drive got it */
     uint8_t spare_loaded;      /* programs have put something into its memory */
+    uint8_t stick[2];          /* joysticks without the mouse buttons */
+    uint8_t mouse_port;        /* mouse in control port 1 or 2, 0 = none */
+    uint8_t mouse_x, mouse_y, mouse_buttons;
+    uint8_t pot[2];            /* POTX, POTY as measured last */
 } c64;
 
 void c64_init(c64 *m);
@@ -122,6 +126,14 @@ void c64_run(c64 *m, uint64_t cycles);
 void c64_key(c64 *m, int key, int down);
 void c64_restore(c64 *m, int down);
 void c64_joystick(c64 *m, int port, uint8_t bits);
+
+/* Mouse (Commodore 1351) in control port 1 or 2, 0 = pulled out. It puts the lowest
+ * 6 bits of its position on the port's paddle lines (x grows to the right, y
+ * upwards), where the SID measures them every 512 cycles ($D419/$D41A, bits 1-6)
+ * if CIA 1 has selected the port (PA6 = 1, PA7 = 2). Its left button is the
+ * joystick's fire, the right one is up. */
+enum { C64_MOUSE_LEFT = 1, C64_MOUSE_RIGHT = 2 };
+void c64_mouse(c64 *m, int port, int x, int y, int buttons);
 
 /* Loads a .prg (2-byte load address + data) directly into RAM. For the
  * BASIC start address the BASIC pointers are set (as after LOAD).

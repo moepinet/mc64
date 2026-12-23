@@ -87,6 +87,136 @@ static int joy_frames(int n, int bits)
     return count;
 }
 
+/* ---------- mouse ---------- */
+
+/* SYS 49152: a small 1351 driver, once per frame like that of a real program. $FB/$FC
+ * and $FD/$FE grow with the movement, $FA is port 1, $02 counts frames with the left
+ * button. */
+static const uint8_t driver[] = {
+    0x78,                           /* SEI */
+    0xA9, 0xFF, 0x8D, 0x02, 0xDC,   /* LDA #$FF, STA $DC02 */
+    0xA9, 0x40, 0x8D, 0x00, 0xDC,   /* LDA #$40, STA $DC00: paddles of port 1 */
+    0xA9, 0x00, 0x8D, 0x03, 0xDC,   /* LDA #0, STA $DC03 */
+    0xAD, 0x12, 0xD0, 0xC9, 0xF8, 0xD0, 0xF9,           /* loop: wait for line 248 */
+    0xA2, 0x01,                     /* LDX #1 */
+    0xBD, 0x19, 0xD4,               /* axis: LDA $D419,X */
+    0xA8, 0x38, 0xFD, 0x50, 0xC0,   /* TAY, SEC, SBC old,X */
+    0x29, 0x7F, 0xC9, 0x40, 0x90, 0x02, 0x09, 0x80,     /* AND #$7F, CMP #$40, BCC +2, ORA #$80 */
+    0x4A,                           /* LSR: half steps are noise */
+    0x9D, 0x54, 0xC0,               /* STA step,X */
+    0x98, 0x9D, 0x50, 0xC0,         /* TYA, STA old,X */
+    0xCA, 0x10, 0xE5,               /* DEX, BPL axis */
+    0x4C, 0x60, 0xC0,               /* JMP $C060 */
+};
+/* $C060: adds the steps (7 bits with sign) */
+static const uint8_t adder[] = {
+    0xA2, 0x02, 0xA0, 0x01,         /* LDX #2, LDY #1 */
+    0xB9, 0x54, 0xC0,               /* next: LDA step,Y */
+    0x18, 0x29, 0x7F,               /* CLC, AND #$7F */
+    0xC9, 0x40, 0x90, 0x04,         /* CMP #$40, BCC plus */
+    0x09, 0xC0, 0xD6, 0xFC,         /* ORA #$C0, DEC $FC,X */
+    0x18, 0x75, 0xFB, 0x95, 0xFB,   /* plus: CLC, ADC $FB,X, STA $FB,X */
+    0x90, 0x02, 0xF6, 0xFC,         /* BCC +2, INC $FC,X */
+    0xCA, 0xCA, 0x88, 0x10, 0xE4,   /* DEX, DEX, DEY, BPL next */
+    0xAD, 0x01, 0xDC, 0x85, 0xFA,   /* LDA $DC01, STA $FA */
+    0x29, 0x10, 0xD0, 0x02, 0xE6, 0x02,     /* fire: INC $02 */
+    0xAD, 0x12, 0xD0, 0xC9, 0xF8, 0xF0, 0xF9,           /* until the line is over */
+    0x4C, 0x10, 0xC0,               /* JMP loop */
+};
+
+static int ram16(int a) { return (int16_t)(c64host_ram(h, (uint16_t)a) | c64host_ram(h, (uint16_t)(a + 1)) << 8); }
+
+static void run_code(const uint8_t *code, size_t len, const uint8_t *more, size_t morelen)
+{
+    static uint8_t p[256];
+    c64host_reset(h);
+    run(3.0, NULL);
+    memset(p, 0, sizeof p);
+    p[1] = 0xC0;                    /* load address $C000 */
+    memcpy(p + 2, code, len);
+    memcpy(p + 2 + 0x60, more, morelen);
+    c64host_load_prg(h, p, sizeof p, 0);
+    run(0.5, NULL);
+    typed("poke2,0:fori=251to254:pokei,0:next:sys49152\n");
+}
+
+static void mouse(void)
+{
+    int x = -1, y = -1;
+    c64host_mouse(h, C64HOST_MOUSE_AUTO);
+    check(c64host_mouse_state(h, NULL, NULL) == C64HOST_MOUSE_NONE, "mouse: none without GEOS");
+    c64host_mouse(h, 1);
+    run_code(driver, sizeof driver, adder, sizeof adder);
+    int x0 = ram16(0xFB), y0 = ram16(0xFD);
+    check(c64host_mouse_state(h, NULL, NULL) == C64HOST_MOUSE_MOVES, "mouse in port 1: the program gets the movement");
+    c64host_mouse_move(h, 100, -60);
+    run(0.3, NULL);
+    check(ram16(0xFB) - x0 == 100 && ram16(0xFD) - y0 == 60, "1351: a driver sees 100 to the right, 60 up");
+    for (int i = 0; i < 40; i++) {                                  /* faster than 31 steps per frame */
+        c64host_mouse_move(h, -5.25, 2.5);
+        run(0.02, NULL);
+    }
+    run(0.2, NULL);
+    check(ram16(0xFB) - x0 == 100 - 210 && ram16(0xFD) - y0 == 60 - 100, "1351: fractions add up");
+    int before = c64host_ram(h, 2);
+    c64host_mouse_button(h, C64_MOUSE_LEFT, 1);
+    c64host_mouse_button(h, C64_MOUSE_LEFT, 0);
+    run(0.3, NULL);
+    int frames = c64host_ram(h, 2) - before;
+    check(before == 0 && frames >= 2 && frames <= 4, "a short click lasts a few frames");
+    if (frames < 2 || frames > 4) printf("%d, %d\n", before, frames);
+    c64host_mouse_button(h, C64_MOUSE_RIGHT, 1);
+    run(0.1, NULL);
+    check(c64host_joystick_bits(h, 1) == 0 && !(c64host_ram(h, 0xFA) & C64_JOY_UP), "right button = up");
+    c64host_mouse_button(h, C64_MOUSE_RIGHT, 0);
+    size_t len = 0;
+    uint8_t *snap = c64host_snapshot_save(h, &len);
+    run(0.1, NULL);
+    c64host_snapshot_load(h, snap, len);
+    run(0.1, NULL);                             /* the driver sees the mouse where it is now */
+    x0 = ram16(0xFB);
+    c64host_mouse_move(h, 20, 0);
+    run(0.1, NULL);
+    check(ram16(0xFB) - x0 == 20, "it stays plugged in after a snapshot");
+    free(snap);
+    c64host_mouse(h, 2);
+    run(0.1, NULL);
+    x0 = ram16(0xFB);
+    c64host_mouse_move(h, 20, 0);
+    run(0.1, NULL);
+    check(ram16(0xFB) == x0, "port 2 is another one");
+
+    /* what geos.h knows of GEOS 2: name, version, the pointer's places */
+    static const uint8_t geos[] = {
+        0x78, 0xA9, 0x7F, 0x8D, 0x0D, 0xDC, 0xAD, 0x0D, 0xDC,   /* SEI, no interrupts */
+        0xA2, 0x09, 0xBD, 0x60, 0xC0, 0x9D, 0x06, 0xC0,         /* (the name comes later) */
+        0xCA, 0x10, 0xF7,
+        0xA9, 0x80, 0x85, 0x30, 0xA9, 0x00, 0x85, 0x3B, 0x85, 0x3C, 0x8D, 0xB8, 0x84,
+        0xA9, 0xC7, 0x8D, 0xB9, 0x84, 0xA9, 0x05, 0x85, 0x3A,
+        0xA9, 0x35, 0x85, 0x01, 0x58,                           /* ROMs off, CLI */
+        0xAD, 0x01, 0xDC, 0x85, 0xFA, 0x4C, 0x3F, 0xC0,         /* loop: LDA $DC01, STA $FA */
+    };
+    uint8_t code[0x60] = { 0x4C, 0x10, 0xC0 };                  /* runs from $C010 on */
+    memcpy(code + 0x10, geos, sizeof geos);
+    c64host_mouse(h, C64HOST_MOUSE_AUTO);
+    run_code(code, sizeof code, (const uint8_t *)"GEOS BOOT\x20", 10);
+    int found = c64host_mouse_state(h, &x, &y);
+    check(found == C64HOST_MOUSE_POINTER && x == 5 && y == 0, "GEOS is recognized, its pointer known");
+    c64host_mouse_to(h, 300, 150);
+    c64host_mouse_button(h, C64_MOUSE_LEFT, 1);
+    run(0.1, NULL);
+    c64host_mouse_state(h, &x, &y);
+    check(x == 300 && y == 150 && !(c64host_ram(h, 0xFA) & C64_JOY_FIRE), "pointer goes there, then the button");
+    c64host_mouse_button(h, C64_MOUSE_LEFT, 0);
+    c64host_mouse_move(h, -10.5, 100);
+    run(0.1, NULL);
+    c64host_mouse_state(h, &x, &y);
+    check(x == 290 && y == 199 && (c64host_ram(h, 0xFA) & C64_JOY_FIRE), "movement up to the edge");
+    c64host_reset(h);
+    run(3.0, NULL);
+    check(c64host_mouse_state(h, NULL, NULL) == C64HOST_MOUSE_NONE, "no mouse any more after a restart");
+}
+
 int main(void)
 {
     h = c64host_create();
@@ -584,6 +714,8 @@ int main(void)
     tenths = 0;
     while (!c64host_ready(h) && tenths < 100) { run(0.1, NULL); tenths++; }
     check(c64host_ready(h) && on_screen("BYTES FREE"), "READY. again after reset");
+
+    mouse();
 
     c64host_destroy(h);
     printf("%d failed\n", errors);

@@ -49,6 +49,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     var view: C64View!
     var audio: EmulatorAudio!
     var joystick: JoystickInput!
+    var mouse: MouseInput!
 
     init(options: Options) {
         self.options = options
@@ -74,6 +75,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         view.onOpenFile = { [weak self] url in self?.openFile(url) }
         joystick = JoystickInput(host: host)
         view.joystick = joystick
+        mouse = MouseInput(host: host)
+        view.mouse = mouse
+        mouseItems.forEach { $0.state = $0.tag == mouse.port.rawValue ? .on : .off }
         window = NSWindow(contentRect: view.frame,
                           styleMask: [.titled, .closable, .miniaturizable, .resizable],
                           backing: .buffered, defer: false)
@@ -180,6 +184,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     private var diskTimer: Timer?
     private var titleTimer: Timer?
     private var portItems: [NSMenuItem] = []
+    private var mouseItems: [NSMenuItem] = []
     private var keymapItems: [NSMenuItem] = []
     private var keysDialog: JoystickKeysDialog?
     private var sidItems: [NSMenuItem] = []
@@ -499,6 +504,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
 
     // ---------- Joystick ----------
 
+    @objc func mousePort(_ sender: NSMenuItem) {
+        guard let port = MousePort(rawValue: sender.tag) else { return }
+        view.releaseMouse()
+        mouse.port = port
+        mouseItems.forEach { $0.state = $0 === sender ? .on : .off }
+        if port != .auto { note("Click into the picture to use the mouse") }
+    }
+
     @objc func joystickPort(_ sender: NSMenuItem) {
         joystick.port = Int32(sender.tag)
         portItems.forEach { $0.state = $0.tag == sender.tag ? .on : .off }
@@ -607,6 +620,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         if c64host_true_drive(host) != 0 {
             title += " – 1541" + ((st & 1) != 0 ? " ●" : "")
         }
+        view.checkMouse()
+        if view.mouseCaught { title += " – Mouse (press ⌘ to release)" }
         if window.title != title { window.title = title }
         driveItem?.state = c64host_true_drive(host) != 0 ? .on : .off
     }
@@ -724,10 +739,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             item("Keys: \(map.title)", #selector(chooseKeymap(_:)), "", tag: n)
         } + [item("Set Custom Keys …", #selector(chooseKeymap(_:)), "", tag: JoystickKeymap.presets.count)]
         updateKeymapItems()
-        submenu("Joystick", portItems + [
+        mouseItems = MousePort.allCases.map { item($0 == .auto ? "Mouse: \($0.title)" : $0.title, #selector(mousePort(_:)), "", tag: $0.rawValue) }
+        submenu("Joystick & Mouse", portItems + [
             .separator(),
             item("Keyboard as Joystick", #selector(toggleKeyJoystick(_:)), "j"),
-        ] + keymapItems)
+        ] + keymapItems + [.separator()] + mouseItems)
         filterItems = ScreenFilter.allCases.map {
             item("Screen Filter: \($0.title)", #selector(screenFilter(_:)), "", tag: $0.rawValue)
         }

@@ -40,6 +40,7 @@ final class ScreenView: UIView {
     }
     private var link: CADisplayLink?
     private let keyInput = KeyInputView()
+    private var touchMouse: TouchMouse!
     private var controlDown = false
     private static let controlID: Int32 = 1000
 
@@ -76,7 +77,13 @@ final class ScreenView: UIView {
         keyInput.onPresses = { [weak self] presses, down in self?.handle(presses, down: down) ?? false }
         addSubview(keyInput)
 
-        addGestureRecognizer(UITapGestureRecognizer(target: self, action: #selector(tapped)))
+        let tap = UITapGestureRecognizer(target: self, action: #selector(tapped))
+        tap.cancelsTouchesInView = false
+        tap.delaysTouchesEnded = false
+        addGestureRecognizer(tap)
+        isMultipleTouchEnabled = true
+        touchMouse = TouchMouse(mouse: emulator.mouse, view: self)
+        touchMouse.shown = border.rect
     }
 
     required init?(coder: NSCoder) {
@@ -94,6 +101,7 @@ final class ScreenView: UIView {
         renderer?.border = border
         if let r = renderer { emu.autoBorderLevel = r.autoLevel }
         let r = border.rect
+        touchMouse?.shown = r
         let w = CGFloat(FrameSource.width), h = CGFloat(FrameSource.height)
         imageLayer.contentsRect = CGRect(x: r.minX / w, y: r.minY / h, width: r.width / w, height: r.height / h)
         needsRedraw = true
@@ -150,8 +158,19 @@ final class ScreenView: UIView {
     /// on screen a tap only hides it (taps while playing must not open it);
     /// the keyboard key in the key bar still opens it.
     @objc private func tapped() {
+        if touchMouse.active { return }             // it was a click
         if emu.joystickMode && !emu.keyboardShown { return }
         emu.toggleKeyboard()
+    }
+
+    override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent?) {
+        if touchMouse.active { emu.hideKeyBarPeek() }
+        touchMouse.began(touches, event)
+    }
+    override func touchesMoved(_ touches: Set<UITouch>, with event: UIEvent?) { touchMouse.moved(touches) }
+    override func touchesEnded(_ touches: Set<UITouch>, with event: UIEvent?) { touchMouse.ended(touches) }
+    override func touchesCancelled(_ touches: Set<UITouch>, with event: UIEvent?) {
+        touchMouse.ended(touches, cancelled: true)
     }
 
     func showKeyboard(_ show: Bool) {
