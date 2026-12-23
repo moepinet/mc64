@@ -53,7 +53,8 @@ struct c64host {
 
     d64 disk;                       /* disk in drive 8 */
     drive1541 *drive;               /* real 1541 (once its ROM is loaded) */
-    int true_drive;                 /* 1 = the real 1541 instead of the image traps */
+    int true_drive;                 /* 1 = the real 1541 instead of the image traps, now */
+    int drive_choice;               /* the same as chosen by the user, comes back with a restart */
     uint8_t *tape;                  /* T64 image in the datasette */
     size_t tape_len;
     int joy[2];
@@ -369,6 +370,7 @@ int c64host_render(c64host *h, float *out, int n)
         if (r == 0) {
             if (h->tape) c64_run_tape(&h->m, 64, h->tape, h->tape_len);
             else c64_run(&h->m, 64);
+            if (h->m.drive) h->true_drive = 1;  /* a program needed it (c64_attach_spare) */
             if (h->m.vic.frames != h->vic_frames) {
                 h->vic_frames = h->m.vic.frames;
                 frame_done(h);
@@ -415,8 +417,11 @@ void c64host_destroy(c64host *h)
     free(h);
 }
 
+static void switch_drive_locked(c64host *h, int on);
+
 static void reset_locked(c64host *h)
 {
+    if (h->true_drive != h->drive_choice) switch_drive_locked(h, h->drive_choice);
     release_all_locked(h);
     memset(h->key_free, 0, sizeof h->key_free);
     memset(h->matrix, 0, sizeof h->matrix);
@@ -479,9 +484,23 @@ int c64host_load_drive_rom(c64host *h, const char *dir)
     if (h->drive) {
         rc = drive1541_load_rom(h->drive, rom, sizeof rom);
         if (h->true_drive) drive1541_reset(h->drive);
+        else {
+            c64_attach_spare(&h->m, NULL);
+            mount_locked(h);
+        }
     }
     pthread_mutex_unlock(&h->lock);
     return rc;
+}
+
+static void switch_drive_locked(c64host *h, int on)
+{
+    unmount_locked(h);
+    h->true_drive = on;
+    c64_attach_spare(&h->m, NULL);
+    if (on) drive1541_reset(h->drive);
+    c64_attach_drive(&h->m, on ? h->drive : NULL);
+    mount_locked(h);
 }
 
 int c64host_set_true_drive(c64host *h, int on)
@@ -490,12 +509,9 @@ int c64host_set_true_drive(c64host *h, int on)
     int rc = 0;
     if (on && (!h->drive || !h->drive->has_rom)) {
         rc = -1;
-    } else if ((on != 0) != h->true_drive) {
-        unmount_locked(h);
-        h->true_drive = on != 0;
-        if (h->true_drive) drive1541_reset(h->drive);
-        c64_attach_drive(&h->m, h->true_drive ? h->drive : NULL);
-        mount_locked(h);
+    } else {
+        h->drive_choice = on != 0;
+        if (h->drive_choice != h->true_drive) switch_drive_locked(h, h->drive_choice);
     }
     pthread_mutex_unlock(&h->lock);
     return rc;
@@ -620,9 +636,13 @@ static void mount_locked(c64host *h)
     if (h->true_drive) {
         c64_attach_disk(&h->m, NULL);
         drive1541_insert(h->drive, disk);
-    } else {
-        c64_attach_disk(&h->m, disk);
+        return;
     }
+    c64_attach_disk(&h->m, disk);
+    if (!disk || !h->drive || !h->drive->has_rom) return;
+    drive1541_insert(h->drive, disk);           /* the real one has it, too, in case it is needed */
+    if (h->m.spare) c64_spare_disk(&h->m);
+    else c64_attach_spare(&h->m, h->drive);
 }
 
 static void unmount_locked(c64host *h)
@@ -814,14 +834,15 @@ uint8_t *c64host_snapshot_save(c64host *h, size_t *len)
 {
     pthread_mutex_lock(&h->lock);
     size_t core = c64_snapshot_size();
-    size_t n = core + (h->true_drive ? DRIVE_BLOCK_HEADER + drive1541_state_size() : 0);
+    int with_drive = h->true_drive || h->m.spare_loaded;    /* also when a program has only prepared it */
+    size_t n = core + (with_drive ? DRIVE_BLOCK_HEADER + drive1541_state_size() : 0);
     uint8_t *buf = malloc(n);
     int rc = -1;
     if (buf) {
         if (h->true_drive) drive1541_flush(h->drive);
         rc = c64_snapshot_save(&h->m, buf, core);
         if (rc == 0 && h->tape) c64_snapshot_set_tape(buf, core, h->tape, h->tape_len);
-        if (rc == 0 && h->true_drive) {
+        if (rc == 0 && with_drive) {
             uint8_t *b = buf + core;
             uint32_t v[2] = { (uint32_t)drive1541_state_size(), drive1541_state_layout() };
             memcpy(b, "1541", 4);
@@ -910,16 +931,13 @@ int c64host_snapshot_load(c64host *h, const uint8_t *data, size_t len)
         int fits = b && size == drive1541_state_size() && layout == drive1541_state_layout() &&
                    len >= core + DRIVE_BLOCK_HEADER + size;
         if (fits && h->drive && h->drive->has_rom) {
-            if (!h->true_drive) {
-                unmount_locked(h);
-                h->true_drive = 1;
-                mount_locked(h);
-            }
+            if (!h->true_drive) switch_drive_locked(h, 1);
             drive1541_load_state(h->drive, b + DRIVE_BLOCK_HEADER);
+        } else if (h->true_drive != h->drive_choice) {
+            switch_drive_locked(h, h->drive_choice);
         } else if (h->true_drive) {
             drive1541_reset(h->drive);
         }
-        c64_attach_drive(&h->m, h->true_drive ? h->drive : NULL);
         /* keys and RESTORE belong to the computer, not to the snapshot */
         h->qhead = h->qtail = 0;
         h->nheld = 0;

@@ -29,6 +29,8 @@ enum { D64_DEL = 0, D64_SEQ = 1, D64_PRG = 2, D64_USR = 3, D64_REL = 4 };
 typedef struct d64_channel {
     uint8_t *buf;       /* bytes the drive sends (file, directory, error text) */
     size_t len, pos;
+    uint8_t name[64];   /* what it was opened with (for a real drive that takes over) */
+    int namelen;
 } d64_channel;
 
 typedef struct d64_drive {

@@ -19,8 +19,11 @@ Tap “Choose ROM Files …” and pick your own. The names don't matter.
   them in the Files app under “On My iPhone › moepC64 › Games” or choose a folder.
 - If a game asks for the next disk, insert it from the menu and press fire or the
   key the game asks for.
-- If a disk does not start, switch on “Real 1541 floppy (original speed)” in the
-  menu. It needs your own 1541 ROM file and loads as slowly as the original.
+- Disks load fast. If a program needs the real floppy (its own fast loader, writing
+  files), the app switches to it by itself until the next restart. “Real 1541 floppy
+  (original speed)” in the menu shows this; if a disk does not start, switch it on
+  there. It needs the ROM file of the 1541 (16 KB) next to the other ROM files and
+  loads as slowly as the original, unless the game has a fast loader of its own.
 - Games on `.tap`, `.g64` and `.crt` files are not supported.
 
 ## Joystick and keyboard

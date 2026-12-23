@@ -161,6 +161,11 @@ int gcr_to_d64(const gcr_disk *g, d64 *d, int track)
         if (s2 < 0) break;
         uint8_t graw[325], blk[260];
         read_bytes(data, nbits, s2, graw, 325);
+        /* The last two bytes say nothing, and the drive stops writing before
+         * they are complete: put zeros there. */
+        graw[322] = (uint8_t)((graw[322] & 0xF0) | 0x05);
+        graw[323] = 0x29;
+        graw[324] = 0x4A;
         int bad = 0;
         for (int i = 0; i < 65; i++) bad |= gcr_decode5(graw + 5 * i, blk + 4 * i) < 0;
         uint8_t sum = 0;

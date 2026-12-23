@@ -81,6 +81,11 @@ typedef struct c64 {
 
     /* everything from here on is not part of a snapshot */
     struct drive1541 *drive;   /* real 1541 on the serial bus (owned by the caller) or NULL */
+    struct drive1541 *spare;   /* the same, switched on, but not connected (c64_attach_spare) */
+    uint32_t spare_wait;       /* cycles until it is ready for the next step, */
+    uint8_t spare_new;         /* which is to read the disk's ID and BAM */
+    uint8_t spare_stale;       /* the image has changed since the spare drive got it */
+    uint8_t spare_loaded;      /* programs have put something into its memory */
 } c64;
 
 void c64_init(c64 *m);
@@ -134,6 +139,16 @@ void c64_attach_disk(c64 *m, struct d64 *d);
  * at its own 1 MHz, gets reset with the C64 (the bus has a RESET line) and
  * answers instead of the image traps; leave c64_attach_disk at NULL then. */
 void c64_attach_drive(c64 *m, struct drive1541 *d);
+
+/* A real 1541 (with ROM; NULL = none) beside the image of c64_attach_disk, with the
+ * same disk in it, for what the image cannot do: programs with own code for the
+ * drive, reading and writing blocks, writing files, commands that change the disk.
+ * It gets switched on, reads the disk's ID and waits. What programs write into the
+ * drive's memory (M-W) goes there. With the first order that needs it, it takes over
+ * for good: open files stay open, drive points to it, disk and spare are NULL.
+ * After another disk has been put into both call c64_spare_disk. */
+void c64_attach_spare(c64 *m, struct drive1541 *d);
+void c64_spare_disk(c64 *m);
 
 /* Tape in the datasette (T64 image, owned by the caller). It is not part of
  * the machine state (snapshots stay the same): run with c64_run_tape, which

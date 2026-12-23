@@ -98,6 +98,16 @@ void drive1541_tick(drive1541 *d);
 int drive1541_clk_out(const drive1541 *d);
 int drive1541_data_out(const drive1541 *d);
 
+/* The serial bus without a C64: while no C64 is connected, listen sends n bytes to
+ * the drive (sa = $60 + channel for data and commands, $F0 + channel to open a file;
+ * n = 0: only waits until the drive has time) and talk reads up to n bytes from a
+ * channel into out. The drive runs as long as it takes. With hold the UNLISTEN is
+ * sent, but ATN and CLK stay low, like in the C64 after the KERNAL has sent it: it
+ * can be connected then and goes on from there. listen: 0 = ok, -1 = no answer;
+ * talk: the number of bytes. */
+int drive1541_listen(drive1541 *d, int sa, const uint8_t *b, int n, int hold);
+size_t drive1541_talk(drive1541 *d, int channel, uint8_t *out, size_t n);
+
 int drive1541_motor(const drive1541 *d);
 int drive1541_led(const drive1541 *d);
 

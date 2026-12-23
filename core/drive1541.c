@@ -382,3 +382,126 @@ void drive1541_tick(drive1541 *d)
     cpu_end_cycle(&d->cpu);
     d->cycles++;
 }
+
+/* ---------- The serial bus without a C64 ---------- */
+
+enum { FREE = 1, LOW = 0, BUS_LONG = 20000000 };
+
+static void run(drive1541 *d, int cycles) { while (cycles-- > 0) drive1541_tick(d); }
+
+static void set_atn(drive1541 *d, int low)
+{
+    d->c64_atn = (uint8_t)low;
+    via_ca1(&d->via1, low);
+}
+
+static int clk_line(const drive1541 *d) { return !(d->c64_clk || drive1541_clk_out(d)); }
+static int data_line(const drive1541 *d) { return !(d->c64_data || drive1541_data_out(d)); }
+
+/* 1 = the line has got the level in time */
+static int line_is(drive1541 *d, int (*line)(const drive1541 *), int level, int cycles)
+{
+    for (; line(d) != level; cycles--) {
+        if (cycles <= 0) return 0;
+        drive1541_tick(d);
+    }
+    return 1;
+}
+
+static int send_byte(drive1541 *d, int byte, int last)
+{
+    d->c64_data = 0;
+    run(d, 20);
+    if (data_line(d) == FREE) return -1;        /* nobody listens */
+    d->c64_clk = 0;
+    if (!line_is(d, data_line, FREE, BUS_LONG)) return -1;
+    if (last) {
+        line_is(d, data_line, LOW, 1000);
+        line_is(d, data_line, FREE, 1000);
+    }
+    run(d, 40);
+    d->c64_clk = 1;
+    for (int i = 0; i < 8; i++) {
+        run(d, 20);
+        d->c64_data = !(byte >> i & 1);
+        run(d, 50);
+        d->c64_clk = 0;
+        run(d, 25);
+        d->c64_clk = 1;
+        d->c64_data = 0;
+    }
+    int ok = line_is(d, data_line, LOW, 1000);
+    run(d, 60);
+    return ok ? 0 : -1;
+}
+
+/* a byte under ATN, which stays low */
+static int send_command(drive1541 *d, int byte)
+{
+    if (!d->c64_atn) {
+        d->c64_data = 0;
+        d->c64_clk = 1;
+        set_atn(d, 0);                          /* a VIA that has just been reset needs to see the edge */
+        set_atn(d, 1);
+        run(d, 1000);
+    }
+    return send_byte(d, byte, 0);
+}
+
+static void release_bus(drive1541 *d)
+{
+    set_atn(d, 0);
+    run(d, 60);
+    d->c64_clk = d->c64_data = 0;
+    run(d, 200);
+}
+
+int drive1541_listen(drive1541 *d, int sa, const uint8_t *b, int n, int hold)
+{
+    int rc = send_command(d, 0x28);
+    if (rc == 0 && n > 0) rc = send_command(d, sa);
+    if (rc == 0 && n > 0) {
+        set_atn(d, 0);
+        run(d, 100);
+        for (int i = 0; rc == 0 && i < n; i++) rc = send_byte(d, b[i], i == n - 1);
+    }
+    if (send_command(d, 0x3F) != 0) rc = -1;
+    if (!hold) release_bus(d);
+    return rc;
+}
+
+size_t drive1541_talk(drive1541 *d, int channel, uint8_t *out, size_t n)
+{
+    size_t got = 0;
+    int last = 0;
+    if (send_command(d, 0x48) == 0 && send_command(d, 0x60 | channel) == 0) {
+        d->c64_data = 1;                        /* turn around */
+        set_atn(d, 0);
+        d->c64_clk = 0;
+        int ok = line_is(d, clk_line, LOW, 1000000);     /* it may be reading a block */
+        while (ok && got < n && !last) {
+            if (!line_is(d, clk_line, FREE, BUS_LONG)) break;
+            d->c64_data = 0;
+            if (!line_is(d, clk_line, LOW, 250)) {      /* a pause: the last one */
+                d->c64_data = 1;
+                run(d, 65);
+                d->c64_data = 0;
+                last = 1;
+                if (!line_is(d, clk_line, LOW, 1000)) break;
+            }
+            int byte = 0;
+            for (int i = 0; ok && i < 8; i++) {
+                ok = line_is(d, clk_line, FREE, 1000);
+                run(d, 12);
+                byte |= data_line(d) << i;
+                ok = ok && line_is(d, clk_line, LOW, 1000);
+            }
+            d->c64_data = 1;
+            if (ok) out[got++] = (uint8_t)byte;
+            run(d, 100);
+        }
+    }
+    send_command(d, 0x5F);
+    release_bus(d);
+    return got;
+}

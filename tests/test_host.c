@@ -280,7 +280,14 @@ int main(void)
     typed("10 open2,8,2,\"missing\":close2:open15,8,15:input#15,a,b$:printa;b$:close15\nrun\n");
     check(on_screen("\n 62 FILE NOT FOUND"), "OPEN of a missing file: 62,FILE NOT FOUND");
     typed("10 open3,8,3,\"neu,s,w\":close3:open15,8,15:input#15,a,b$:printa;b$:close15\nrun\n");
-    check(on_screen("\n 26 WRITE PROTECT ON"), "OPEN for writing: 26,WRITE PROTECT ON");
+    check(on_screen("\n 26 WRITE PROTECT ON"), "OPEN for writing without a real 1541: 26,WRITE PROTECT ON");
+    if (c64host_load_drive_rom(h, "roms") == 0) {
+        typed("run\n");
+        for (int i = 0; i < 40 && !on_screen("\n 0 OK"); i++) run(0.25, NULL);
+        check(on_screen("\n 0 OK") && c64host_true_drive(h), "with its ROM the real 1541 takes over");
+        c64host_reset(h);
+        run(3.0, NULL);
+    }
 
     /* Autostart from disk: LOAD"*",8,1 and RUN */
     d64 disk = { 0 };
