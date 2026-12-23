@@ -2009,6 +2009,20 @@ static int talk(drive1541 *d, int *at)
     END;
 }
 
+/* The name for OPEN or the command that has come over the bus */
+static int run_pending(drive1541 *d, int *at)
+{
+    BEGIN;
+    X.c = X.pending - 1;
+    X.pending = 0;
+    head_port(d, 0, LED);
+    if (X.len > 1 && X.len <= COMMANDMAX && V(COMMAND) != 'P' && V(COMMAND) != 'M' && V(COMMAND + X.len - 1) == CR) X.len--;
+    V(COMMANDLEN) = (uint8_t)X.len;
+    if (X.c < 15) DO(open_file(d, at + 1));
+    else DO(command(d, at + 1));
+    END;
+}
+
 /* ATN is low: commands for the devices */
 static int attention(drive1541 *d, int *at)
 {
@@ -2027,6 +2041,11 @@ static int attention(drive1541 *d, int *at)
         if (X.attention) {                      /* ATN was free for a moment, during a job */
             X.attention = V(ATNFLAG) = 0;
             X.listening = X.talking = X.opening = 0;
+            if (X.pending) {                    /* the order before comes first, the C64 waits meanwhile */
+                X.kept = X.byte;
+                DO(run_pending(d, at + 1));
+                X.byte = X.kept;
+            }
         }
         if (X.byte == 0x3F) X.listening = 0;
         else if (X.byte == 0x5F) X.talking = 0;
@@ -2079,13 +2098,7 @@ static int main_loop(drive1541 *d, int *at)
         if (called(d)) {
             DO(attention(d, at + 1));
         } else if (X.pending) {
-            X.c = X.pending - 1;
-            X.pending = 0;
-            head_port(d, 0, LED);
-            if (X.len > 1 && X.len <= COMMANDMAX && V(COMMAND) != 'P' && V(COMMAND) != 'M' && V(COMMAND + X.len - 1) == CR) X.len--;
-            V(COMMANDLEN) = (uint8_t)X.len;
-            if (X.c < 15) DO(open_file(d, at + 1));
-            else DO(command(d, at + 1));
+            DO(run_pending(d, at + 1));
         } else if (X.failed) {                  /* the light flashes */
             head_port(d, 0, LED);
             SINCE = d->cycles;

@@ -15,7 +15,7 @@
 struct drive1541;
 
 #define DOS_OPCODE 0x02
-#define DOS_LEVELS 12
+#define DOS_LEVELS 14
 
 /* An open file or buffer, one for each secondary address 0-14 */
 typedef struct dos_channel {
@@ -52,7 +52,7 @@ typedef struct dos_state {
 
     /* serial bus */
     uint8_t attention, under_atn, listening, talking, sa, opening;
-    uint8_t byte, eoi, aborted, bit, last;
+    uint8_t byte, eoi, aborted, bit, last, kept;
     uint8_t pending;            /* 1 + channel: an OPEN or a command (15) has arrived */
 
     /* controller */
