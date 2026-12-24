@@ -5,10 +5,13 @@
  * this file, which measures every bit at the pins of the user port. What
  * arrives there, what the computers read, and the status have to be the same.
  *
- *   rs232diff [-v] [runs [first]]       random settings, bytes, and errors
+ *   rs232diff [-v] [-k kernal.rom] [runs [first]]       random settings, bytes, and errors
  *
- * Known differences: the original shifts the first byte after a start (the test
- * drops it), and at 2400 baud it misreads a bit now and then (runs 27, 287, 307).
+ * -k tests this KERNAL instead of the built-in one.
+ *
+ * Known differences, as measured here: the first byte after a start comes shifted
+ * by one bit with the original (the test drops it), and at 2400 baud it misreads
+ * a bit now and then (runs 27, 287, 307).
  */
 #include <stdio.h>
 #include <stdlib.h>
@@ -30,6 +33,7 @@ typedef struct side {
     /* and receives */
     int last, in, count;
     double sample;
+    int waits;                              /* in the loop of call() */
 } side;
 
 static side S[2];
@@ -89,7 +93,8 @@ static void call(side *s, uint16_t addr, int a, int x, int y)
     static const uint8_t loop[] = { 0x4C, 0x40, 0x03 };
     c64 *m = &s->m;
     memcpy(&m->ram[0x340], loop, 3);
-    while (!(cpu_at_fetch(&m->cpu) && m->cpu.pc < 0xFE00)) run(s, 1);
+    while (!(cpu_at_fetch(&m->cpu) && (m->cpu.pc == 0x340 || (!s->waits && m->cpu.pc < 0xFE00)))) run(s, 1);     /* not in an interrupt */
+    s->waits = 1;
     m->cpu.s = 0xF0; m->ram[0x1F2] = 0x03; m->ram[0x1F1] = 0x3F;
     m->cpu.a = (uint8_t)a; m->cpu.x = (uint8_t)x; m->cpu.y = (uint8_t)y; m->cpu.p = 0x20; m->cpu.pc = addr;
     for (long n = 0; n < 30000000; n++) {
@@ -186,8 +191,12 @@ int main(int argc, char **argv)
 {
     static char logs[2][1 << 20];
     char err[512];
+    const char *file = NULL;
     int a = 1, bad = 0;
-    if (a < argc && !strcmp(argv[a], "-v")) verbose = 1, a++;
+    for (; a < argc && argv[a][0] == '-'; a++) {
+        if (argv[a][1] == 'v') verbose = 1;
+        if (argv[a][1] == 'k' && a + 1 < argc) file = argv[++a];
+    }
     int runs = a < argc ? atoi(argv[a]) : 20, first = a + 1 < argc ? atoi(argv[a + 1]) : 1;
     static c64 ready[2];
     for (int k = 0; k < 2; k++) {
@@ -195,6 +204,11 @@ int main(int argc, char **argv)
         c64_init(m);
         if (k) c64_load_builtin_roms(m);
         else if (c64_load_roms(m, "roms", err, sizeof err, NULL, 0)) { fprintf(stderr, "%s\n", err); return 2; }
+        if (k && file) {
+            FILE *f = fopen(file, "rb");
+            if (!f || fread(m->kernal, 1, sizeof m->kernal, f) != sizeof m->kernal) { perror(file); return 2; }
+            fclose(f);
+        }
         c64_reset(m);
         c64_run(m, 4000000);
     }

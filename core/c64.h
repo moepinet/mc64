@@ -88,7 +88,7 @@ typedef struct c64 {
     uint8_t spare_new;         /* which is to read the disk's ID and BAM */
     uint8_t spare_stale;       /* the image has changed since the spare drive got it */
     uint8_t spare_loaded;      /* programs have put something into its memory */
-    kernal_state k;            /* our own KERNAL while it waits (kernal.h) */
+    kernal_state k, k_outer;   /* our own KERNAL while it waits (kernal.h); k_outer waits for k */
     uint8_t stick[2];          /* joysticks without the mouse buttons */
     uint8_t mouse_port;        /* mouse in control port 1 or 2, 0 = none */
     uint8_t mouse_x, mouse_y, mouse_buttons;

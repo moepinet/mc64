@@ -203,6 +203,8 @@ irq1:   .call CURSOR
 * = $f49e
         .call LOAD
 * = $f4a5
+        sta $93                         ; 0 = LOAD, else VERIFY
+* = $f4a7                               ; there are programs that jump here
         .call LOAD2
         rts
 * = $f4c4
@@ -286,6 +288,9 @@ irq1:   .call CURSOR
         rts
 * = $f6e4
         .call SETTIM
+        rts
+* = $f6ea                               ; "POKE 808,234": STOP key off
+        .call NOSTOP
         rts
 * = $f6ed
         .call STOP                      ; returns by itself

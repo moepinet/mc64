@@ -5,7 +5,9 @@
  *   bench KERNAL DOS basic FILE          programs in BASIC, separated by lines with "-- name"
  *   bench KERNAL DOS disk BYTES DELAY    SAVE, LOAD, directory, DELAY cycles before each
  *
- * KERNAL and DOS: orig (roms/), own (the C functions), or a ROM file.
+ * KERNAL and DOS: orig (roms/), own (the C functions), or a ROM file. BASIC is the
+ * original one with "orig" and ours otherwise. The time of a C function is the one
+ * that it states itself (takes() in core/kernal.c).
  * With "calls", the screen and the interrupts are off, so every run gives the same numbers.
  */
 #include <stdio.h>
@@ -155,7 +157,7 @@ static void whole_disk(int bytes, int delay)
     M.ram[43] = 1; M.ram[44] = 8; M.ram[45] = M.ram[47] = M.ram[49] = 3; M.ram[46] = M.ram[48] = M.ram[50] = 8;
     memset(&M.ram[0x4000], 0, (size_t)bytes);
     c64_run(&M, 3000000 + (uint64_t)delay); printf("%-34s %9ld\n", "LOAD", typed("LOAD\"BIG\",8,1"));
-    for (int i = 1; i < bytes; i++) if (M.ram[0x4000 + i] != (uint8_t)(i * 7)) { printf("wrong at %d\n", i); exit(1); }
+    for (int i = 0; i < bytes; i++) if (M.ram[0x4000 + i] != (uint8_t)(i * 7)) { printf("wrong at %d\n", i); exit(1); }
     M.ram[45] = M.ram[47] = M.ram[49] = 3; M.ram[46] = M.ram[48] = M.ram[50] = 8;
     c64_run(&M, 3000000 + (uint64_t)delay); printf("%-34s %9ld\n", "directory", typed("LOAD\"$\",8"));
 }
@@ -177,7 +179,10 @@ int main(int argc, char **argv)
     else if (c64_load_roms(&M, "roms", err, sizeof err, NULL, 0)) { fprintf(stderr, "%s\n", err); return 2; }
     if (strcmp(argv[1], "orig") && strcmp(argv[1], "own")) file(argv[1], M.kernal, 8192);
     drive1541_init(&D);
-    if (!strcmp(argv[2], "orig")) { drive1541_find_rom("roms", rom); drive1541_load_rom(&D, rom, sizeof rom); }
+    if (!strcmp(argv[2], "orig")) {
+        if (drive1541_find_rom("roms", rom)) { printf("no ROM of the 1541 in roms/\n"); return 2; }
+        drive1541_load_rom(&D, rom, sizeof rom);
+    }
     else {
         if (strcmp(argv[2], "own")) file(argv[2], rom, sizeof rom); else dos_make_rom(rom);
         drive1541_load_rom(&D, rom, sizeof rom);

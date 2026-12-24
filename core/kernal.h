@@ -59,7 +59,7 @@ enum {
 
 /* What a function has to remember while it waits. A snapshot keeps it, but only
  * the same version of kernal.c goes on with it ("at" are lines in there):
- * kernal_state_id. Without it a waiting function starts again. */
+ * kernal_state_id. Without it a waiting function ends with an error. */
 typedef struct kernal_state {
     uint64_t until;         /* the last function takes until this cycle */
     uint64_t since;         /* begin of a pause */
@@ -67,6 +67,7 @@ typedef struct kernal_state {
     int at[4];              /* where it goes on: job, file, command or block, byte */
     int bit, last;
     uint8_t a, sa, out, in;
+    uint8_t stack;          /* stack pointer at its begin */
     int pos;
 } kernal_state;
 

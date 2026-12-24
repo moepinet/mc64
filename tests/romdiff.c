@@ -2,6 +2,12 @@
  * romdiff.c - compares our own KERNAL (built-in ROMs) with an original one from
  * outside: the same calls with the same input, then registers, memory and
  * screen have to be the same. Development tool, needs the original in roms/.
+ *
+ *   romdiff [seeds [length [parts]]]
+ *
+ * parts: k keyboard, l typed lines, s printed characters (these are the default),
+ * h printed characters with the screen at $CC00, d files on the simple drive,
+ * r files on the 1541 (seeds is the only seed then), i interrupts
  */
 #include "c64.h"
 #include "d64.h"
@@ -64,6 +70,30 @@ static void both(const char *name, uint16_t addr, int a, int x, int y, int c, co
           + differs(name, 0xDC0E, 0xDC0F, 1) + differs(name, 0xDD0E, 0xDD0F, 1);
     bad += e || n;
     if (!e && !n) printf("%s: ok (%ld/%ld cycles)\n", name, r.cycles, s.cycles);
+}
+
+/* programs switch the STOP key off with the low byte of its vector */
+static void stop_vectors(void)
+{
+    static const uint8_t low[] = { 0xE1, 0xEA, 0xEF, 0xED };
+    int n = 0;
+    for (int i = 0; i < 8; i++) {
+        regs r[2];
+        for (int k = 0; k < 2; k++) {
+            uint8_t clock[3];
+            memcpy(clock, &M[k]->ram[0xA0], 3);
+            M[k]->ram[0x328] = low[i / 2];
+            M[k]->ram[0x91] = i & 1 ? 0x7F : 0xFF;
+            r[k] = call(M[k], 0xFFE1, 1, 2, 3, 0);
+            memcpy(&M[k]->ram[0xA0], clock, 3);         /* $E1 changes it in the original */
+            M[k]->ram[0x91] = 0xFF;
+        }
+        if (r[0].z == r[1].z && r[0].ok && r[1].ok) continue;
+        printf("STOP vector $F6%02X, key %d: Z %d/%d\n", low[i / 2], i & 1, r[0].z, r[1].z);
+        n++;
+    }
+    printf("STOP vectors: %d different\n", n);
+    bad += n;
 }
 
 /* what the screen editor leaves behind */
@@ -253,6 +283,10 @@ static int wrong_file(const char *who, const d64 *d, const char *name, const uin
     return wrong;
 }
 
+/* Some programs are loaded over the stack: the RTS of LOAD leads to $0102 then. Notes X, Y, S and C and goes back to call(). */
+static const uint8_t OVER_STACK[] = { 0x02, 0x01, 0x8E, 0x00, 0x5F, 0x8C, 0x01, 0x5F, 0xBA, 0x8E, 0x02, 0x5F, 0xA9, 0x00, 0x2A, 0x8D, 0x03, 0x5F,
+                                      0x4C, 0x40, 0x03 };
+
 /* seed: other data and other distances in time between C64 and drive */
 static void files(int real, int seed)
 {
@@ -273,6 +307,10 @@ static void files(int real, int seed)
         data[0] = 0x00; data[1] = 0x20;
         d64_save(&disk[k], (const uint8_t *)"HELLO", 5, data, 700);
         d64_save(&disk[k], (const uint8_t *)"BIG", 3, data, sizeof data);
+        uint8_t over[2 + 0xFE];
+        memset(over, 0x01, sizeof over);
+        memcpy(over, OVER_STACK, sizeof OVER_STACK);
+        d64_save(&disk[k], (const uint8_t *)"STACK", 5, over, sizeof over);
         if (real) {
             drive1541_init(&drive[k]);
             if (k) dos_make_rom(rom);
@@ -305,6 +343,10 @@ static void files(int real, int seed)
         file_call("VERIFY", 0xFFD5, 1, 0, 0, "cxy");
         M[0]->ram[0x2010] ^= 1; M[1]->ram[0x2010] ^= 1;
         file_call("VERIFY other", 0xFFD5, 1, 0, 0, "cxy");
+        for (int k = 0; k < 2; k++) M[k]->ram[0x93] = 0;
+        file_call("LOAD at $F4A7", 0xF4A7, 0x55, 0, 0, "cxy");  /* behind STA $93 */
+        name_file(1, 8, 1, "STACK");
+        file_call("LOAD over the stack", 0xFFD5, 0, 0, 0, "cxy");
         name_file(1, 8, 1, "NONE");
         file_call("LOAD none", 0xFFD5, 0, 0, 0, "ca");
         file_call("CLALL", 0xFFE7, 0, 0, 0, "");
@@ -387,6 +429,7 @@ static void files(int real, int seed)
     d64_entry dir[20];
     printf("%s: %d files on the disk, %ld/%ld cycles, %d differences\n", real ? "real drive" : "disk image",
            d64_dir(&disk[1], dir, 20), total[0], total[1], bad - before);
+    for (int k = 0; k < 2 && !real; k++) c64_attach_disk(M[k], NULL);     /* the next part may need the bus */
 }
 
 /* ---------- interrupts ---------- */
@@ -476,7 +519,7 @@ int main(int argc, char **argv)
         if (k) c64_load_builtin_roms(M[k]);
         else if (c64_load_roms(M[k], "roms", err, sizeof err, NULL, 0) != 0) {
             printf("ROMs missing: %s\n", err);
-            return 0;
+            return 2;
         }
         c64_reset(M[k]);
         c64_run(M[k], 3000000);
@@ -489,6 +532,10 @@ int main(int argc, char **argv)
     both("RAMTAS", 0xFF87, 0, 0, 0, 0, "");
     both("end of RAMTAS", 0xFD8C, 0, 0x34, 0x56, 0, "axy");
     both("RAMTAS", 0xFF87, 0, 0, 0, 0, "axy");
+    both("RESTOR", 0xFF8A, 0, 0, 0, 0, "");
+    both("VECTOR get", 0xFF8D, 0, 0x00, 0x07, 1, "xc");
+    for (int k = 0; k < 2; k++) M[k]->ram[0x702] ^= 0x01, M[k]->ram[0x71F] ^= 0x02;
+    both("VECTOR set", 0xFF8D, 0, 0x00, 0x07, 0, "xc");
     both("RESTOR", 0xFF8A, 0, 0, 0, 0, "");
     both("IOINIT", 0xFF84, 0, 0, 0, 0, "");
     both("CINT", 0xFF81, 0, 0, 0, 0, "");
@@ -515,6 +562,7 @@ int main(int argc, char **argv)
     for (int i = 0; i < 4; i++) both("UDTIM", 0xFFEA, 0, 0, 0, 0, "");
     both("RDTIM", 0xFFDE, 0, 0, 0, 0, "axy");
     both("STOP", 0xFFE1, 0, 5, 6, 0, "xy");
+    stop_vectors();
     both("GETIN empty", 0xFFE4, 0, 5, 6, 0, "axy");
     both("CLALL", 0xFFE7, 0, 5, 6, 0, "x");
     both("OPEN screen", 0xFFC0, 0, 5, 6, 0, "c");
@@ -523,7 +571,10 @@ int main(int argc, char **argv)
     both("OPEN 7,3", 0xFFC0, 0, 5, 6, 0, "c");
     both("CHKIN 7", 0xFFC6, 0, 7, 6, 0, "c");
     both("CHKOUT 7", 0xFFC9, 0, 7, 6, 0, "c");
-    both("CHKIN 9", 0xFFC6, 0, 9, 6, 0, "ac");
+    for (int i = 0; i < 2; i++) {               /* a file that is not open: ST gets 0 */
+        for (int k = 0; k < 2; k++) M[k]->ram[0x90] = 0x42;
+        both(i ? "CHKOUT 9" : "CHKIN 9", i ? 0xFFC9 : 0xFFC6, 0, 9, 6, 0, "ac");
+    }
     both("CLRCHN", 0xFFCC, 0, 9, 6, 0, "");
     both("CLOSE 7", 0xFFC3, 7, 0, 0, 0, "c");
     const char *part = argc > 3 ? argv[3] : "kls";

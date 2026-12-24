@@ -859,6 +859,7 @@ int c64_snapshot_save(const c64 *m, uint8_t *out, size_t len)
     if (kernal_is_own(m->kernal)) {             /* what our KERNAL is waiting for, in its place */
         put32(copy->kernal, kernal_state_id());
         memcpy(copy->kernal + 8, &m->k, sizeof m->k);
+        memcpy(copy->kernal + 8 + sizeof m->k, &m->k_outer, sizeof m->k_outer);
     }
     copy->cpu.read = NULL; copy->cpu.write = NULL; copy->cpu.ctx = NULL;
     copy->vic.mem = NULL; copy->vic.ctx = NULL; copy->vic.color_ram = NULL;
@@ -936,14 +937,20 @@ int c64_snapshot_load(c64 *m, const uint8_t *in, size_t len)
     c64 *s = (c64 *)malloc(sizeof *s);
     if (!s) return -1;
     memcpy(s, in + off, SNAP_STATE);
-    kernal_state k = { 0 };
-    if (kernal_is_own(m->kernal) && get32(s->kernal) == kernal_state_id()) memcpy(&k, s->kernal + 8, sizeof k);
+    kernal_state k = { 0 }, k_outer = { 0 };
+    if (kernal_is_own(m->kernal) && get32(s->kernal) == kernal_state_id()) {
+        memcpy(&k, s->kernal + 8, sizeof k);
+        memcpy(&k_outer, s->kernal + 8 + sizeof k, sizeof k_outer);
+        if (k.bit & ~15) k.bit = 0;             /* in a damaged file */
+        if (k_outer.bit & ~15) k_outer.bit = 0;
+    }
     memcpy(s->basic, m->basic, sizeof s->basic);
     memcpy(s->kernal, m->kernal, sizeof s->kernal);
     memcpy(s->chargen, m->chargen, sizeof s->chargen);
     s->disk = m->disk;
     memcpy((uint8_t *)s + SNAP_STATE, (const uint8_t *)m + SNAP_STATE, sizeof *s - SNAP_STATE);     /* what is plugged in */
     s->k = k;
+    s->k_outer = k_outer;
     memcpy(m, s, sizeof *m);
     free(s);
     m->cpu.read = bus_read; m->cpu.write = bus_write; m->cpu.ctx = m;
