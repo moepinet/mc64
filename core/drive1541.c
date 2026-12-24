@@ -206,6 +206,7 @@ void drive1541_reset(drive1541 *d)
     d->sync = 0;
     d->bitcount = 0;
     d->ca1_low = 0;
+    memset(&d->dos, 0, sizeof d->dos);
     cpu_reset(&d->cpu);
 }
 
@@ -214,6 +215,7 @@ int drive1541_load_rom(drive1541 *d, const uint8_t *data, size_t len)
     if (len != 16384) return -1;
     memcpy(d->rom, data, 16384);
     d->has_rom = 1;
+    d->own_dos = dos_is_own(d->rom);
     return 0;
 }
 
@@ -222,6 +224,7 @@ int drive1541_load_rom_halves(drive1541 *d, const uint8_t *lo, const uint8_t *hi
     memcpy(d->rom, lo, 8192);
     memcpy(d->rom + 8192, hi, 8192);
     d->has_rom = 1;
+    d->own_dos = 0;
     return 0;
 }
 
@@ -321,12 +324,12 @@ int drive1541_flush(drive1541 *d)
 
 #define STATE_SIZE offsetof(drive1541, rom)
 
-size_t drive1541_state_size(void)
+size_t drive1541_state_size(int own_dos)
 {
-    return STATE_SIZE;
+    return STATE_SIZE + (own_dos ? sizeof(dos_state) : 0);
 }
 
-uint32_t drive1541_state_layout(void)
+uint32_t drive1541_state_layout(int own_dos)
 {
     const uint32_t v[] = {
         (uint32_t)STATE_SIZE, (uint32_t)sizeof(cpu6510), (uint32_t)sizeof(via6522),
@@ -337,7 +340,7 @@ uint32_t drive1541_state_layout(void)
     uint32_t h = 2166136261u;                          /* FNV-1a */
     for (size_t i = 0; i < sizeof v / sizeof v[0]; i++)
         for (int k = 0; k < 4; k++) h = (h ^ ((v[i] >> (8 * k)) & 0xFF)) * 16777619u;
-    return h;
+    return own_dos ? h ^ dos_state_id() : h;
 }
 
 void drive1541_save_state(const drive1541 *d, uint8_t *out)
@@ -348,14 +351,17 @@ void drive1541_save_state(const drive1541 *d, uint8_t *out)
     copy.via1.port_in = NULL; copy.via1.ctx = NULL;
     copy.via2.port_in = NULL; copy.via2.ctx = NULL;
     memcpy(out, &copy, STATE_SIZE);
+    if (d->own_dos) memcpy(out + STATE_SIZE, &d->dos, sizeof d->dos);
 }
 
 void drive1541_load_state(drive1541 *d, const uint8_t *in)
 {
     memcpy(d, in, STATE_SIZE);
+    if (d->own_dos) memcpy(&d->dos, in + STATE_SIZE, sizeof d->dos);
     d->cpu.read = mem_read; d->cpu.write = mem_write; d->cpu.ctx = d;
     d->via1.port_in = via1_port; d->via1.ctx = d;
     d->via2.port_in = via2_port; d->via2.ctx = d;
+    if (d->own_dos && !dos_state_ok(&d->dos)) drive1541_reset(d);       /* a damaged file: the drive starts again */
 }
 
 void drive1541_tick(drive1541 *d)
@@ -364,6 +370,7 @@ void drive1541_tick(drive1541 *d)
         via_ca1(&d->via2, 1);
         d->ca1_low = 0;
     }
+    if (d->own_dos && cpu_at_fetch(&d->cpu)) dos_run(d);
     cpu_step(&d->cpu);
     via_tick(&d->via1);
     via_tick(&d->via2);

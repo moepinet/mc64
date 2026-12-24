@@ -32,6 +32,14 @@ static void load_program(drive1541 *d, const uint8_t *code, size_t len)
     drive1541_reset(d);
 }
 
+static void write_file(const char *path, const uint8_t *data, size_t len)
+{
+    FILE *f = fopen(path, "wb");
+    if (!f) return;
+    fwrite(data, 1, len, f);
+    fclose(f);
+}
+
 static void run(drive1541 *d, long cycles)
 {
     while (cycles-- > 0) drive1541_tick(d);
@@ -125,16 +133,30 @@ static const char *type_wait(c64host *h, const char *text, double max)
     return screen;
 }
 
-static void real_dos(void)
+/* what the machine has done n s from now */
+static uint32_t ram_after(c64host *h, double n)
 {
+    static uint8_t ram[65536];
+    host_run(h, n);
+    for (int i = 0; i < 65536; i++) ram[i] = c64host_ram(h, (uint16_t)i);
+    return c64_crc32(ram, sizeof ram);
+}
+
+enum { ORIGINAL, BUILTIN, OWN_DOS };
+
+static void real_dos(int which)
+{
+    static const char *const names[] = { "original ROMs", "built-in ROMs", "original ROMs with our DOS" };
     c64host *h = c64host_create();
     char err[256];
-    if (c64host_load_roms(h, "roms", err, sizeof err) != 0 || c64host_load_drive_rom(h, "roms") != 0) {
-        printf("(no C64 or 1541 ROMs in roms/: real DOS tests skipped)\n");
+    printf("%s:\n", names[which]);
+    if ((which == BUILTIN ? c64host_use_roms(h, C64HOST_ROMS_BUILTIN) : c64host_load_roms(h, "roms", err, sizeof err)) != 0 ||
+        (which == ORIGINAL && c64host_load_drive_rom(h, "roms") != 0)) {
+        printf("(no C64 or 1541 ROMs in roms/: skipped)\n");
         c64host_destroy(h);
         return;
     }
-    check(c64host_set_true_drive(h, 1) == 0, "real DOS: drive on");
+    check(c64host_set_true_drive(h, 1) == 0 && c64host_own_dos(h) == (which != ORIGINAL), "real DOS: drive on");
     host_run(h, 3.0);
     c64host_new_disk(h, "echt");
     const char *sc = type_wait(h, "new\r10 print \"echt\"\rsave \"prog\",8\r", 60);
@@ -155,9 +177,32 @@ static void real_dos(void)
     sc = type_wait(h, "list\r", 5);
     const char *ls = strstr(sc, "LIST");
     check(ls && strstr(ls, "10 PRINT \"ECHT\"") != NULL, "real DOS: LOAD reads it back");
+    /* snapshots in the middle of a LOAD: it goes on as if nothing had happened */
+    int same = 0;
+    c64host_paste(h, "load \"prog\",8\r");
+    host_run(h, 1.4);
+    for (int i = 0; i < 12; i++) {
+        host_run(h, 0.237);
+        size_t slen = 0;
+        uint8_t *snap = c64host_snapshot_save(h, &slen);
+        uint32_t a = ram_after(h, 0.5);
+        c64host_snapshot_load(h, snap, slen);
+        same += a == ram_after(h, 0.5);
+        c64host_snapshot_load(h, snap, slen);
+        free(snap);
+    }
+    check(same == 12, "real DOS: snapshots during LOAD go on exactly");
+    type_wait(h, "\r", 60);
     sc = type_wait(h, "verify \"prog\",8\r", 60);
     const char *vf = strstr(sc, "VERIFYING");
     check(vf && strstr(vf, "\nOK"), "real DOS: VERIFY OK");
+    /* an interrupt routine calls a function (JSR $FFCC, JMP $EA31) while LOAD waits */
+    type_wait(h, "poke49152,32:poke49153,204:poke49154,255:poke49155,76:poke49156,49:poke49157,234\r", 5);
+    type_wait(h, "poke56333,127:poke788,0:poke789,192:poke56333,129\r", 5);
+    sc = type_wait(h, "load \"prog\",8\r", 60);
+    const char *ld = strstr(sc, "LOADING");
+    check(ld && strstr(ld, "READY.") && !strstr(ld, "ERROR"), "real DOS: CLRCHN from an interrupt during LOAD");
+    type_wait(h, "poke56333,127:poke788,49:poke789,234:poke56333,129\r", 5);
     /* The original ROMs have a race here: the drive answers TALK with a CLK pulse of
      * 67 cycles, and the C64 looks every 27 cycles. If the VIC stops it for 43 cycles
      * in this moment, it misses the pulse and waits forever. So not at any time. */
@@ -171,11 +216,12 @@ static void real_dos(void)
 
 /* ---------- the fast drive hands over to the real one ---------- */
 
-static c64host *host_with(const d64 *disk)
+static c64host *host_with(int which, const d64 *disk)
 {
     c64host *h = c64host_create();
     char err[256];
-    if (c64host_load_roms(h, "roms", err, sizeof err) != 0 || c64host_load_drive_rom(h, "roms") != 0) {
+    if ((which == BUILTIN ? c64host_use_roms(h, C64HOST_ROMS_BUILTIN) : c64host_load_roms(h, "roms", err, sizeof err)) != 0 ||
+        (which == ORIGINAL && c64host_load_drive_rom(h, "roms") != 0)) {
         c64host_destroy(h);
         return NULL;
     }
@@ -208,7 +254,7 @@ static uint32_t files_crc(c64host *h)
 
 /* The same programs with the real drive from the start and with the fast one, which
  * has to hand over: same screen, same files. */
-static void take_over(void)
+static void take_over(int which)
 {
     static const struct { const char *what, *text, *want; } programs[] = {
         { "a file is written while another one is read",
@@ -237,7 +283,7 @@ static void take_over(void)
     d64_format(&disk, "TAKEOVER", "TO");
     d64_save(&disk, (const uint8_t *)"DATA", 4, data, sizeof data);
     d64_sector(&disk, 18, 1)[2] = 0x80 | D64_SEQ;
-    c64host *real = host_with(&disk), *h = host_with(&disk);
+    c64host *real = host_with(which, &disk), *h = host_with(which, &disk);
     if (!real || !h) {
         printf("(no C64 or 1541 ROMs in roms/: skipped)\n");
         return;
@@ -302,8 +348,13 @@ static void take_over(void)
     d64_free(&disk);
 }
 
-int main(void)
+int main(int argc, char **argv)
 {
+    if (argc > 1) {                             /* only one of the parts with a DOS */
+        real_dos(atoi(argv[1]));
+        take_over(atoi(argv[1]));
+        return errors != 0;
+    }
     d64 img = { 0 };
     d64_format(&img, "DRIVE TEST", "DT");
     drive1541 *d = calloc(1, sizeof *d);
@@ -398,7 +449,7 @@ int main(void)
     check(e->cycles - c0 == DRIVE1541_HZ, "clock: 1000000 drive cycles per 985248 C64 cycles");
 
     /* drive state in snapshots: same continuation after save and load */
-    uint8_t *st = malloc(drive1541_state_size());
+    uint8_t *st = malloc(drive1541_state_size(0));
     drive1541_save_state(d, st);
     run(d, 5000);
     uint16_t pc1 = d->cpu.pc;
@@ -415,33 +466,53 @@ int main(void)
     memcpy(rom, loop, sizeof loop);
     memcpy(rom + 0x2000, "CBM DOS V2.6 1541", 17);
     rom[0x3FFC] = 0x00; rom[0x3FFD] = 0xC0;
-    FILE *f = fopen("build/test1541/mydos.bin", "wb");
-    if (f) {
-        fwrite(rom, 1, sizeof rom, f);
-        fclose(f);
-    }
+    write_file("build/test1541/mydos.bin", rom, sizeof rom);
     c64host *h = c64host_create();
-    check(c64host_set_true_drive(h, 1) == -1, "host: no ROM, no real 1541");
+    check(c64host_use_roms(h, C64HOST_ROMS_BUILTIN) == 0 && c64host_set_true_drive(h, 1) == 0 && c64host_true_drive(h) &&
+          c64host_own_dos(h), "host: real 1541 with our DOS");
+    c64host_render(h, NULL, 4410);
+    size_t olen = 0;
+    uint8_t *osnap = c64host_snapshot_save(h, &olen);
+    check(osnap && olen == c64_snapshot_size() + 12 + drive1541_state_size(1), "snapshot carries the state of our DOS");
     check(c64host_load_drive_rom(h, "build/test1541") == 0, "host: 1541 ROM found by its content");
-    check(c64host_set_true_drive(h, 1) == 0 && c64host_true_drive(h), "host: real 1541 on");
+    check(c64host_own_dos(h), "the built-in ROMs stay with our DOS");
+    c64_load_builtin_roms(m);                   /* the same ROMs as files */
+    write_file("build/test1541/basic.rom", m->basic, sizeof m->basic);
+    write_file("build/test1541/kernal.rom", m->kernal, sizeof m->kernal);
+    write_file("build/test1541/chargen.rom", m->chargen, sizeof m->chargen);
+    char err[256] = "";
+    check(c64host_load_roms(h, "build/test1541", err, sizeof err) == 0 && !c64host_own_dos(h), "ROM files: with the drive's one");
     c64host_render(h, NULL, 4410);
     size_t slen = 0;
     uint8_t *snap = c64host_snapshot_save(h, &slen);
-    check(snap && slen == c64_snapshot_size() + 12 + drive1541_state_size(), "snapshot carries the drive state");
+    check(snap && slen == c64_snapshot_size() + 12 + drive1541_state_size(0), "snapshot carries the drive state");
     c64host_set_true_drive(h, 0);
     check(c64host_snapshot_check(h, snap, slen, NULL) == 0, "snapshot check: drive block understood");
     check(c64host_snapshot_load(h, snap, slen) == 0 && c64host_true_drive(h), "loading it turns the real 1541 on");
+    check(c64host_snapshot_check(h, osnap, olen, NULL) == 0 && c64host_snapshot_load(h, osnap, olen) == 0 && c64host_own_dos(h),
+          "a snapshot of our DOS switches to it");
+    check(c64host_snapshot_load(h, snap, slen) == 0 && !c64host_own_dos(h), "and one of the ROM back");
+    c64host_reset(h);
+    check(!c64host_own_dos(h) && c64host_use_roms(h, C64HOST_ROMS_BUILTIN) == 0 && c64host_own_dos(h), "built-in ROMs: our DOS again");
     c64host *g = c64host_create();
     check((c64host_snapshot_check(g, snap, slen, NULL) & C64SNAP_NEEDS_1541) != 0,
           "without the ROM: warning NEEDS_1541");
     check(c64host_snapshot_load(g, snap, slen) == 0 && !c64host_true_drive(g), "and it loads with the fast drive");
+    c64host_use_roms(g, C64HOST_ROMS_BUILTIN);
+    check(c64host_snapshot_check(g, osnap, olen, NULL) == 0 && c64host_snapshot_load(g, osnap, olen) == 0 && c64host_true_drive(g),
+          "one of our DOS needs no ROM");
     free(snap);
+    free(osnap);
     c64host_destroy(g);
     c64host_destroy(h);
 
-    real_dos();
-    printf("the real 1541 takes over:\n");
-    take_over();
+    real_dos(ORIGINAL);
+    real_dos(BUILTIN);
+    real_dos(OWN_DOS);
+    for (int which = ORIGINAL; which <= OWN_DOS; which++) {
+        printf("the real 1541 takes over, %s:\n", which == ORIGINAL ? "original ROMs" : which == BUILTIN ? "built-in ROMs" : "original ROMs with our DOS");
+        take_over(which);
+    }
 
     drive1541_eject(d);
     free(d);

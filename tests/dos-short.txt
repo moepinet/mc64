@@ -1,0 +1,93 @@
+# very short files: the original reads a file of one byte wrong (4 bytes)
+!disk SHORT,S1
+o 2 EMPTY,S,W
+c 2
+s
+o 2 ONE,S,W
+w 2 X
+c 2
+s
+o 2 TWO,S,W
+w 2 XY
+c 2
+s
+o 1 PONE
+w 1 X
+c 1
+s
+o 2 EMPTY
+R 2
+c 2
+s
+o 2 ONE
+R 2
+c 2
+s
+o 2 TWO
+R 2
+c 2
+s
+o 0 PONE
+R 0
+c 0
+s
+o 0 *
+R 0
+c 0
+s
+# one byte in the second block
+o 2 LONG,S,W
+W 2 255
+c 2
+o 2 LONG
+R 2
+c 2
+s
+# byte by byte
+o 2 PONE,P,R
+r 2 1
+s
+r 2 1
+r 2 2
+r 2 3
+s
+c 2
+# more behind the one byte, copies
+o 2 ONE,S,A
+w 2 Z
+c 2
+s
+o 2 ONE
+R 2
+c 2
+o 15 C:ONE2=PONE
+s
+o 2 ONE2
+R 2
+c 2
+o 15 C:ALL=EMPTY,TWO,PONE,TWO
+s
+o 2 ALL
+R 2
+c 2
+o 0 $
+R 0
+c 0
+!cmp
+# a last block with a wrong length: all of it is read
+!disk ODD,OD
+o 2 A,S,W
+W 2 253
+c 2
+o 3 #
+w 15 U1:3,0,17,0
+s
+w 15 B-P:3,0
+w 3 {00}{01}
+w 15 U2:3,0,17,0
+s
+c 3
+o 2 A
+R 2
+c 2
+s

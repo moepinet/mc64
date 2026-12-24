@@ -11,6 +11,7 @@
 
 #include "cia6526.h"
 #include "cpu6510.h"
+#include "kernal.h"
 #include "sid6581.h"
 #include "vic6569.h"
 
@@ -79,17 +80,20 @@ typedef struct c64 {
     struct d64 *disk;      /* disk in drive 8 (owned by the caller) or NULL */
     int disk_result;       /* last SAVE: 1 = saved, -1 = full, -2 = invalid name */
 
-    /* everything from here on is not part of a snapshot */
+    /* not in the state of a snapshot (k has a place of its own in it) */
     struct drive1541 *drive;   /* real 1541 on the serial bus (owned by the caller) or NULL */
+    struct datasette *tape;    /* datasette with TAP images (owned by the caller) or NULL */
     struct drive1541 *spare;   /* the same, switched on, but not connected (c64_attach_spare) */
     uint32_t spare_wait;       /* cycles until it is ready for the next step, */
     uint8_t spare_new;         /* which is to read the disk's ID and BAM */
     uint8_t spare_stale;       /* the image has changed since the spare drive got it */
     uint8_t spare_loaded;      /* programs have put something into its memory */
+    kernal_state k, k_outer;   /* our own KERNAL while it waits (kernal.h); k_outer waits for k */
     uint8_t stick[2];          /* joysticks without the mouse buttons */
     uint8_t mouse_port;        /* mouse in control port 1 or 2, 0 = none */
     uint8_t mouse_x, mouse_y, mouse_buttons;
     uint8_t pot[2];            /* POTX, POTY as measured last */
+    uint8_t user_low;          /* user port: lines PB0-PB7 that somebody pulls to 0 */
 } c64;
 
 void c64_init(c64 *m);
@@ -105,6 +109,9 @@ static inline uint32_t c64_hz(const c64 *m) { return m->vic.ntsc ? C64_NTSC_HZ :
  * err says what is missing. info receives one line per ROM (name, CRC32). */
 int c64_load_roms(c64 *m, const char *dir, char *err, size_t errlen,
                   char *info, size_t infolen);
+
+/* Our own ROMs (rom/), part of the program, instead of ROM files. Reset afterwards. */
+void c64_load_builtin_roms(c64 *m);
 
 /* Kind of a ROM file by content (for arbitrary file names, e.g. on the
  * iPhone): 4 KB = character set, 8 KB with "CBMBASIC" = BASIC, 8 KB with
@@ -125,6 +132,8 @@ void c64_run(c64 *m, uint64_t cycles);
 /* Keys (C64K_...), RESTORE (triggers NMI), joystick port 1 or 2 */
 void c64_key(c64 *m, int key, int down);
 void c64_restore(c64 *m, int down);
+/* Level at the RS-232 input of the user port: PB0 and FLAG of CIA 2 */
+void c64_rxd(c64 *m, int level);
 void c64_joystick(c64 *m, int port, uint8_t bits);
 
 /* Mouse (Commodore 1351) in control port 1 or 2, 0 = pulled out. It puts the lowest
@@ -221,6 +230,17 @@ uint16_t c64_screen_addr(const c64 *m);
 
 /* Write like the CPU (with banking and I/O) */
 void c64_poke(c64 *m, uint16_t addr, uint8_t val);
+
+/* Read like the CPU, with side effects */
+uint8_t c64_read(c64 *m, uint16_t addr);
+
+/* For our own KERNAL (kernal.c): the disk image as drive 8. LOAD and SAVE with
+ * the KERNAL's variables, both set PC; the byte in $95 to the drive (1 = it was
+ * for the drive); a byte from the drive (0 = it is not talking). */
+void c64_image_load(c64 *m);
+void c64_image_save(c64 *m);
+int c64_image_send(c64 *m);
+int c64_image_receive(c64 *m, uint8_t *byte);
 
 /* Memory as seen by the CPU, without side effects (I/O returns a register copy). */
 uint8_t c64_peek(const c64 *m, uint16_t addr);

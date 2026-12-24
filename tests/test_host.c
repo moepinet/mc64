@@ -1,7 +1,8 @@
 /*
  * test_host.c – host layer c64host without a window: clock via the
  * samples, keys with minimum duration, SHIFT rules, paste, .prg, RESTORE,
- * picture and sound. Needs the ROMs in roms/ (otherwise skipped).
+ * picture and sound. With the ROMs in roms/ (skipped without them) or, as
+ * "test_host builtin", with our own ROMs.
  */
 #include <math.h>
 #include <stddef.h>
@@ -217,18 +218,23 @@ static void mouse(void)
     check(c64host_mouse_state(h, NULL, NULL) == C64HOST_MOUSE_NONE, "no mouse any more after a restart");
 }
 
-int main(void)
+int main(int argc, char **argv)
 {
     h = c64host_create();
     char err[512];
-    if (c64host_load_roms(h, "roms", err, sizeof err) != 0) {
+    int builtin = argc > 1 && !strcmp(argv[1], "builtin");
+    if (builtin) {
+        c64host_use_roms(h, C64HOST_ROMS_BUILTIN);
+        check(c64host_roms(h) == C64HOST_ROMS_BUILTIN && c64host_use_roms(h, C64HOST_ROMS_FILES) == -1,
+              "built-in ROMs in use, no files yet");
+    } else if (c64host_load_roms(h, "roms", err, sizeof err) != 0) {
         printf("ROMs missing (%s): test skipped\n", err);
         c64host_destroy(h);
         return 0;
     }
 
     /* ROM kind by content */
-    {
+    if (!builtin) {
         static const struct { const char *file; int kind; } roms[] = {
             { "roms/basic.rom", C64_ROM_BASIC }, { "roms/kernal.rom", C64_ROM_KERNAL },
             { "roms/chargen.rom", C64_ROM_CHARGEN }, { "roms/basic-kernal-16k.bin", C64_ROM_BASIC_KERNAL },
@@ -410,14 +416,8 @@ int main(void)
     typed("10 open2,8,2,\"missing\":close2:open15,8,15:input#15,a,b$:printa;b$:close15\nrun\n");
     check(on_screen("\n 62 FILE NOT FOUND"), "OPEN of a missing file: 62,FILE NOT FOUND");
     typed("10 open3,8,3,\"neu,s,w\":close3:open15,8,15:input#15,a,b$:printa;b$:close15\nrun\n");
-    check(on_screen("\n 26 WRITE PROTECT ON"), "OPEN for writing without a real 1541: 26,WRITE PROTECT ON");
-    if (c64host_load_drive_rom(h, "roms") == 0) {
-        typed("run\n");
-        for (int i = 0; i < 40 && !on_screen("\n 0 OK"); i++) run(0.25, NULL);
-        check(on_screen("\n 0 OK") && c64host_true_drive(h), "with its ROM the real 1541 takes over");
-        c64host_reset(h);
-        run(3.0, NULL);
-    }
+    for (int i = 0; i < 40 && !on_screen("\n 0 OK"); i++) run(0.25, NULL);
+    check(on_screen("\n 0 OK") && c64host_true_drive(h), "OPEN for writing: the real 1541 takes over");
 
     /* Autostart from disk: LOAD"*",8,1 and RUN */
     d64 disk = { 0 };
@@ -554,7 +554,9 @@ int main(void)
     size_t slen = 0;
     uint8_t *snap = c64host_snapshot_save(h, &slen);
     int no_rom = snap != NULL;
-    for (size_t i = 0; no_rom && i < 8192; i++) no_rom = snap[C64_SNAPSHOT_HEADER + offsetof(c64, kernal) + i] == 0;
+    /* what our own KERNAL is waiting for has its place at the beginning */
+    for (size_t i = builtin ? 8 + sizeof(kernal_state) : 0; no_rom && i < 8192; i++)
+        no_rom = snap[C64_SNAPSHOT_HEADER + offsetof(c64, kernal) + i] == 0;
     for (size_t i = 0; no_rom && i < 8192; i++) no_rom = snap[C64_SNAPSHOT_HEADER + offsetof(c64, basic) + i] == 0;
     for (size_t i = 0; no_rom && i < 4096; i++) no_rom = snap[C64_SNAPSHOT_HEADER + offsetof(c64, chargen) + i] == 0;
     check(no_rom, "snapshot contains no ROMs");
@@ -597,6 +599,17 @@ int main(void)
         check(c64host_snapshot_check(h, (const uint8_t *)"PSID", 4, NULL) == C64SNAP_NOT_SNAPSHOT,
               "not recognized as snapshot");
         free(bad);
+
+        /* half a line is typed, save and load: the KERNAL still knows its beginning */
+        c64host_paste(h, "print 6*");
+        run(1.5, NULL);
+        size_t hlen = 0;
+        uint8_t *half = c64host_snapshot_save(h, &hlen);
+        typed("\n");
+        c64host_snapshot_load(h, half, hlen);
+        typed("111\n");
+        check(on_screen("\n 666 "), "snapshot in the middle of a line that is typed");
+        free(half);
 
         /* with a disk: missing or another disk gives a warning */
         c64host_new_disk(h, "spieldisk");
@@ -714,6 +727,38 @@ int main(void)
     tenths = 0;
     while (!c64host_ready(h) && tenths < 100) { run(0.1, NULL); tenths++; }
     check(c64host_ready(h) && on_screen("BYTES FREE"), "READY. again after reset");
+
+    /* two sets of ROMs: a snapshot brings the one it was saved with */
+    if (c64host_find_roms(h, "roms", err, sizeof err) == 0) {
+        size_t len[2];
+        uint8_t *s[2];
+        for (int k = 0; k < 2; k++) {
+            c64host_use_roms(h, k);
+            run(3.0, NULL);
+            typed(k ? "a=1\n" : "a=2\n");
+            s[k] = c64host_snapshot_save(h, &len[k]);
+        }
+        int ok = 1;
+        for (int i = 0; i < 4; i++) {
+            int k = i % 2;
+            ok &= c64host_snapshot_check(h, s[k], len[k], NULL) == 0 && c64host_snapshot_load(h, s[k], len[k]) == 0 &&
+                  c64host_roms(h) == k;
+            typed("print 40+a\n");
+            ok &= on_screen(k ? "\n 41 " : "\n 42 ");
+        }
+        check(ok, "snapshot switches to its ROMs");
+        c64host_use_roms(h, C64HOST_ROMS_BUILTIN);
+        c64host_snapshot_load(h, s[1], len[1]);
+        ok = c64host_roms(h) == C64HOST_ROMS_FILES;
+        c64host_load_prg(h, prg, sizeof prg, 1);
+        run(4.0, NULL);
+        check(ok && c64host_roms(h) == C64HOST_ROMS_BUILTIN && on_screen("\nPRG OK"), "the next program has the chosen ROMs again");
+        c64host_load_demo(h);
+        ok = c64host_roms(h) == -1 && (c64host_snapshot_check(h, s[0], len[0], NULL) & C64SNAP_OTHER_ROMS);
+        check(ok && c64host_use_roms(h, C64HOST_ROMS_BUILTIN) == 0 && c64host_roms(h) == 0, "demo and back");
+        free(s[0]);
+        free(s[1]);
+    }
 
     mouse();
 

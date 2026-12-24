@@ -1,0 +1,113 @@
+# types of files and =, see dosdiff.c
+!disk TYPES,TY
+o 2 A,S,W
+w 2 SEQUENTIAL A
+c 2
+o 2 B,U,W
+w 2 USER B
+c 2
+o 2 AB,P,W
+w 2 PROGRAM AB
+c 2
+o 2 AC,S,W
+w 2 SEQUENTIAL AC
+c 2
+o 0 *
+R 0
+s
+c 0
+o 0 A
+R 0
+s
+c 0
+o 0 A*
+R 0
+s
+c 0
+o 0 B*
+R 0
+s
+c 0
+o 0 AC
+R 0
+s
+c 0
+o 2 *
+R 2
+s
+c 2
+o 2 *,P
+R 2
+s
+c 2
+o 2 *,U
+R 2
+s
+c 2
+o 2 A,P
+R 2
+s
+c 2
+o 2 A,P,R
+R 2
+s
+c 2
+o 2 AB,S,R
+R 2
+s
+c 2
+o 2 A?,P,R
+R 2
+s
+c 2
+o 2 A?,S,R
+R 2
+s
+c 2
+o 2 B*,S,R
+R 2
+s
+c 2
+o 0 A,S
+R 0
+s
+c 0
+o 0 *,S
+R 0
+s
+c 0
+o 0 *,U
+R 0
+s
+c 0
+o 2 A*,P,A
+s
+c 2
+o 1 A
+s
+c 1
+o 1 A*
+s
+c 1
+o 1 C
+w 1 SAVED
+c 1
+s
+o 2 *,D
+R 2
+s
+c 2
+o 15 S:A*,P
+s
+o 0 $
+R 0
+c 0
+o 0 $*=P
+R 0
+c 0
+o 15 S:*=S
+s
+o 0 $
+R 0
+c 0
+!cmp

@@ -1,0 +1,134 @@
+# LOAD"*": the last file, or the first program, see dosdiff.c
+!disk STARS,ST
+o 2 A,S,W
+w 2 AAA
+c 2
+o 2 B,U,W
+w 2 BBB
+c 2
+o 2 AB,P,W
+w 2 ABAB
+c 2
+o 2 AC,S,W
+w 2 ACAC
+c 2
+o 2 AD,P,W
+w 2 ADAD
+c 2
+o 0 *
+R 0
+c 0
+o 0 AD
+R 0
+c 0
+o 0 *
+R 0
+c 0
+o 2 AC
+R 2
+c 2
+o 0 *
+R 0
+c 0
+o 1 E
+w 1 EEEE
+c 1
+o 0 *
+R 0
+c 0
+o 2 *
+R 2
+c 2
+o 0 NONE
+R 0
+c 0
+o 0 *
+R 0
+c 0
+o 15 I
+s
+o 0 *
+R 0
+c 0
+o 15 S:AB
+s
+o 0 *
+R 0
+c 0
+o 15 R:X=AC
+s
+o 0 *
+R 0
+c 0
+o 0 **
+R 0
+c 0
+o 0 *A
+R 0
+c 0
+o 0 0:*
+R 0
+c 0
+o 0 :*
+R 0
+c 0
+o 0 A*
+R 0
+c 0
+o 2 *=U
+R 2
+s
+c 2
+o 2 *=P
+R 2
+s
+c 2
+o 2 A*=P
+R 2
+s
+c 2
+o 0 *=S
+R 0
+s
+c 0
+o 0 $
+R 0
+c 0
+o 15 S:*=U
+s
+o 15 S:X*=P,E
+s
+o 0 $
+R 0
+c 0
+o 15 S:A=P
+s
+o 0 *
+R 0
+s
+c 0
+o 0 AD
+R 0
+c 0
+!disk OTHER,OT
+o 1 P
+w 1 PPP
+c 1
+o 1 Q
+w 1 QQQQ
+c 1
+o 0 *
+R 0
+c 0
+o 15 N:NEW,NW
+s
+o 1 K
+w 1 KKK
+c 1
+o 1 K
+s
+c 1
+o 0 *
+R 0
+c 0
+!cmp

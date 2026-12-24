@@ -94,8 +94,8 @@ def screen_code(ch):
 
 
 class Assembler:
-    def __init__(self, source, base, size):
-        self.lines = source.splitlines()
+    def __init__(self, source, base, size, name="demo.asm"):
+        self.lines, self.name = source.splitlines(), name
         self.base, self.size = base, size
         self.sym = {}
 
@@ -214,10 +214,10 @@ class Assembler:
                 try:
                     self.line(text)
                 except Exception as e:
-                    sys.exit(f"demo.asm:{no}: {e}\n  {text.strip()}")
+                    sys.exit(f"{self.name}:{no}: {e}\n  {text.strip()}")
             if self.final and not self.changed:
                 return self.rom
-        sys.exit("demo.asm: addresses do not settle")
+        sys.exit(f"{self.name}: addresses do not settle")
 
 
 def read_font(text):
@@ -256,4 +256,5 @@ def main():
     print(f"core/demo_rom.c: {code} bytes of code and data, {8186 - code} free")
 
 
-main()
+if __name__ == "__main__":
+    main()

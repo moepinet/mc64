@@ -4,9 +4,10 @@
 //   build/moepC64.app/Contents/MacOS/moepC64 [-r romdir] [-d disk.d64] [-p file.prg] [--selftest image.png]
 //     [--filters prefix]   (with --selftest: also one picture per screen filter, 3x size)
 //
-// ROMs: -r, else the last chosen folder, else roms/ in the project
-// (next to build/), else roms/ in the current folder. If they are missing, the
-// app asks for the folder. The ROMs are never copied into the app.
+// ROMs: the built-in ones or the user's own files, chosen in the menu "Machine".
+// The files come from the last chosen folder, else roms/ in the project (next to
+// build/), else roms/ in the current folder; they are never copied into the app.
+// -r romdir takes the files there, "-r builtin" the built-in ROMs, for this run only.
 
 import AppKit
 import UniformTypeIdentifiers
@@ -42,7 +43,7 @@ struct Options {
     }
 }
 
-final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
+final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuItemValidation {
     let options: Options
     let host: OpaquePointer = c64host_create()!
     var window: NSWindow!
@@ -61,10 +62,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         LegacyNames.migrate(dir.appendingPathComponent("Schnellspeicher.c64snap"),
                             to: dir.appendingPathComponent("Quicksave.c64snap"))
         buildMenu()
-        guard loadROMs() else {
-            NSApp.terminate(nil)
-            return
-        }
+        loadROMs()
         // the self-test always uses the fast drive: typed text would get lost during a real load
         if options.selftestPNG == nil && UserDefaults.standard.bool(forKey: "trueDrive")
             && c64host_set_true_drive(host, 1) == 0 {
@@ -81,6 +79,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         window = NSWindow(contentRect: view.frame,
                           styleMask: [.titled, .closable, .miniaturizable, .resizable],
                           backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false     // the timer below still uses it while the app ends
         window.title = appName
         window.contentView = view
         window.contentAspectRatio = size
@@ -128,51 +127,99 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
 
     // ---------- ROMs ----------
 
-    private func tryROMs(_ dir: String, _ error: inout String) -> Bool {
+    /// The user's ROM files in a folder; the running C64 goes on
+    private func findROMs(in dir: String) -> Bool {
         var err = [CChar](repeating: 0, count: 512)
-        if c64host_load_roms(host, dir, &err, err.count) == 0 {
-            romDirUsed = dir
-            c64host_load_drive_rom(host, dir)       // optional: real 1541
-            return true
-        }
-        error = String(cString: err)
-        return false
+        let ok = c64host_find_roms(host, dir, &err, err.count) == 0
+        if ok { romDirUsed = dir } else { romError = String(cString: err) }
+        return ok
     }
 
-    private func loadROMs() -> Bool {
+    private func loadROMs() {
         var dirs: [String] = []
-        if let d = options.romDir { dirs.append(d) }
+        if let d = options.romDir, d != "builtin" { dirs.append(d) }
         if let d = UserDefaults.standard.string(forKey: "romDir") { dirs.append(d) }
         let besideApp = Bundle.main.bundleURL.deletingLastPathComponent()
         dirs.append(besideApp.appendingPathComponent("roms").path)
         dirs.append(besideApp.deletingLastPathComponent().appendingPathComponent("roms").path)
         dirs.append(FileManager.default.currentDirectoryPath + "/roms")
 
-        var error = "no ROM folder found"
-        for d in dirs where tryROMs(d, &error) { return true }
-        if options.selftestPNG != nil {
-            print("ROMs: \(error)")
-            exit(2)
-        }
-        while true {
-            let alert = NSAlert()
-            alert.messageText = "ROMs Missing"
-            alert.informativeText = "\(error)\n\nPlease choose the folder with BASIC, KERNAL and "
-                + "character set (your own ROM files)."
-            alert.addButton(withTitle: "Choose Folder …")
-            alert.addButton(withTitle: "Quit")
-            NSApp.activate()
-            guard alert.runModal() == .alertFirstButtonReturn else { return false }
-            let panel = NSOpenPanel()
-            panel.canChooseDirectories = true
-            panel.canChooseFiles = false
-            panel.prompt = "Load ROMs"
-            guard panel.runModal() == .OK, let url = panel.url else { return false }
-            if tryROMs(url.path, &error) {
-                UserDefaults.standard.set(url.path, forKey: "romDir")
-                return true
+        let found = dirs.first(where: findROMs(in:))
+        _ = dirs.first { c64host_load_drive_rom(host, $0) == 0 }        // optional: ROM of the 1541
+        let set: RomSet
+        if let d = options.romDir {
+            set = d == "builtin" ? .builtin : .files
+            if d != "builtin" && d != found {
+                print("ROMs: \(romError)")
+                exit(2)
             }
+        } else {
+            set = RomSet.saved ?? (found == nil ? .builtin : .files)
+            RomSet.saved = set
         }
+        if c64host_use_roms(host, Int32(set.rawValue)) != 0 {
+            c64host_use_roms(host, Int32(C64HOST_ROMS_BUILTIN))         // the files are gone
+        }
+    }
+
+    /// Other ROMs: the C64 is switched off and on, a running game starts again
+    @objc func chooseRomSet(_ sender: NSMenuItem) {
+        guard let set = RomSet(rawValue: sender.tag), sender.state != .on else { return }
+        if set == .files && !hasRomFiles { return chooseRomFolder(sender) }
+        useROMs(set)
+    }
+
+    @objc func chooseRomFolder(_ sender: Any?) {
+        let panel = NSOpenPanel()
+        panel.canChooseDirectories = true
+        panel.canChooseFiles = false
+        panel.prompt = "Use ROMs"
+        panel.message = "Folder with your own ROM files: BASIC, KERNAL and character set, or the 1541's ROM"
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+        let drive = c64host_load_drive_rom(host, url.path) == 0
+        let complete = findROMs(in: url.path)
+        if drive || complete { UserDefaults.standard.set(url.path, forKey: "romDir") }
+        if complete {
+            useROMs(.files)
+        } else if drive {
+            showMessage("1541 ROM Found", "“Real 1541 floppy” uses it when the C64 runs with your own ROM files. "
+                        + "With the built-in ROMs the drive has a built-in one, too.")
+        } else {
+            showMessage("ROMs Incomplete", romError)
+        }
+    }
+
+    private func useROMs(_ set: RomSet) {
+        if inGame {
+            let alert = NSAlert()
+            alert.messageText = "Switch to the Other ROMs?"
+            alert.informativeText = "The C64 is switched off and on"
+                + (started == nil ? "." : " and the game starts again.")
+                + " Save your game first if you want to keep it."
+            alert.addButton(withTitle: "Switch")
+            alert.addButton(withTitle: "Cancel")
+            guard alert.runModal() == .alertFirstButtonReturn else { return }
+        }
+        RomSet.saved = set
+        let url = started, standard = VideoStandard(rawValue: Int(c64host_ntsc(host)))
+        reset(nil)
+        c64host_use_roms(host, Int32(set.rawValue))
+        if let url, FileManager.default.isReadableFile(atPath: url.path) { openFile(url, video: standard) }
+    }
+
+    /// Check marks for the ROMs: a save game may have brought the other ones
+    func validateMenuItem(_ item: NSMenuItem) -> Bool {
+        if item.action == #selector(chooseRomSet(_:)) {
+            item.state = item.tag == Int(c64host_roms(host)) ? .on : .off
+        }
+        return true
+    }
+
+    @objc func about(_ sender: Any?) {
+        let text = [Licenses.builtinROMs, "moepC64 – MIT License", Licenses.app, "BASIC – MIT License",
+                    Licenses.basic, Licenses.mit].joined(separator: "\n\n")
+        NSApp.orderFrontStandardAboutPanel(options: [.credits: NSAttributedString(string: text, attributes: [
+            .font: NSFont.systemFont(ofSize: NSFont.smallSystemFontSize), .foregroundColor: NSColor.labelColor])])
     }
 
     // ---------- Files: programs, disks, snapshots ----------
@@ -191,8 +238,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     private var driveItem: NSMenuItem!
     private var videoItems: [NSMenuItem] = []
     private var started: URL?           // program, disk or tape that was started
-    private var inGame = false
-    private var romDirUsed = "roms"
+    fileprivate var inGame = false
+    private var romDirUsed: String?     // folder of the user's ROM files, if there are any
+    private var romError = ""
+    fileprivate var hasRomFiles: Bool { romDirUsed != nil }
     private var filterItems: [NSMenuItem] = []
     private var tune: SidTune?
 
@@ -600,12 +649,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
 
     @objc func toggleTrueDrive(_ sender: NSMenuItem) {
         let on = sender.state != .on
-        if c64host_set_true_drive(host, on ? 1 : 0) != 0 {
-            showMessage("1541 ROM Missing",
-                        "The real 1541 needs the DOS ROM of the drive (16 KB, e.g. "
-                        + "1541.rom or dos1541) in the ROM folder:\n\(romDirUsed)")
-            return
-        }
+        guard c64host_set_true_drive(host, on ? 1 : 0) == 0 else { return NSSound.beep() }
         sender.state = on ? .on : .off
         UserDefaults.standard.set(on, forKey: "trueDrive")
         updateTitle()
@@ -688,7 +732,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             return i
         }
         submenu(appName, [
-            item("About \(appName)", #selector(NSApplication.orderFrontStandardAboutPanel(_:)), ""),
+            item("About \(appName)", #selector(about(_:)), ""),
             .separator(),
             item("Hide \(appName)", #selector(NSApplication.hide(_:)), "h"),
             item("Quit \(appName)", #selector(NSApplication.terminate(_:)), "q"),
@@ -720,18 +764,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         videoItems = VideoStandard.allCases.map { item($0.title, #selector(videoStandard(_:)), "", tag: $0.rawValue) }
         updateVideoItems()
         driveItem = item("Real 1541 floppy (original speed)", #selector(toggleTrueDrive(_:)), "")
-        submenu("Machine", [
+        let romItems = RomSet.allCases.map { item($0.title, #selector(chooseRomSet(_:)), "", tag: $0.rawValue) }
+            + [item("Choose ROM Folder …", #selector(chooseRomFolder(_:)), "")]
+        var machine: [NSMenuItem] = [
             item("RESTORE", #selector(restore(_:)), "r"),
             item("RUN/STOP + RESTORE", #selector(stopRestore(_:)), "."),
             .separator(),
             item("Reset", #selector(reset(_:)), "r", [.command, .shift]),
-            .separator(),
-        ] + videoItems + [
-            .separator(),
-        ] + sidItems + [
-            .separator(),
-            driveItem,
-        ])
+        ]
+        for group in [videoItems, sidItems, romItems, [driveItem!]] {
+            machine.append(.separator())
+            machine += group
+        }
+        submenu("Machine", machine)
         portItems = [item("Port 1", #selector(joystickPort(_:)), "1", tag: 1),
                      item("Port 2", #selector(joystickPort(_:)), "2", tag: 2)]
         portItems[1].state = .on
@@ -785,13 +830,18 @@ final class Selftest {
         ":": 41, "\r": 36, "$": 21,
     ]
 
-    private var joyOK = true
+    private var joyOK = true, romsOK = true, romsChecked = false
 
     func start() {
         Timer.scheduledTimer(withTimeInterval: 0.1, repeats: true) { [self] t in
             if c64host_ready(app.host) != 0 {
                 t.invalidate()
-                joyOK = joystickKeyCheck()
+                if !romsChecked {               // switches the C64 off and on: wait once more
+                    romsChecked = true
+                    joyOK = joystickKeyCheck()
+                    romsOK = romMenuCheck()
+                    return start()
+                }
                 type()
             } else if Date().timeIntervalSince(started) > 15 {
                 t.invalidate()
@@ -823,6 +873,29 @@ final class Selftest {
             send(s.type, s.chars, s.code)
             step(steps.dropFirst())
         }
+    }
+
+    /// The menu switches the ROMs and shows the ones in use; the C64 then starts again
+    private func romMenuCheck() -> Bool {
+        let saved = RomSet.saved
+        defer { RomSet.saved = saved }
+        if app.inGame { return true }           // would ask first
+        let menus = NSApp.mainMenu?.items.compactMap(\.submenu) ?? []
+        func inUse() -> Int { Int(c64host_roms(app.host)) }
+        func choose(_ set: RomSet) -> Bool {
+            guard let menu = menus.first(where: { $0.items.contains { $0.title == set.title } }) else { return false }
+            menu.update()
+            menu.performActionForItem(at: menu.indexOfItem(withTitle: set.title))
+            menu.update()
+            let marks = RomSet.allCases.filter { menu.item(withTitle: $0.title)?.state == .on }
+            return inUse() == set.rawValue && RomSet.saved == set && marks == [set]
+        }
+        let first = RomSet(rawValue: inUse()) ?? .builtin
+        RomSet.saved = first
+        // without files the menu would ask for their folder
+        let ok = (!app.hasRomFiles || choose(first == .builtin ? .files : .builtin)) && choose(first)
+        print("ROM menu: \(ok ? "ok" : "FAILED")\(app.hasRomFiles ? "" : " (no ROM files, not switched)")")
+        return ok
     }
 
     /// Keyboard as joystick: WASD + space, then arrows + ⌥ (a modifier as fire)
@@ -913,8 +986,9 @@ final class Selftest {
         }
         let sid = info.sid_model == Int32(SID_8580) ? "8580" : info.sid_model == Int32(SID_6581) ? "6581" : "?"
         print("Settings: SID \(sid), filter \(app.view.filter.name)")
-        let ok = expect.allSatisfy { screen.contains($0) } && joyOK
-        finish(ok: ok, reason: ok ? "output matches" : joyOK ? "output missing" : "joystick keys wrong")
+        let ok = expect.allSatisfy { screen.contains($0) } && joyOK && romsOK
+        finish(ok: ok, reason: ok ? "output matches" : !joyOK ? "joystick keys wrong"
+               : !romsOK ? "ROM menu wrong" : "output missing")
     }
 
     private func finish(ok: Bool, reason: String) {

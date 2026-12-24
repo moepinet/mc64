@@ -1,0 +1,27 @@
+# errors on the tape: in one copy, in both, a program that differs
+type 10 REM THE QUICK BROWN FOX JUMPS OVER THE LAZY DOG AND BACK AGAIN\n
+type \cSAVE"A"\n
+until PLAY ON TAPE
+record
+ready
+stop
+# one copy: no error at all
+damage 40900 6
+rewind
+type NEW\n
+type \cLOAD\n
+until PLAY ON TAPE
+play
+ready
+type PRINTST\n
+ready
+mem 0801 0840
+rewind
+# both copies
+damage 42600 4
+type \cLOAD\n
+until PLAY ON TAPE
+play
+ready
+type PRINTST\n
+ready

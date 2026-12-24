@@ -1,12 +1,7 @@
 #!/bin/bash
 # test_cli.sh – drive BASIC through the keyboard matrix, load a .prg.
-# Needs the ROMs in roms/; skipped without them.
+# With the built-in ROMs and, if there are any in roms/, with those, too.
 cd "$(dirname "$0")/.." || exit 1
-CLI=build/c64cli
-if [ ! -f roms/kernal.rom ] && [ ! -f roms/kernal ] && [ ! -f roms/kernal.bin ]; then
-    echo "CLI tests skipped: no ROMs in roms/"
-    exit 0
-fi
 fails=0
 check() {  # name, expected pattern, command...
     local name=$1 pat=$2; shift 2
@@ -21,6 +16,13 @@ check() {  # name, expected pattern, command...
     fi
 }
 
+for ROMS in builtin roms; do
+if [ $ROMS = roms ] && [ ! -f roms/kernal.rom ] && [ ! -f roms/kernal ] && [ ! -f roms/kernal.bin ]; then
+    echo "no ROMs in roms/: only the built-in ones tested"
+    continue
+fi
+echo "ROMs: $ROMS"
+CLI="build/c64cli -r $ROMS"
 check "boot to READY." "READY\." $CLI
 check "PRINT 2+3 typed in" "^| 5 " $CLI -t 'PRINT 2+3\n'
 check "enter program and RUN" "^| 49 " \
@@ -44,6 +46,14 @@ $CLI -s 2 -w build/ton.wav \
     -t 'POKE 54296,15:POKE 54277,0:POKE 54278,240\nPOKE 54273,29:POKE 54272,69:POKE 54276,33\n' \
     >/dev/null 2>&1
 check "SID: sawtooth from BASIC is 440 Hz" "^OK" python3 -I tests/wavfreq.py build/ton.wav 440
+
+# the real 1541, with our own DOS (or the original ROM, if there is one in roms/)
+DISK=build/cli.d64
+build/test_d64 $DISK > /dev/null
+check "real 1541: directory and RUN" "^|HALLO VON DISKETTE" \
+    $CLI -1 -d $DISK -t 'LOAD"$",8\n\w\w\w\w\w\w\w\wLIST\nLOAD"HALLO",8\n\w\w\w\w\w\w\w\wRUN\n'
+
+done
 
 echo "CLI: $fails failed"
 [ $fails -eq 0 ]

@@ -55,7 +55,7 @@ struct SnapshotCheck {
     var warnings: [String] {
         var w: [String] = []
         if has(C64SNAP_OTHER_ROMS) {
-            w.append("It was saved with different ROM files. The program may crash.")
+            w.append("It was saved with ROMs that are not here. The program may crash.")
         }
         if diskMissing {
             w.append("The disk “\(diskName)” is not inserted. If the game loads more data, "
@@ -66,7 +66,7 @@ struct SnapshotCheck {
                      + "if it loads more from the tape, it won't find it.")
         }
         if has(C64SNAP_NEEDS_1541) {
-            w.append("It was saved with the real 1541, whose ROM is missing here. It goes on with the "
+            w.append("It was saved with the original ROM of the 1541, which is missing here. It goes on with the "
                      + "fast drive; if the game loads more with its own fast loader, it hangs.")
         }
         return w

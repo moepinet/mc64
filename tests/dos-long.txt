@@ -1,0 +1,32 @@
+# a relative file with two side sectors, see dosdiff.c
+!disk REL,RE
+o 2 R,L,{FE}
+s
+w 15 P{62}{7A}{00}{01}
+s
+w 2 A
+s
+c 2
+s
+
+o 2 R
+w 15 P{62}{7A}{00}{01}
+R 2
+R 2
+s
+w 15 P{62}{79}{00}{01}
+w 2 B
+w 2 C
+c 2
+o 2 R
+w 15 P{62}{78}{00}{01}
+R 2
+R 2
+R 2
+R 2
+s
+c 2
+s
+o 15 S:R
+s
+!cmp

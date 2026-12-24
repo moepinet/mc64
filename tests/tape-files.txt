@@ -1,0 +1,24 @@
+# data files with OPEN, PRINT#, INPUT#, GET#
+type \cOPEN1,1,1,"NUMBERS":FORI=1TO70:PRINT#1,I:NEXT:PRINTST:CLOSE1\n
+until PLAY ON TAPE
+record
+ready
+type OPEN2,1,2,"LAST":PRINT#2,"ONE LINE":CLOSE2\n
+ready
+stop
+rewind
+swap
+type NEW\n
+type 10 OPEN1,1,0,"NUMBERS"\n
+type 20 INPUT#1,A:S=S+A:N=N+1:IFST=0THEN20\n
+type 30 PRINTN;S;ST:CLOSE1\n
+type 40 OPEN3,1,0:GET#3,A$,B$:PRINTA$B$;ST\n
+type 45 INPUT#3,A$:PRINTA$;ST:GET#3,A$:PRINTASC(A$+CHR$(0));ST:CLOSE3\n
+type 50 OPEN4,1,0,"MORE"\n
+type \cRUN\n
+until PLAY ON TAPE
+play
+ready 100
+type PRINTST\n
+ready
+tape

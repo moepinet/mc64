@@ -1,0 +1,132 @@
+# files that are open while other orders come, see dosdiff.c
+!disk OPEN FILES,OF
+# a listing with another file in between
+o 2 A,S,W
+W 2 100
+c 2
+o 2 B,S,W
+W 2 100
+c 2
+o 2 C,S,W
+W 2 100
+c 2
+o 0 $
+r 0 40
+o 3 A
+r 3 10
+c 3
+R 0
+c 0
+s
+# an open file is not scratched
+!disk OPEN FILES,OF
+o 2 B,P,W
+W 2 300
+c 2
+o 5 B
+w 15 S0:B
+s
+c 5
+o 0 $
+R 0
+c 0
+!cmp
+# rename, copy, append and scratch while files are open
+!disk OPEN FILES,OF
+o 2 B,P,W
+W 2 300
+c 2
+o 2 C,P,W
+W 2 300
+c 2
+o 5 B
+r 5 10
+w 15 R0:D=B
+s
+w 15 C0:E=B
+s
+o 6 B
+r 6 5
+s
+r 5 5
+o 7 C,P,A
+s
+W 7 10
+o 8 C
+s
+r 8 5
+c 7
+c 5
+c 6
+c 8
+o 0 $
+R 0
+c 0
+!cmp
+# scratch while the file is written
+!disk OPEN FILES,OF
+o 2 A,S,W
+W 2 600
+w 15 S0:A
+s
+W 2 600
+c 2
+s
+o 3 B,S,W
+W 3 800
+c 3
+s
+o 0 $
+R 0
+c 0
+o 4 A
+R 4
+c 4
+o 4 B
+R 4
+c 4
+!cmp
+w 15 V0
+s
+o 0 $
+R 0
+c 0
+# the same file twice, and one that is written at the same time
+!disk OPEN FILES,OF
+o 2 A,S,W
+W 2 700
+c 2
+o 2 A
+r 2 20
+o 3 A
+r 3 5
+r 2 5
+c 2
+R 3
+c 3
+o 2 @:A,S,W
+s
+W 2 40
+o 3 A
+s
+c 3
+c 2
+s
+o 3 A
+R 3
+c 3
+o 2 B,S,W
+W 2 260
+o 3 B
+s
+c 3
+o 3 B,S,A
+s
+c 3
+W 2 10
+c 2
+s
+o 0 $
+R 0
+c 0
+!cmp

@@ -3,11 +3,12 @@
 // emulation itself is driven by the audio callback (EmulatorAudio).
 //
 // Storage in the app's Documents folder (in the Files app under
-// "On My iPhone › moepC64"): roms/ (own ROM files, never in the app),
+// "On My iPhone › moepC64"): roms/ (the user's own ROM files, if any),
 // Disks/ (copies of opened .d64 files, SAVE writes into them), Tapes/,
 // Games/, Saves/ (save games with a picture each), Quicksave.c64snap.
 // Before 1.02 these folders had German names; they are moved on start.
-// The built-in demo needs no ROMs; its save games are in Saves/Demo.
+// The C64 runs with the built-in ROMs or with the user's files (RomSet).
+// The built-in demo has save games of its own in Saves/Demo.
 
 import SwiftUI
 import UIKit
@@ -20,8 +21,10 @@ final class Emulator: ObservableObject {
     private var mouseExplained = false
     weak var screen: ScreenView?
 
-    @Published var romsLoaded = false
-    /// The built-in demo runs instead of the C64 with the user's ROMs
+    /// The ROMs in use, and whether the user's files are complete
+    @Published private(set) var romSet = RomSet.builtin
+    @Published private(set) var hasRomFiles = false
+    /// The built-in demo runs instead of the C64
     @Published private(set) var demo = false
     /// Trial or purchase (App Store version); set by the app, otherwise always true
     var unlocked = !Shop.enabled {
@@ -37,8 +40,8 @@ final class Emulator: ObservableObject {
     private var waitingFile: URL?           // opened from outside before the purchases were read
     private var active = true
     private var joystickModeBefore = false  // the user's choice while the demo runs
-    @Published var romError = ""
-    /// The three ROMs and whether each is there (start screen)
+    private var romError = ""
+    /// The user's ROM files and whether each is there
     @Published private(set) var romStatus: [RomStatus] = []
     /// Folder chosen by the user (Files app, iCloud Drive) with ROMs and games
     @Published private(set) var libraryFolder: URL?
@@ -186,7 +189,7 @@ final class Emulator: ObservableObject {
             c64host_sid_model(host, sidModel)
         }
     }
-    /// Real 1541 instead of the fast image traps (needs its DOS ROM), stored
+    /// Real 1541 instead of the fast image traps, stored
     @Published var trueDrive = false {
         didSet {
             guard trueDrive != oldValue, !settingDrive else { return }
@@ -194,8 +197,6 @@ final class Emulator: ObservableObject {
                 settingDrive = true
                 trueDrive = false
                 settingDrive = false
-                alert("1541 ROM Missing", "The real 1541 needs the DOS ROM of the drive "
-                      + "(16 KB, e.g. 1541.rom or dos1541). Choose it with “Change ROM Files …”.")
                 return
             }
             UserDefaults.standard.set(trueDrive, forKey: "trueDrive")
@@ -276,7 +277,9 @@ final class Emulator: ObservableObject {
             try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         }
         restoreLibraryFolder()
-        loadROMs()
+        findROMs()
+        if RomSet.saved == nil { RomSet.saved = hasRomFiles ? .files : .builtin }
+        startROMs()
         timer = Timer.scheduledTimer(withTimeInterval: 0.5, repeats: true) { [weak self] _ in
             self?.writeBackDisk()
             self?.syncDrive()
@@ -303,17 +306,6 @@ final class Emulator: ObservableObject {
         flash("GEOS: tap to click, drag to move the pointer, hold to press", for: 5)
     }
 
-    /// The real 1541 takes over when a program needs it, and leaves again with a restart.
-    /// That does not change the saved setting
-    func syncDrive(tell: Bool = true) {
-        let on = c64host_true_drive(host) != 0
-        guard on != trueDrive else { return }
-        settingDrive = true
-        trueDrive = on
-        settingDrive = false
-        if on && tell { flash("This program needs the real 1541 floppy") }
-    }
-
     // ---------- Messages ----------
 
     func alert(_ title: String, _ text: String = "") {
@@ -332,13 +324,13 @@ final class Emulator: ObservableObject {
     // ---------- ROMs ----------
 
     /// Sort ROM files with arbitrary names by content and store them as
-    /// basic.rom, kernal.rom, chargen.rom
+    /// basic.rom, kernal.rom, chargen.rom and 1541.rom; the result is the kind (C64_ROM_…)
     @discardableResult
-    private func storeROM(_ url: URL, overwrite: Bool) -> Bool {
+    private func storeROM(_ url: URL, overwrite: Bool) -> Int {
         // check the size first, so that games in an iCloud folder are not downloaded
         let size = (try? url.resourceValues(forKeys: [.fileSizeKey]))?.fileSize
-        if let size, ![4096, 8192, 16384].contains(size) { return false }
-        guard let data = Emulator.read(url), [4096, 8192, 16384].contains(data.count) else { return false }
+        if let size, ![4096, 8192, 16384].contains(size) { return Int(C64_ROM_UNKNOWN) }
+        guard let data = Emulator.read(url), [4096, 8192, 16384].contains(data.count) else { return Int(C64_ROM_UNKNOWN) }
         let kind = data.withUnsafeBytes { raw in
             Int(c64_rom_kind(raw.bindMemory(to: UInt8.self).baseAddress, raw.count))
         }
@@ -355,33 +347,72 @@ final class Emulator: ObservableObject {
             put(data.prefix(8192), "basic.rom")
             put(data.suffix(8192), "kernal.rom")
         case C64_ROM_DRIVE1541: put(data, "1541.rom")
-        default: return false
+        default: break
         }
-        return true
+        return kind
     }
 
-    func loadROMs() {
+    /// Looks for the user's ROM files, the running C64 goes on
+    func findROMs() {
         var found = Emulator.files(in: Emulator.romDir, depth: 1) + Emulator.files(in: Emulator.documents, depth: 1)
         if let f = libraryFolder { found += Emulator.files(in: f, depth: 2) }
         for url in found { storeROM(url, overwrite: false) }
-        romStatus = RomStatus.check(in: Emulator.romDir)
+        let drive = c64host_load_drive_rom(host, Emulator.romDir.path) == 0
+        romStatus = RomStatus.check(in: Emulator.romDir, drive: drive)
         var err = [CChar](repeating: 0, count: 512)
-        if c64host_load_roms(host, Emulator.romDir.path, &err, err.count) == 0 {
-            romsLoaded = true
-            if c64host_load_drive_rom(host, Emulator.romDir.path) == 0,
-               UserDefaults.standard.bool(forKey: "trueDrive"), c64host_set_true_drive(host, 1) == 0 {
-                settingDrive = true
-                trueDrive = true
-                settingDrive = false
-            }
-        } else {
-            romsLoaded = false
-            romError = String(cString: err)
+        hasRomFiles = c64host_find_roms(host, Emulator.romDir.path, &err, err.count) == 0
+        romError = hasRomFiles ? "" : String(cString: err)
+    }
+
+    /// Switches the C64 on with the ROMs of the user's choice
+    private func startROMs() {
+        if RomSet.saved != .files || c64host_use_roms(host, Int32(C64HOST_ROMS_FILES)) != 0 {
+            c64host_use_roms(host, Int32(C64HOST_ROMS_BUILTIN))
+        }
+        syncROMs()
+        if UserDefaults.standard.bool(forKey: "trueDrive"), c64host_set_true_drive(host, 1) == 0 {
+            settingDrive = true
+            trueDrive = true
+            settingDrive = false
         }
         updateRunning()
     }
 
-    // ---------- Demo without ROMs ----------
+    /// A save game brings its own ROMs until the next start
+    func syncROMs() {
+        if let now = RomSet(rawValue: Int(c64host_roms(host))), now != romSet { romSet = now }
+    }
+
+    /// The real 1541 takes over when a program needs it, and leaves again with a restart.
+    /// That does not change the saved setting
+    func syncDrive(tell: Bool = true) {
+        let on = c64host_true_drive(host) != 0
+        guard on != trueDrive else { return }
+        settingDrive = true
+        trueDrive = on
+        settingDrive = false
+        if on && tell { flash("This program needs the real 1541 floppy") }
+    }
+
+    /// Other ROMs would switch the C64 off: something is running
+    var isInGame: Bool { inGame }
+
+    /// A restart can start the running program again: not after a save game,
+    /// and a file from outside may not be readable any more
+    var willRestart: Bool { started.map { FileManager.default.isReadableFile(atPath: $0.path) } ?? false }
+
+    /// Other ROMs: the C64 is switched off and on, a game starts again if possible
+    func choose(_ set: RomSet) {
+        guard set == .builtin || hasRomFiles else { return }
+        RomSet.saved = set
+        if demo { return leaveDemo() }
+        let url = willRestart ? started : nil, standard = video
+        reset()
+        startROMs()
+        if let url { open(url, video: standard) }
+    }
+
+    // ---------- Demo ----------
 
     func startDemo() {
         ejectDisk()
@@ -400,7 +431,7 @@ final class Emulator: ObservableObject {
         flash("“Leave Demo” is in the menu")
     }
 
-    /// Back to the C64 with the user's ROMs (or to the start screen)
+    /// Back to the C64
     func leaveDemo() {
         guard demo else { return }
         demo = false
@@ -408,7 +439,7 @@ final class Emulator: ObservableObject {
         title = ""
         gameChanged("")
         screen?.resetAutoBorder()
-        loadROMs()
+        startROMs()
     }
 
     /// From the menu: a running program would be lost
@@ -418,17 +449,22 @@ final class Emulator: ObservableObject {
                                     button: "Start Demo") { [weak self] in self?.startDemo() }
     }
 
-    func importROMs(_ urls: [URL]) {
+    /// Files chosen by the user. The answer: whether the C64 can now start with
+    /// them (nil = no file for the C64 itself), and a message if something is missing
+    func importROMs(_ urls: [URL]) -> (complete: Bool?, message: String?) {
+        var kinds: Set<Int> = []
         for url in urls {
             let access = url.startAccessingSecurityScopedResource()
-            storeROM(url, overwrite: true)
+            kinds.insert(storeROM(url, overwrite: true))
             if access { url.stopAccessingSecurityScopedResource() }
         }
-        loadROMs()
-        if !romsLoaded {
-            let missing = romStatus.filter { !$0.ok }.map(\.title).joined(separator: ", ")
-            alert("ROMs Incomplete", missing.isEmpty ? romError : "Still missing: \(missing)")
-        }
+        findROMs()
+        kinds.remove(Int(C64_ROM_UNKNOWN))
+        if kinds.isEmpty { return (nil, "No ROM file of the C64 or the 1541 was recognized.") }
+        if kinds == [Int(C64_ROM_DRIVE1541)] { return (nil, nil) }
+        if hasRomFiles { return (true, nil) }
+        let missing = romStatus.filter { !$0.ok && !$0.optional }.map(\.title).joined(separator: ", ")
+        return (false, missing.isEmpty ? romError : "Still missing: \(missing)")
     }
 
     // ---------- Folder in the Files app or iCloud Drive ----------
@@ -455,9 +491,7 @@ final class Emulator: ObservableObject {
         }
         UserDefaults.standard.set(data, forKey: "libraryBookmark")
         libraryFolder = url
-        let wasLoaded = romsLoaded
-        loadROMs()
-        if !wasLoaded && romsLoaded { flash("ROMs taken from \(url.lastPathComponent)") }
+        findROMs()
     }
 
     /// Files in a folder and, up to depth, in its subfolders; iCloud items
@@ -522,10 +556,6 @@ final class Emulator: ObservableObject {
 
     /// load and start a .prg, insert a .d64 or .t64 (with autostart) or load a snapshot
     func open(_ url: URL, autostart: Bool = true, video standard: VideoStandard? = nil) {
-        guard romsLoaded else {
-            alert("ROM Files Missing", "To open \(url.lastPathComponent), the C64 needs your own ROM files first.")
-            return
-        }
         guard unlocked else {
             waitingFile = url
             return
@@ -779,6 +809,7 @@ final class Emulator: ObservableObject {
         }
         if rc == 0 {
             syncDrive(tell: false)              // a snapshot may switch the real 1541 on
+            syncROMs()
             syncVideo()
             started = nil
             inGame = true
@@ -855,6 +886,7 @@ final class Emulator: ObservableObject {
         inGame = false
         screen?.resetAutoBorder()
         c64host_reset(host)
+        syncROMs()
     }
 
     /// Switch the song of the SID file (delta = +1 or -1)
@@ -878,28 +910,31 @@ final class Emulator: ObservableObject {
         updateRunning()
     }
 
-    /// The machine runs in the foreground: the demo always, the C64 with its ROMs
-    /// and, in the App Store version, trial or purchase
+    /// The machine runs in the foreground: the demo always, the C64 in the App
+    /// Store version only with trial or purchase
     private func updateRunning() {
-        let run = active && (demo || (romsLoaded && unlocked))
+        let run = active && (demo || unlocked)
         if run { audio.start() } else { audio.pause() }
         UIApplication.shared.isIdleTimerDisabled = run
     }
 }
 
-/// One of the three system ROMs and whether it is in place (start screen)
+/// One of the user's ROM files and whether it is in place
 struct RomStatus: Identifiable {
     let id: String          // file name in roms/
     let title: String
     let ok: Bool
+    var optional = false
 
-    static func check(in dir: URL) -> [RomStatus] {
+    /// drive: the 1541's ROM is there, as one file or as the two chips
+    static func check(in dir: URL, drive: Bool) -> [RomStatus] {
         func ok(_ file: String, _ size: Int) -> Bool {
             let attrs = try? FileManager.default.attributesOfItem(atPath: dir.appendingPathComponent(file).path)
             return (attrs?[.size] as? NSNumber)?.intValue == size
         }
         return [RomStatus(id: "basic.rom", title: "BASIC", ok: ok("basic.rom", 8192)),
                 RomStatus(id: "kernal.rom", title: "KERNAL", ok: ok("kernal.rom", 8192)),
-                RomStatus(id: "chargen.rom", title: "Character set (CHARGEN)", ok: ok("chargen.rom", 4096))]
+                RomStatus(id: "chargen.rom", title: "Character set (CHARGEN)", ok: ok("chargen.rom", 4096)),
+                RomStatus(id: "1541.rom", title: "1541 floppy (optional)", ok: drive, optional: true)]
     }
 }

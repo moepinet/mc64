@@ -26,7 +26,7 @@ Everything to copy into App Store Connect. `tools/checkstore.py` checks the leng
 ### Promotional Text (170)
 
 ```
-Try the built-in demo right away: raster bars, sprites, three-voice music and a little game. With your own ROM files, everything is free for 7 days.
+Try the built-in demo right away: raster bars, sprites, three-voice music and a little game. Everything is free for 7 days.
 ```
 
 ### Keywords (100)
@@ -40,12 +40,12 @@ retro,emulator,8-bit,basic,sid,chiptune,joystick,d64,t64,prg,1541,sprites,demo,h
 ```
 moepC64 is an accurate emulator of the C64 for iPhone and iPad.
 
-IMPORTANT: The app contains no ROM files and no games. To use the C64 you need your own BASIC, KERNAL and CHARGEN ROM files. Without them you can play the built-in demo: raster bars, eight sprites, a scroller, three-voice music and a small game, all written for this app.
+No ROM files needed: BASIC and an operating system of our own are built in. If you have the original ROM files, you can use them instead. The app contains no games; to try it, there is a built-in demo with raster bars, eight sprites, a scroller, three-voice music and a small game.
 
 THE MACHINE
 • Processor, video chip and timers emulated cycle by cycle (PAL and NTSC)
 • Sound chip in two versions: 6581 (old C64) and 8580 (C64C)
-• Optional exact emulation of the 1541 floppy drive at original speed (needs your own 1541 ROM file)
+• Optional exact emulation of the 1541 floppy drive at original speed
 
 YOUR FILES
 • Opens .d64 disks, .t64 tapes, .prg programs and .sid music
@@ -89,7 +89,7 @@ First version in the App Store.
 ### Werbetext (170)
 
 ```
-Sofort ausprobieren: Die eingebaute Demo zeigt Farbbalken, Sprites, dreistimmige Musik und ein kleines Spiel. Mit eigenen ROM-Dateien ist 7 Tage lang alles frei.
+Sofort ausprobieren: Die eingebaute Demo zeigt Farbbalken, Sprites, dreistimmige Musik und ein kleines Spiel. 7 Tage lang ist alles frei.
 ```
 
 ### Schlüsselwörter (100)
@@ -103,12 +103,12 @@ retro,emulator,8-bit,basic,sid,chiptune,joystick,d64,t64,prg,1541,sprites,demo,h
 ```
 moepC64 ist ein genauer Emulator des C64 für iPhone und iPad.
 
-WICHTIG: Die App enthält keine ROM-Dateien und keine Spiele. Für den C64 brauchst du deine eigenen ROM-Dateien BASIC, KERNAL und CHARGEN. Ohne sie kannst du die eingebaute Demo spielen: Farbbalken, acht Sprites, Laufschrift, dreistimmige Musik und ein kleines Spiel, alles eigens für diese App geschrieben.
+Keine ROM-Dateien nötig: BASIC und ein eigenes Betriebssystem sind eingebaut. Wer die originalen ROM-Dateien hat, kann stattdessen sie verwenden. Spiele sind nicht dabei; zum Ausprobieren gibt es eine eingebaute Demo mit Farbbalken, acht Sprites, Laufschrift, dreistimmiger Musik und einem kleinen Spiel.
 
 DIE MASCHINE
 • Prozessor, Videochip und Timer taktgenau emuliert (PAL und NTSC)
 • Soundchip in zwei Versionen: 6581 (alter C64) und 8580 (C64C)
-• Auf Wunsch ein genau emuliertes 1541-Laufwerk in Originalgeschwindigkeit (braucht deine eigene 1541-ROM-Datei)
+• Auf Wunsch ein genau emuliertes 1541-Laufwerk in Originalgeschwindigkeit
 
 DEINE DATEIEN
 • Öffnet .d64-Disketten, .t64-Kassetten, .prg-Programme und .sid-Musik
@@ -165,21 +165,20 @@ Sign-in required: no. Notes:
 ```
 No account is needed.
 
-moepC64 is an emulator of the C64 home computer (guideline 4.7, retro console and PC emulator apps). The system ROMs of the C64 are protected by copyright, so the app does not contain them, does not offer them and does not link to them. Users choose their own files. The app contains no games and offers no downloads.
+moepC64 is an emulator of the C64 home computer (guideline 4.7, retro console and PC emulator apps). The original system ROMs of the C64 are protected by copyright, so the app does not contain them, does not offer them and does not link to them. It has its own replacement: BASIC is built from the source code that Microsoft published under the MIT license (github.com/microsoft/BASIC-M6502, notice under "About ... > Licenses"), the operating system functions and the characters are our own work. Users can also choose ROM files of their own. The app contains no games and offers no downloads.
 
-HOW TO TEST WITHOUT ROM FILES
-1. Start the app and tap "Play the Built-in Demo". This is our own program (source code in the folder "demo" of our public repository) and runs on the same emulated processor, video chip and sound chip.
+HOW TO TEST
+1. Start the app and tap "Play the Demo". This is our own program (source code in the folder "demo" of our public repository) and runs on the same emulated processor, video chip and sound chip.
 2. Tap FIRE to start the game and move with the on-screen joystick. A tap on the picture shows the keyboard.
 3. The menu (blue key with three dots) has quick save, save games, screen filters, the sound chip and "Leave Demo".
+4. With the trial or the full version the C64 starts with "READY.". Tap the picture for the keyboard and type for example PRINT 2+3 and RETURN.
 
 IN-APP PURCHASES
-On the start screen tap "Free Trial and Full Version ...".
+They are on the start screen.
 - "7-day Trial" (non-consumable, free) starts the trial as described in guideline 3.1.1.
 - "Full Version" (non-consumable) unlocks the app for good.
 - "Restore Purchase" is on the same page and under "About ...".
-Both unlock the C64 with the user's own ROM files. The demo is always free. The trial never turns into a purchase by itself; the page states its length, what is locked afterwards and the price.
-
-If you would like to see the app with ROM files, we can provide a video.
+Both unlock the C64 with the user's own programs. The demo is always free. The trial never turns into a purchase by itself; the page states its length, what is locked afterwards and the price.
 
 Source code: https://github.com/moepinet/mc64
 ```
@@ -192,7 +191,7 @@ Collected”).
 ## Age rating
 
 Answer every question with “No” or “None”: no violence, no gambling, no web access,
-no user content, no chat, no ads. The app itself contains only the demo.
+no user content, no chat, no ads. The app itself contains only BASIC and the demo.
 
 ## Export compliance
 
@@ -201,4 +200,4 @@ encryption of its own.
 
 ## Pictures
 
-In `screenshots/`, all taken with the built-in demo: no ROMs, no other people's games.
+In `screenshots/`, all taken with the built-in demo: no original ROMs, no other people's games.

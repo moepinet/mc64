@@ -14,8 +14,6 @@ struct C64App: App {
             Group {
                 if emu.demo {
                     MainView()
-                } else if !emu.romsLoaded {
-                    RomSetupView()
                 } else if shop.access.isOpen {
                     MainView()
                 } else if shop.access == .checking {
@@ -55,8 +53,9 @@ struct MainView: View {
     @State private var showGames = false
     @State private var showShop = false
     @State private var showAbout = false
+    @State private var showROMs = false
 
-    enum ImportMode { case start, insert, roms }
+    enum ImportMode { case start, insert }
 
     @State private var fold: FoldInfo?
     /// Large screen (iPad, the iPhone Duo's inner one)
@@ -108,14 +107,8 @@ struct MainView: View {
             if let f, f.horizontal, !emu.joystickMode { emu.showKeyboard(true) }
         }
         .background(Color.black)
-        .fileImporter(isPresented: $importing, allowedContentTypes: [.item],
-                      allowsMultipleSelection: importMode == .roms) { result in
-            guard case .success(let urls) = result else { return }
-            switch importMode {
-            case .start: if let u = urls.first { emu.open(u, autostart: true) }
-            case .insert: if let u = urls.first { emu.open(u, autostart: false) }
-            case .roms: emu.importROMs(urls)
-            }
+        .fileImporter(isPresented: $importing, allowedContentTypes: [.item]) { result in
+            if case .success(let url) = result { emu.open(url, autostart: importMode == .start) }
         }
         .alert("Blank Disk", isPresented: $askDiskName) {
             TextField("Name", text: $diskName)
@@ -150,6 +143,9 @@ struct MainView: View {
         }
         .sheet(isPresented: $showAbout) {
             AboutView().environmentObject(shop)
+        }
+        .sheet(isPresented: $showROMs) {
+            RomView().environmentObject(emu)
         }
     }
 
@@ -504,7 +500,7 @@ struct MainView: View {
             Button("Reset", systemImage: "power") { emu.reset() }
             Divider()
             if !emu.demo {
-                Button("Change ROM Files …", systemImage: "cpu") { start(.roms) }
+                Button("C64 ROMs …", systemImage: "cpu") { showROMs = true }
                 Button("Built-in Demo", systemImage: "sparkles.tv") { emu.askForDemo() }
                 if case .trial = shop.access {
                     Button("\(shop.status) …", systemImage: "cart") { showShop = true }
@@ -521,99 +517,5 @@ struct MainView: View {
     private func start(_ mode: ImportMode) {
         importMode = mode
         importing = true
-    }
-}
-
-/// Start without ROMs: shows which of the three are missing; the user brings
-/// their own files, from the Files app or iCloud Drive.
-struct RomSetupView: View {
-    @EnvironmentObject var emu: Emulator
-    @EnvironmentObject var shop: Shop
-    @State private var showAbout = false
-    @State private var showShop = false
-    @State private var importing = false
-    @State private var choosingFolder = false
-
-    var body: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 16) {
-                Text("Welcome to moepC64")
-                    .font(.title2.bold())
-                Button {
-                    emu.startDemo()
-                } label: {
-                    Label("Play the Built-in Demo", systemImage: "play.fill")
-                        .frame(maxWidth: .infinity)
-                }
-                .buttonStyle(.borderedProminent)
-                Text("ROM Files Missing")
-                    .font(.headline)
-                    .padding(.top, 8)
-                Text("""
-                    The C64 needs three ROM files. They are protected by copyright \
-                    and therefore not part of the app. Choose your own files; the names \
-                    don't matter, the app recognizes them by their content.
-                    """)
-                VStack(alignment: .leading, spacing: 8) {
-                    ForEach(emu.romStatus) { rom in
-                        Label {
-                            Text(rom.title) + Text(rom.ok ? "  found" : "  missing").foregroundStyle(.secondary)
-                        } icon: {
-                            Image(systemName: rom.ok ? "checkmark.circle.fill" : "xmark.circle.fill")
-                                .foregroundStyle(rom.ok ? .green : .red)
-                        }
-                    }
-                }
-                .padding(12)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .background(RoundedRectangle(cornerRadius: 10).fill(Color(white: 0.12)))
-                Button {
-                    importing = true
-                } label: {
-                    Label("Choose ROM Files …", systemImage: "doc.badge.plus")
-                        .frame(maxWidth: .infinity)
-                }
-                .buttonStyle(.bordered)
-                Button {
-                    choosingFolder = true
-                } label: {
-                    Label("Choose Folder (iCloud Drive, Files) …", systemImage: "folder")
-                        .frame(maxWidth: .infinity)
-                }
-                .buttonStyle(.bordered)
-                Text("""
-                    Or put them in the Files app under “On My \(Emulator.device) › moepC64”. \
-                    A chosen folder is remembered; games in it show up later under “Games …”.
-                    """)
-                    .font(.footnote)
-                    .foregroundStyle(.secondary)
-                if Shop.enabled {
-                    Text("With your ROM files everything is free for \(Shop.trialDays) days, then the full version "
-                         + "is a one-time purchase\(shop.price.isEmpty ? "" : " of \(shop.price)"). The demo is always free.")
-                        .font(.footnote)
-                        .foregroundStyle(.secondary)
-                    Button(shop.access == .full ? "Full Version …" : "Free Trial and Full Version …") { showShop = true }
-                }
-                HStack {
-                    Button("Check Again") { emu.loadROMs() }
-                    Spacer()
-                    Button("About …") { showAbout = true }
-                }
-            }
-            .padding(24)
-            .frame(maxWidth: 520)
-            .frame(maxWidth: .infinity)
-        }
-        .fileImporter(isPresented: $importing, allowedContentTypes: [.item],
-                      allowsMultipleSelection: true) { result in
-            if case .success(let urls) = result { emu.importROMs(urls) }
-        }
-        .sheet(isPresented: $showAbout) { AboutView().environmentObject(shop) }
-        .sheet(isPresented: $showShop) {
-            ShopView(asSheet: true).environmentObject(emu).environmentObject(shop)
-        }
-        .background(Color.clear.fileImporter(isPresented: $choosingFolder, allowedContentTypes: [.folder]) { result in
-            if case .success(let url) = result { emu.chooseLibraryFolder(url) }
-        })
     }
 }

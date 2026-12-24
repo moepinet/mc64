@@ -18,6 +18,8 @@
 #include <time.h>
 
 #include "d64.h"
+#include "datasette.h"
+#include "builtin_rom.h"
 #include "demo_rom.h"
 #include "drive1541.h"
 #include "t64.h"
@@ -34,7 +36,8 @@ static void port_update(c64 *m)
 static uint8_t port_read(const c64 *m)
 {
     /* Inputs: bits 0-2 pulled up, bit 4 (cassette switch) = 1 = no key pressed */
-    return (uint8_t)((m->port_data & m->port_ddr) | ((uint8_t)~m->port_ddr & 0x17));
+    uint8_t in = m->tape && m->tape->button != TAPE_STOP ? 0x07 : 0x17;
+    return (uint8_t)((m->port_data & m->port_ddr) | ((uint8_t)~m->port_ddr & in));
 }
 
 /* ---------- Memory as seen by the VIC-II ---------- */
@@ -144,6 +147,11 @@ void c64_poke(c64 *m, uint16_t a, uint8_t v)
     bus_write(m, a, v);
 }
 
+uint8_t c64_read(c64 *m, uint16_t a)
+{
+    return bus_read(m, a);
+}
+
 uint8_t c64_peek(const c64 *m, uint16_t a)
 {
     if (a >= 0xD000 && a < 0xE000 && (m->bank & 0x03) && (m->bank & 0x04)) {
@@ -181,8 +189,8 @@ static uint8_t cia1_port(void *ctx, int port, uint8_t pa, uint8_t pb)
 static uint8_t cia2_port(void *ctx, int port, uint8_t pa, uint8_t pb)
 {
     (void)pb;
-    if (port == 1) return 0xFF;
     c64 *m = ctx;
+    if (port == 1) return (uint8_t)~m->user_low;
     int clk_low = (pa & 0x10) || (m->drive && drive1541_clk_out(m->drive));
     int data_low = (pa & 0x20) || (m->drive && drive1541_data_out(m->drive));
     return (uint8_t)(0x3F | (clk_low ? 0 : 0x40) | (data_low ? 0 : 0x80));
@@ -328,7 +336,7 @@ static void drive_status(d64 *d, int code, const char *text)
 }
 
 /* at $F4C4: "SEARCHING FOR" is already shown, $B9 = secondary address */
-static void trap_load(c64 *m)
+void c64_image_load(c64 *m)
 {
     uint8_t name[256];
     int len = file_name(m, name);
@@ -363,7 +371,7 @@ static void trap_load(c64 *m)
 }
 
 /* at $F605: start in $C1/$C2, end (exclusive) in $AE/$AF */
-static void trap_save(c64 *m)
+void c64_image_save(c64 *m)
 {
     uint8_t name[256];
     int len = file_name(m, name);
@@ -584,7 +592,7 @@ static void drive_unlisten(c64 *m)
 }
 
 /* ISOUR: byte in $95, under ATN if PA3 drives the line. 1 = handled. */
-static int drive_isour(c64 *m)
+int c64_image_send(c64 *m)
 {
     d64 *d = m->disk;
     d64_drive *v = &d->drive;
@@ -643,9 +651,10 @@ static int drive_isour(c64 *m)
 }
 
 /* ACPTR: next byte from the open channel; the last one with EOI */
-static void drive_acptr(c64 *m)
+int c64_image_receive(c64 *m, uint8_t *byte)
 {
     d64_drive *v = &m->disk->drive;
+    if (!v->talking) return 0;
     d64_channel *c = &v->ch[v->sa];
     uint8_t b = 0x0D;
     if (c->pos < c->len) {
@@ -654,6 +663,14 @@ static void drive_acptr(c64 *m)
     } else {
         m->ram[0x90] |= 0x42;                   /* nothing there: EOI, timeout */
     }
+    *byte = b;
+    return 1;
+}
+
+static void drive_acptr(c64 *m)
+{
+    uint8_t b;
+    if (!c64_image_receive(m, &b)) return;
     m->cpu.a = b;
     m->cpu.p = (uint8_t)((m->cpu.p & ~(CPU_FLAG_N | CPU_FLAG_Z | CPU_FLAG_C)) |
                          (b & 0x80 ? CPU_FLAG_N : 0) | (b ? 0 : CPU_FLAG_Z));
@@ -666,14 +683,14 @@ static void disk_trap(c64 *m)
     const uint8_t *k = m->kernal;
     switch (m->cpu.pc) {
     case 0xF4C4:
-        if (m->ram[0xBA] == 8 && k[0x14C4] == 0xA9 && k[0x14C5] == 0x60) trap_load(m);
+        if (m->ram[0xBA] == 8 && k[0x14C4] == 0xA9 && k[0x14C5] == 0x60) c64_image_load(m);
         break;
     case 0xF605:
         if (m->ram[0xBA] == 8 && k[0x1605] == 0x20 && k[0x1606] == 0xD5 && k[0x1607] == 0xF3)
-            trap_save(m);
+            c64_image_save(m);
         break;
     case 0xED40:                                /* ISOUR: SEI, JSR $EE97 */
-        if (k[0x0D40] == 0x78 && k[0x0D41] == 0x20 && k[0x0D42] == 0x97 && drive_isour(m))
+        if ((k[0x0D40] == 0x78 && k[0x0D41] == 0x20 && k[0x0D42] == 0x97) && c64_image_send(m))
             kernal_return(m);
         break;
     case 0xEE13:                                /* ACPTR: SEI, LDA #0, STA $A5 */
@@ -734,7 +751,8 @@ void c64_tape_trap(c64 *m, const uint8_t *img, size_t len)
     if (m->cpu.pc != 0xF533 || !img || !cpu_at_fetch(&m->cpu) || !(m->bank & 0x02) ||
         m->ram[0xBA] != 1) return;
     const uint8_t *k = m->kernal;
-    if (k[0x1533] == 0x4A && k[0x1534] == 0xB0 && k[0x1535] == 0x03) trap_tape_load(m, img, len);
+    if (kernal_is_own(k) || (k[0x1533] == 0x4A && k[0x1534] == 0xB0 && k[0x1535] == 0x03))
+        trap_tape_load(m, img, len);
 }
 
 void c64_run_tape(c64 *m, uint64_t cycles, const uint8_t *img, size_t len)
@@ -838,6 +856,11 @@ int c64_snapshot_save(const c64 *m, uint8_t *out, size_t len)
     memset(copy->basic, 0, sizeof copy->basic);
     memset(copy->kernal, 0, sizeof copy->kernal);
     memset(copy->chargen, 0, sizeof copy->chargen);
+    if (kernal_is_own(m->kernal)) {             /* what our KERNAL is waiting for, in its place */
+        put32(copy->kernal, kernal_state_id());
+        memcpy(copy->kernal + 8, &m->k, sizeof m->k);
+        memcpy(copy->kernal + 8 + sizeof m->k, &m->k_outer, sizeof m->k_outer);
+    }
     copy->cpu.read = NULL; copy->cpu.write = NULL; copy->cpu.ctx = NULL;
     copy->vic.mem = NULL; copy->vic.ctx = NULL; copy->vic.color_ram = NULL;
     copy->cia1.port_in = NULL; copy->cia1.ctx = NULL;
@@ -914,11 +937,20 @@ int c64_snapshot_load(c64 *m, const uint8_t *in, size_t len)
     c64 *s = (c64 *)malloc(sizeof *s);
     if (!s) return -1;
     memcpy(s, in + off, SNAP_STATE);
+    kernal_state k = { 0 }, k_outer = { 0 };
+    if (kernal_is_own(m->kernal) && get32(s->kernal) == kernal_state_id()) {
+        memcpy(&k, s->kernal + 8, sizeof k);
+        memcpy(&k_outer, s->kernal + 8 + sizeof k, sizeof k_outer);
+        if (k.bit & ~15) k.bit = 0;             /* in a damaged file */
+        if (k_outer.bit & ~15) k_outer.bit = 0;
+    }
     memcpy(s->basic, m->basic, sizeof s->basic);
     memcpy(s->kernal, m->kernal, sizeof s->kernal);
     memcpy(s->chargen, m->chargen, sizeof s->chargen);
     s->disk = m->disk;
     memcpy((uint8_t *)s + SNAP_STATE, (const uint8_t *)m + SNAP_STATE, sizeof *s - SNAP_STATE);     /* what is plugged in */
+    s->k = k;
+    s->k_outer = k_outer;
     memcpy(m, s, sizeof *m);
     free(s);
     m->cpu.read = bus_read; m->cpu.write = bus_write; m->cpu.ctx = m;
@@ -937,6 +969,8 @@ void c64_tick(c64 *m)
         uint16_t pc = m->cpu.pc;
         if (pc == 0xF4C4 || pc == 0xF605 || pc == 0xED40 || pc == 0xEE13 || pc == 0xEDD6) disk_trap(m);
     }
+    if (m->cpu.pc >= 0xE000 && m->kernal[m->cpu.pc & 0x1FFF] == KERNAL_OPCODE && cpu_at_fetch(&m->cpu) &&
+        kernal_is_own(m->kernal)) kernal_run(m);
     cpu_step(&m->cpu);                 /* phase 2: CPU */
     cia_tick(&m->cia1);
     cia_tick(&m->cia2);
@@ -946,6 +980,10 @@ void c64_tick(c64 *m)
         m->tod_acc -= c64_hz(m);
         cia_tod_pulse(&m->cia1);
         cia_tod_pulse(&m->cia2);
+    }
+    if (m->tape) {
+        uint8_t out = (uint8_t)(m->port_data & m->port_ddr);     /* the motor runs while bit 5 is low */
+        if (datasette_tick(m->tape, m->port_ddr & 0x20 && !(out & 0x20), out & 0x08)) cia_flag(&m->cia1);
     }
     if (m->drive) drive_cycle(m);
     else if (m->spare_wait && m->disk) spare_cycle(m);
@@ -962,6 +1000,12 @@ void c64_key(c64 *m, int key, int down)
     if (key < 0 || key > 63) return;
     uint8_t bit = (uint8_t)(1 << (key & 7));
     if (down) m->keys[key >> 3] |= bit; else m->keys[key >> 3] &= (uint8_t)~bit;
+}
+
+void c64_rxd(c64 *m, int level)
+{
+    if (!level && !(m->user_low & 1)) cia_flag(&m->cia2);
+    m->user_low = (uint8_t)((m->user_low & ~1) | !level);
 }
 
 void c64_restore(c64 *m, int down)
@@ -1108,6 +1152,13 @@ void c64_load_demo(c64 *m)
     memset(m->basic, 0, sizeof m->basic);
     memcpy(m->kernal, demo_kernal, sizeof m->kernal);
     memcpy(m->chargen, demo_chargen, sizeof m->chargen);
+}
+
+void c64_load_builtin_roms(c64 *m)
+{
+    memcpy(m->basic, builtin_basic, sizeof m->basic);
+    memcpy(m->kernal, builtin_kernal, sizeof m->kernal);
+    memcpy(m->chargen, builtin_chargen, sizeof m->chargen);
 }
 
 int c64_load_roms(c64 *m, const char *dir, char *err, size_t errlen,
