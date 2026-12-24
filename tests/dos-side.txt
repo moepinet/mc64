@@ -1,0 +1,124 @@
+# where the blocks of relative files are, see dosdiff.c
+# as the first file and as the ninth, for which the directory gets another block
+!disk SIDE SECTORS,SS
+o 2 R,L,{32}
+w 2 HELLO
+c 2
+!cmp
+!disk SIDE SECTORS,SS
+o 2 A,S,W
+w 2 FILE A
+c 2
+o 2 B,S,W
+w 2 FILE B
+c 2
+o 2 C,S,W
+w 2 FILE C
+c 2
+o 2 D,S,W
+w 2 FILE D
+c 2
+o 2 E,S,W
+w 2 FILE E
+c 2
+o 2 F,S,W
+w 2 FILE F
+c 2
+o 2 G,S,W
+w 2 FILE G
+c 2
+o 2 H,S,W
+w 2 FILE H
+c 2
+o 2 R,L,{32}
+s
+w 2 HELLO
+c 2
+s
+# (no !cmp here: for a moment, the original has 0 free blocks for track 18 in the BAM)
+o 0 $
+R 0
+c 0
+o 2 A
+R 2
+c 2
+o 2 B
+R 2
+c 2
+o 2 C
+R 2
+c 2
+o 2 D
+R 2
+c 2
+o 2 E
+R 2
+c 2
+o 2 F
+R 2
+c 2
+o 2 G
+R 2
+c 2
+o 2 H
+R 2
+c 2
+o 2 I,S,W
+w 2 FILE I
+c 2
+o 2 J,S,W
+w 2 FILE J
+c 2
+o 2 K,S,W
+w 2 FILE K
+c 2
+o 2 L,S,W
+w 2 FILE L
+c 2
+o 2 M,S,W
+w 2 FILE M
+c 2
+o 2 N,S,W
+w 2 FILE N
+c 2
+o 2 O,S,W
+w 2 FILE O
+c 2
+o 3 S,L,{64}
+s
+w 15 P{63}{05}{00}{01}
+s
+w 3 RECORD FIVE
+c 3
+s
+!cmp
+o 2 A
+R 2
+c 2
+o 2 H
+R 2
+c 2
+o 2 I
+R 2
+c 2
+o 2 O
+R 2
+c 2
+# a second side sector
+!disk SIDE SECTORS,SS
+o 2 REL,L,{FE}
+w 15 P{62}{7A}{00}{01}
+s
+w 2 HELLO
+s
+c 2
+!cmp
+o 2 REL
+w 15 P{62}{7A}{00}{01}
+r 2 10
+w 15 P{62}{79}{00}{01}
+r 2 10
+c 2
+o 0 $
+R 0
+c 0

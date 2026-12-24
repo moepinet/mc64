@@ -40,7 +40,7 @@ enum { DEL, SEQ, PRG, USR, REL };
 enum { DIRTRACK = 18, LASTTRACK = 35, CR = 13, SHSPACE = 0xA0, AUX = 5, AHEAD = 6, BAMBUFFER = 4, TICK = 0x3A00, COMMANDMAX = 41, DECODING = 12000, NEAR = 10 };
 
 #define X (d->dos)
-#define V(a) (d->ram[a])
+#define V(a) (d->ram[(a) & 0x7FF])
 
 /* How a function ends: the CPU goes on behind the call, comes back to it
  * after a NOP, or PC has been set */
@@ -52,7 +52,8 @@ enum { NEXT, WAIT, JUMP };
 #define END } *at = 0; return NEXT
 #define LEAVE do { *at = 0; return NEXT; } while (0)
 #define UNTIL(cond) do { *at = __LINE__; /* fall through */ case __LINE__: if (!(cond)) return WAIT; } while (0)
-#define SINCE X.since[0][at - X.at[0]]
+#define SINCE X.since[at - X.at]
+#define FIRST(which) (X.at + (which) * DOS_LEVELS)
 #define PAUSE(us) do { SINCE = d->cycles; UNTIL(d->cycles - SINCE >= (us)); } while (0)
 #define DO(function) do { at[1] = 0; *at = __LINE__; /* fall through */ case __LINE__: \
                           { int r_ = (function); if (r_ != NEXT) return r_; } } while (0)
@@ -608,7 +609,7 @@ static int mount(drive1541 *d, int *at)
 {
     BEGIN;
     X.result = 0;
-    if (V(CHANGED)) X.mounted = X.last_track = X.ahead_job = 0;   /* (the original would look for "*" on the old disk) */
+    if (V(CHANGED)) X.mounted = X.last_track = X.ahead_job = 0;   /* (measured: "*" is still the old name with the original) */
     if (X.mounted) LEAVE;
     V(CHANGED) = 0;
     X.bam_changed = 0;
@@ -669,9 +670,9 @@ static int load_block(drive1541 *d, int *at, int c, int t, int s)
     END;
 }
 
-/* The first block of a file that goes over the bus. When there is only one byte in it
- * the original misses the end: it goes on at the start of the block and stops when it
- * comes to that byte again (4 bytes). */
+/* The first block of a file that goes over the bus. When there is only one byte in it,
+ * the original sends four (measured on the bus): the byte, and then the block from its
+ * start up to that byte. */
 static int load_first(drive1541 *d, int *at, int c, int t, int s)
 {
     BEGIN;
@@ -693,7 +694,7 @@ static int save_block(drive1541 *d, int *at, int c)
 }
 
 /* A full block of a sequential file is written at once, with the next one already
- * chosen (like the original, even if nothing follows) */
+ * chosen, even if nothing follows (as on the disks that the original writes) */
 static int block_full(drive1541 *d, int *at, int c)
 {
     BEGIN;
@@ -740,19 +741,29 @@ static void dir_start(drive1541 *d)
 
 static uint8_t *entry(drive1541 *d) { return X.aux + 32 * X.dir_entry; }
 
+/* block X.dir_sector of the directory into the aux buffer */
+static int load_dir(drive1541 *d, int *at)
+{
+    BEGIN;
+    X.result = 0;
+    if (X.aux_track != DIRTRACK || X.aux_sector != X.dir_sector) DO(disk(d, at + 1, READ, AUX, DIRTRACK, X.dir_sector));
+    if (X.result) { fail_at(d, X.result); X.dir_end = 1; }
+    END;
+}
+
 /* The next entry; X.dir_end: there is none (or an error in X.result) */
 static int dir_next(drive1541 *d, int *at)
 {
     BEGIN;
-    X.result = 0;
-    if (++X.dir_entry == 8) {
+    DO(load_dir(d, at + 1));
+    if (!X.result && ++X.dir_entry == 8) {
         X.dir_entry = 0;
         if (!X.aux[0]) { X.dir_end = 1; LEAVE; }
         X.dir_sector = X.aux[1];
         X.aux_sector = 0;
+        DO(load_dir(d, at + 1));
     }
-    if (X.aux_track != DIRTRACK || X.aux_sector != X.dir_sector) DO(disk(d, at + 1, READ, AUX, DIRTRACK, X.dir_sector));
-    if (X.result) { fail_at(d, X.result); X.dir_end = 1; LEAVE; }
+    if (X.result) LEAVE;
     if (!X.free_sector && !entry(d)[2]) {
         X.free_sector = X.dir_sector;
         X.free_entry = X.dir_entry;
@@ -778,6 +789,16 @@ static int has_wildcard(const drive1541 *d, int i)
     return 0;
 }
 
+/* Is the file of this entry open? 2: something is written to it (but not in place of it, "@") */
+static int in_use(drive1541 *d)
+{
+    int found = 0;
+    for (int c = 0; c < 15; c++)
+        if (X.ch[c].mode && X.ch[c].dir_sector == X.dir_sector && X.ch[c].dir_entry == X.dir_entry)
+            found |= X.ch[c].mode == WRITING && !X.ch[c].replace ? 2 : 1;
+    return found;
+}
+
 /* The file with the name in part p of the command; X.dir_end if not found */
 static int find(drive1541 *d, int *at, int p)
 {
@@ -796,7 +817,9 @@ static int find(drive1541 *d, int *at, int p)
 static int new_entry(drive1541 *d, int *at, int p, int type)
 {
     BEGIN;
-    X.result = 0;
+    if (X.free_sector) X.dir_sector = X.free_sector;
+    DO(load_dir(d, at + 1));                    /* the one with the gap, or the last one */
+    if (X.result) LEAVE;
     if (!X.free_sector) {                       /* one more block */
         X.t2 = X.t;
         X.s2 = X.s;
@@ -810,16 +833,11 @@ static int new_entry(drive1541 *d, int *at, int p, int type)
         if (X.result) { fail_at(d, X.result); LEAVE; }
         memset(X.aux, 0, 256);
         X.aux[1] = 0xFF;
-        X.free_sector = X.aux[1] = (uint8_t)X.s;
-        X.aux[1] = 0xFF;
+        X.dir_sector = X.s;
         X.free_entry = 0;
         X.t = X.t2;
         X.s = X.s2;
-    } else if (X.aux_track != DIRTRACK || X.aux_sector != X.free_sector) {
-        DO(disk(d, at + 1, READ, AUX, DIRTRACK, X.free_sector));
-        if (X.result) { fail_at(d, X.result); LEAVE; }
     }
-    X.dir_sector = X.free_sector;
     X.dir_entry = X.free_entry;
     memset(entry(d) + 2, 0, 30);
     memset(entry(d) + 5, SHSPACE, 16);
@@ -917,61 +935,65 @@ static void empty_side(drive1541 *d, int c, int n)
     X.aux[SIDE_LENGTH] = X.ch[c].length;
 }
 
-/* appends blocks until there are X.count of them */
+/* a new block behind the last one of the file */
+static void one_more(drive1541 *d, int c)
+{
+    X.t = X.ch[c].track;
+    X.s = X.ch[c].sector;
+    next_block(d);
+}
+
+/* Appends blocks until there are X.count of them; there is room for them. Each one is
+ * written when it is known where the next one is, the side sector when it is full. With
+ * a new side sector the data block behind it is taken first (the disks of the original
+ * show this order). */
 static int extend(drive1541 *d, int *at, int c)
 {
     BEGIN;
-    X.result = 0;
-    while (X.ch[c].blocks < X.count) {
+    DO(load_data(d, at + 1, c, X.ch[c].blocks - 1));
+    if (X.result) LEAVE;
+    DO(load_side(d, at + 1, c, (X.ch[c].blocks - 1) / PER_SIDE));
+    if (X.result) LEAVE;
+    for (X.t2 = 0; X.ch[c].blocks < X.count; X.ch[c].blocks++) {
         X.k = X.ch[c].blocks;
-        DO(load_data(d, at + 1, c, X.k - 1));
-        if (X.result) LEAVE;
-        X.t = X.ch[c].track;
-        X.s = X.ch[c].sector;
-        if (X.k % PER_SIDE == 0) {              /* one more side sector: all have to know */
-            next_block(d);
-            if (!X.t) break;
-            X.t2 = X.t;
-            X.s2 = X.s;
-            for (X.m = 0; X.m < X.k / PER_SIDE; X.m++) {
-                DO(load_side(d, at + 1, c, X.m));
-                if (X.result) LEAVE;
-                X.aux[SIDE_LIST + 2 * (X.k / PER_SIDE)] = (uint8_t)X.t2;
-                X.aux[SIDE_LIST + 2 * (X.k / PER_SIDE) + 1] = (uint8_t)X.s2;
-                if (X.m == X.k / PER_SIDE - 1) {
-                    X.aux[0] = (uint8_t)X.t2;
-                    X.aux[1] = (uint8_t)X.s2;
-                }
-                DO(disk(d, at + 1, WRITE, AUX, X.aux_track, X.aux_sector));
-                if (X.result) { fail_at(d, X.result); LEAVE; }
-            }
-            empty_side(d, c, X.k / PER_SIDE);
-            X.aux_track = X.t2;
-            X.aux_sector = X.s2;
-            X.t = X.ch[c].track;
-            X.s = X.ch[c].sector;
-        } else {
-            DO(load_side(d, at + 1, c, X.k / PER_SIDE));
-            if (X.result) LEAVE;
-        }
-        next_block(d);
-        if (!X.t) break;
+        X.t = X.t2;
+        X.s = X.s2;
+        X.t2 = 0;
+        if (!X.t) one_more(d, c);
         contents(d, X.ch[c].buffer)[0] = (uint8_t)X.t;
         contents(d, X.ch[c].buffer)[1] = (uint8_t)X.s;
-        X.aux[SIDE_BLOCKS + 2 * (X.k % PER_SIDE)] = (uint8_t)X.t;
-        X.aux[SIDE_BLOCKS + 2 * (X.k % PER_SIDE) + 1] = (uint8_t)X.s;
-        X.aux[1] = (uint8_t)(SIDE_BLOCKS + 2 * (X.k % PER_SIDE) + 1);
         DO(save_block(d, at + 1, c));
         if (X.result) LEAVE;
         empty_records(d, c);
-        DO(save_block(d, at + 1, c));
-        if (X.result) LEAVE;
-        DO(disk(d, at + 1, WRITE, AUX, X.aux_track, X.aux_sector));
-        if (X.result) { fail_at(d, X.result); LEAVE; }
-        X.ch[c].blocks++;
-        X.ch[c].grown = 1;
+        X.ch[c].changed = 1;
+        if (X.k % PER_SIDE == 0) {              /* one more side sector: all have to know */
+            if (X.k + 1 < X.count) {
+                one_more(d, c);
+                X.t2 = X.t;
+                X.s2 = X.s;
+            }
+            one_more(d, c);
+            X.aux[0] = (uint8_t)X.t;
+            X.aux[1] = (uint8_t)X.s;
+            for (X.m = 0; X.m <= X.k / PER_SIDE; X.m++) {
+                DO(disk(d, at + 1, WRITE, AUX, X.aux_track, X.aux_sector));
+                if (X.result) { fail_at(d, X.result); LEAVE; }
+                if (X.m == X.k / PER_SIDE) break;
+                DO(load_side(d, at + 1, c, X.m));
+                if (X.result) LEAVE;
+                X.aux[SIDE_LIST + 2 * (X.k / PER_SIDE)] = (uint8_t)X.t;
+                X.aux[SIDE_LIST + 2 * (X.k / PER_SIDE) + 1] = (uint8_t)X.s;
+            }
+            empty_side(d, c, X.k / PER_SIDE);
+            X.aux_track = X.t;
+            X.aux_sector = X.s;
+        }
+        X.aux[SIDE_BLOCKS + 2 * (X.k % PER_SIDE)] = X.ch[c].track;
+        X.aux[SIDE_BLOCKS + 2 * (X.k % PER_SIDE) + 1] = X.ch[c].sector;
+        X.aux[1] = (uint8_t)(SIDE_BLOCKS + 2 * (X.k % PER_SIDE) + 1);
     }
-    if (X.ch[c].blocks < X.count) fail(d, X.result = 72);
+    DO(disk(d, at + 1, WRITE, AUX, X.aux_track, X.aux_sector));
+    if (X.result) fail_at(d, X.result);
     END;
 }
 
@@ -1001,13 +1023,16 @@ static int write_record_byte(drive1541 *d, int *at, int c, int byte)
     X.result = 0;
     if (!record_exists(&X.ch[c])) {
         X.count = (int)(((X.ch[c].record + 1) * X.ch[c].length + PER_BLOCK - 1) / PER_BLOCK);
-        if (X.count > PER_SIDE * SIDES || X.count - X.ch[c].blocks > blocks_free(d)) { fail(d, 52); X.result = 52; LEAVE; }
+        int missing = X.count - X.ch[c].blocks - blocks_free(d);
+        if (X.count > PER_SIDE * SIDES || missing > 0) X.result = 52;
+        else if (missing + (X.count - 1) / PER_SIDE > (X.ch[c].blocks - 1) / PER_SIDE) X.result = 72;    /* for the side sectors */
+        if (X.result) { fail(d, X.result); LEAVE; }
         DO(extend(d, at + 1, c));
         if (X.result) LEAVE;
     }
     if (!X.ch[c].loaded) DO(move_record(d, at + 1, c, 0));
     if (X.result) LEAVE;
-    X.ch[c].written = 1;
+    X.ch[c].written = X.ch[c].grown = 1;
     if (X.ch[c].offset < X.ch[c].length) X.records[X.ch[c].buffer][X.ch[c].offset++] = (uint8_t)byte;
     else fail(d, 51);
     END;
@@ -1037,10 +1062,10 @@ static int position(drive1541 *d, int *at)
     X.ch[X.c].record = X.k ? (uint32_t)X.k - 1 : 0;
     X.ch[X.c].loaded = 0;
     X.ch[X.c].offset = X.m ? (uint8_t)(X.m - 1) : 0;
-    if (!record_exists(&X.ch[X.c])) { fail(d, 50); LEAVE; }
-    if (X.ch[X.c].offset >= X.ch[X.c].length) {
+    int missing = !record_exists(&X.ch[X.c]);
+    if (missing || X.ch[X.c].offset >= X.ch[X.c].length) {
         X.ch[X.c].offset = 0;
-        fail(d, 51);
+        fail(d, missing ? 50 : 51);
         LEAVE;
     }
     DO(move_record(d, at + 1, X.c, 0));
@@ -1049,31 +1074,44 @@ static int position(drive1541 *d, int *at)
 
 /* ---------- Opening and closing ---------- */
 
+static int find_colon(drive1541 *d)
+{
+    for (int i = 0; i < X.len; i++) if (V(COMMAND + i) == ':') return i;
+    return -1;
+}
+
 /* Splits the command from "from" on into names. ',' and '=' are between them,
  * X.equals = names before the '='. Returns 0 for another drive. */
 static int split(drive1541 *d, int from)
 {
-    const uint8_t *c = &V(COMMAND);
-    X.parts = X.equals = 0;
-    int i = from, ok = 1;
-    while (X.parts < 6) {
-        int n = 0;
-        while (i + n < X.len && c[i + n] != ',' && c[i + n] != '=') n++;
-        int end = i + n;
-        for (int k = i; k < end; k++)
-            if (c[k] == ':') {
-                if (k > i && c[k - 1] >= '1' && c[k - 1] <= '9') ok = 0;
-                n -= k + 1 - i;
-                i = k + 1;
-                break;
-            }
-        X.part[X.parts] = (uint8_t)i;
-        X.part_len[X.parts++] = (uint8_t)n;
-        if (end >= X.len) break;
-        if (c[end] == '=' && !X.equals) X.equals = X.parts;
-        i = end + 1;
+    int ok = 1, i = from, start = from, colon = 0;
+    X.equals = 0;
+    for (X.parts = 0; X.parts < 6; i++) {
+        int c = V(COMMAND + i);
+        if (i < X.len && c != ',' && c != '=') {
+            if (c != ':' || colon) continue;
+            c = V(COMMAND + i - 1);             /* only the first one: the number of the drive */
+            if (i > start && c >= '1' && c <= '9') ok = 0;
+            start = i + 1;
+            colon = 1;
+            continue;
+        }
+        X.part[X.parts] = (uint8_t)start;
+        X.part_len[X.parts++] = (uint8_t)(i - start);
+        if (i >= X.len) break;
+        if (c == '=' && !X.equals) X.equals = X.parts;
+        start = i + 1;
+        colon = 0;
     }
     return ok;
+}
+
+/* the same for a command that needs names; 0: it has none, or another drive */
+static int split_command(drive1541 *d)
+{
+    if (find_colon(d) < 0) { fail(d, 34); return 0; }
+    if (!split(d, 0)) { fail(d, 74); return 0; }
+    return 1;
 }
 
 static int close_records(drive1541 *d, int *at, int c);
@@ -1141,7 +1179,7 @@ static int open_records(drive1541 *d, int *at, int c)
             if (X.k) DO(load_side(d, at + 1, c, X.k));
         }
         if (X.result) { free_channel(d, c); LEAVE; }
-        X.ch[c].blocks = (uint16_t)(PER_SIDE * X.k + (X.aux[1] - (SIDE_BLOCKS - 1)) / 2);
+        X.ch[c].blocks = (uint16_t)(PER_SIDE * X.k + (X.aux[1] < SIDE_BLOCKS ? 0 : (X.aux[1] - (SIDE_BLOCKS - 1)) / 2));
         LEAVE;
     }
     X.ch[c].length = X.record_len;
@@ -1261,7 +1299,7 @@ static int open_to_append(drive1541 *d, int *at, int c)
     if (!X.ch[c].mode) LEAVE;
     X.ch[c].mode = WRITING;
     X.ch[c].pos = X.ch[c].end + 1;
-    if (!X.ch[c].blocks) X.ch[c].blocks = 1;    /* (one too many, but the original does it as well) */
+    if (!X.ch[c].blocks) X.ch[c].blocks = 1;    /* (one too many, as in the directories that the original writes) */
     if (X.ch[c].pos == 256) DO(block_full(d, at + 1, c));
     END;
 }
@@ -1275,10 +1313,30 @@ static void type_wanted(drive1541 *d)
     X.parts = X.equals;
 }
 
+/* Other orders may come between the lines of a listing: its names and its place in
+ * the directory are exchanged with those of the last order */
+static void swap_listing(drive1541 *d)
+{
+    for (int i = 0; i <= COMMANDMAX; i++) {
+        uint8_t c = V(COMMAND + i);
+        V(COMMAND + i) = X.list_command[i];
+        X.list_command[i] = c;
+    }
+    int len = X.len;
+    X.len = X.list_len;
+    X.list_len = len;
+}
+
+static void keep_listing(drive1541 *d)
+{
+    swap_listing(d);
+    X.list_sector = X.dir_sector;
+    X.list_entry = X.dir_entry;
+}
+
 static int open_file(drive1541 *d, int *at)
 {
     BEGIN;
-    message(d, 0, 0, 0);
     DO(close_file(d, at + 1, X.c));
     if (V(COMMAND) == '#') {
         if (V(CHANGED) || !X.mounted) DO(mount(d, at + 1));     /* later it would close this channel */
@@ -1303,13 +1361,12 @@ static int open_file(drive1541 *d, int *at)
         }
         X.len = V(COMMANDLEN);
         if (!split(d, 1) || (X.len > 1 && V(COMMAND + 1) >= '1' && V(COMMAND + 1) <= '9' && (X.len == 2 || V(COMMAND + 2) == ':'))) { fail(d, 74); LEAVE; }
-        if (X.parts == 1 && (!X.part_len[0] || (X.part_len[0] == 1 && part(d, 0)[0] == '0'))) X.parts = 0;
-        type_wanted(d);
         free_channel(d, X.c);
         X.ch[X.c].mode = LISTING;
-        X.ch[X.c].finished = 0;
+        X.ch[X.c].finished = X.ch[X.c].dir_sector = 0;
         X.line_pos = X.line_end = X.listing = 0;
         dir_start(d);
+        keep_listing(d);
         LEAVE;
     }
     X.replace = V(COMMAND) == '@';
@@ -1357,7 +1414,7 @@ static int open_file(drive1541 *d, int *at)
         DO(open_records(d, at + 1, X.c));
         LEAVE;
     }
-    if (!(entry(d)[2] & 0x80) && X.mode != 'M') { fail(d, 60); LEAVE; }
+    if ((!(entry(d)[2] & 0x80) || in_use(d) > 1) && X.mode != 'M') { fail(d, 60); LEAVE; }
     if (X.mode == 'A') DO(open_to_append(d, at + 1, X.c));
     else {
         X.t = entry(d)[3];
@@ -1409,7 +1466,15 @@ static int list_line(drive1541 *d, int *at)
         LEAVE;
     }
     if (X.listing == 1) {
+        swap_listing(d);
+        split(d, 1);
+        if (X.parts == 1 && (!X.part_len[0] || (X.part_len[0] == 1 && part(d, 0)[0] == '0'))) X.parts = 0;
+        type_wanted(d);
+        X.dir_sector = X.list_sector;
+        X.dir_entry = X.list_entry;
+        X.dir_end = 0;
         do DO(dir_next(d, at + 1)); while (!X.dir_end && !wanted(d, entry(d)));
+        keep_listing(d);
         if (!X.dir_end) {
             const uint8_t *e = entry(d);
             int blocks = e[30] | e[31] << 8, p = blocks < 10 ? 7 : blocks < 100 ? 6 : 5, n = 0;
@@ -1471,10 +1536,7 @@ static int prepare(drive1541 *d, int *at, int c)
 {
     BEGIN;
     if (c < 15 && X.ch[c].mode == LISTING && X.line_pos == X.line_end && X.listing < 2) DO(list_line(d, at + 1));
-    else if (c < 15 && X.ch[c].mode == RECORDS && !X.ch[c].loaded) {
-        if (record_exists(&X.ch[c])) DO(move_record(d, at + 1, c, 0));
-        else fail(d, 50);
-    }
+    else if (c < 15 && X.ch[c].mode == RECORDS && !X.ch[c].loaded && record_exists(&X.ch[c])) DO(move_record(d, at + 1, c, 0));
     END;
 }
 
@@ -1497,7 +1559,7 @@ static int advance(drive1541 *d, int *at, int c)
         LEAVE;
     }
     if (X.ch[c].mode == RECORDS) {
-        if (!X.ch[c].loaded) LEAVE;
+        if (!X.ch[c].loaded) { fail(d, 50); LEAVE; }    /* only the CR was sent */
         X.ch[c].offset++;
         if (!X.last) LEAVE;
         X.ch[c].record++;                       /* on to the next one */
@@ -1520,17 +1582,11 @@ static int numbers(drive1541 *d, int from, int *to, int max)
     for (int i = from; i < X.len && n < max; ) {
         int c = V(COMMAND + i);
         if (c < '0' || c > '9') { i++; continue; }
-        int v = 0;
-        for (; i < X.len && V(COMMAND + i) >= '0' && V(COMMAND + i) <= '9'; i++) v = v * 10 + V(COMMAND + i) - '0';
-        to[n++] = v & 255;
+        uint8_t v = 0;
+        for (; i < X.len && V(COMMAND + i) >= '0' && V(COMMAND + i) <= '9'; i++) v = (uint8_t)(v * 10 + V(COMMAND + i) - '0');
+        to[n++] = v;
     }
     return n;
-}
-
-static int find_colon(drive1541 *d)
-{
-    for (int i = 0; i < X.len; i++) if (V(COMMAND + i) == ':') return i;
-    return -1;
 }
 
 static void empty_bam(drive1541 *d)
@@ -1548,8 +1604,7 @@ static void empty_bam(drive1541 *d)
 static int new_disk(drive1541 *d, int *at)
 {
     BEGIN;
-    if (find_colon(d) < 0) { fail(d, 34); LEAVE; }
-    if (!split(d, 0)) { fail(d, 74); LEAVE; }
+    if (!split_command(d)) LEAVE;
     free_channels(d);
     if (X.parts > 1) {
         V(DISKID) = X.part_len[1] ? part(d, 1)[0] : 0;
@@ -1562,7 +1617,7 @@ static int new_disk(drive1541 *d, int *at)
             V(JOBS + BAMBUFFER) = FORMAT;
             UNTIL(!(V(JOBS + BAMBUFFER) & 0x80));
             if (V(JOBS + BAMBUFFER) == OK) continue;
-            fail(d, V(JOBS + BAMBUFFER) == PROTECTED ? 26 : 21);
+            fail(d, 21);                        /* also on a protected disk */
             X.mounted = 0;
             LEAVE;
         }
@@ -1583,10 +1638,12 @@ static int new_disk(drive1541 *d, int *at)
     V(BAM + 0xA6) = 'A';
     take(d, DIRTRACK, 0);
     take(d, DIRTRACK, 1);
-    memset(X.aux, 0, 256);
-    X.aux[1] = 0xFF;
-    DO(disk(d, at + 1, WRITE, AUX, DIRTRACK, 1));
-    if (!X.result) DO(save_bam(d, at + 1));
+    DO(save_bam(d, at + 1));
+    if (!X.result) {
+        memset(X.aux, 0, 256);
+        X.aux[1] = 0xFF;
+        DO(disk(d, at + 1, WRITE, AUX, DIRTRACK, 1));
+    }
     if (X.result) fail_at(d, X.result);
     X.mounted = !X.result;
     END;
@@ -1636,8 +1693,7 @@ static int validate(drive1541 *d, int *at)
 static int scratch(drive1541 *d, int *at)
 {
     BEGIN;
-    if (find_colon(d) < 0) { fail(d, 34); LEAVE; }
-    if (!split(d, 0)) { fail(d, 74); LEAVE; }
+    if (!split_command(d)) LEAVE;
     if (X.equals && X.parts > X.equals + 1) { fail(d, 30); LEAVE; }
     DO(ready(d, at + 1));
     if (X.result) LEAVE;
@@ -1648,7 +1704,7 @@ static int scratch(drive1541 *d, int *at)
         DO(dir_next(d, at + 1));
         if (X.result) LEAVE;
         if (X.dir_end) break;
-        if (!wanted(d, entry(d)) || (entry(d)[2] & 0x40)) continue;
+        if (!wanted(d, entry(d)) || (entry(d)[2] & 0x40) || in_use(d)) continue;
         entry(d)[2] = 0;
         X.m = entry(d)[21];
         X.r = entry(d)[22];
@@ -1673,8 +1729,7 @@ static int scratch(drive1541 *d, int *at)
 static int rename_file(drive1541 *d, int *at)
 {
     BEGIN;
-    if (find_colon(d) < 0) { fail(d, 34); LEAVE; }
-    if (!split(d, 0)) { fail(d, 74); LEAVE; }
+    if (!split_command(d)) LEAVE;
     if (X.equals != 1 || X.parts != 2 || has_wildcard(d, 0)) { fail(d, 30); LEAVE; }
     DO(ready(d, at + 1));
     if (X.result) LEAVE;
@@ -1697,8 +1752,7 @@ static int rename_file(drive1541 *d, int *at)
 static int copy(drive1541 *d, int *at)
 {
     BEGIN;
-    if (find_colon(d) < 0) { fail(d, 34); LEAVE; }
-    if (!split(d, 0)) { fail(d, 74); LEAVE; }
+    if (!split_command(d)) LEAVE;
     if (X.equals != 1 || has_wildcard(d, 0)) { fail(d, 30); LEAVE; }
     DO(ready(d, at + 1));
     if (X.result) LEAVE;
@@ -1739,6 +1793,13 @@ static int buffer_channel(drive1541 *d, int c)
     return 0;
 }
 
+static int no_block(drive1541 *d)
+{
+    if (X.t >= 1 && X.t <= LASTTRACK && X.s < sectors_on(X.t)) return 0;
+    message(d, 66, X.t, X.s);
+    return 1;
+}
+
 static int block_command(drive1541 *d, int *at)
 {
     int n[4] = { 0 }, count, colon = find_colon(d);
@@ -1755,7 +1816,7 @@ static int block_command(drive1541 *d, int *at)
         X.s = n[2];
         DO(ready(d, at + 1));
         if (X.result) LEAVE;
-        if (X.t < 1 || X.t > LASTTRACK || X.s >= sectors_on(X.t)) { message(d, 66, X.t, X.s); LEAVE; }
+        if (no_block(d)) LEAVE;
         if (X.m == 'F' || is_free(d, X.t, X.s)) {
             if (X.m == 'F') give(d, X.t, X.s); else take(d, X.t, X.s);
             DO(save_bam(d, at + 1));
@@ -1781,7 +1842,7 @@ static int block_command(drive1541 *d, int *at)
     X.t = n[2];
     X.s = n[3];
     if (n[1]) { fail(d, 74); LEAVE; }
-    if (X.t < 1 || X.t > LASTTRACK || X.s >= sectors_on(X.t)) { message(d, 66, X.t, X.s); LEAVE; }
+    if (no_block(d)) LEAVE;
     DO(ready(d, at + 1));
     if (X.result || !buffer_channel(d, X.c)) LEAVE;     /* another disk closes the channels */
     if (X.m == 'W') contents(d, X.ch[X.c].buffer)[0] = (uint8_t)(X.ch[X.c].pos - 1);
@@ -1858,9 +1919,6 @@ static int user_command(drive1541 *d, int *at)
 static int command(drive1541 *d, int *at)
 {
     BEGIN;
-    message(d, 0, 0, 0);
-    if (!X.len) LEAVE;
-    if (X.len > COMMANDMAX) { fail(d, 32); LEAVE; }
     if (V(COMMAND) == 'I') {
         for (X.k = 0; X.k < X.len && (V(COMMAND + X.k) < '0' || V(COMMAND + X.k) > '9'); X.k++) ;
         if (X.k < X.len && V(COMMAND + X.k) != '0') { message(d, 74, 0, 0); LEAVE; }
@@ -2018,7 +2076,9 @@ static int run_pending(drive1541 *d, int *at)
     head_port(d, 0, LED);
     if (X.len > 1 && X.len <= COMMANDMAX && V(COMMAND) != 'P' && V(COMMAND) != 'M' && V(COMMAND + X.len - 1) == CR) X.len--;
     V(COMMANDLEN) = (uint8_t)X.len;
-    if (X.c < 15) DO(open_file(d, at + 1));
+    message(d, 0, 0, 0);
+    if (X.len > COMMANDMAX) fail(d, 32);
+    else if (X.c < 15) DO(open_file(d, at + 1));
     else DO(command(d, at + 1));
     END;
 }
@@ -2151,7 +2211,7 @@ static int reset(drive1541 *d, int *at)
  *
  * Fast loaders and copy programs call some functions of the original ROM: what
  * they do and where they are is documented in many books. Those that belong to the
- * controller wait in X.at[2]: they can be called in a job or by a program. */
+ * controller wait in level 2 of X.at: they can be called in a job or by a program. */
 
 enum {
     FOUND = 0x16, THISJOB = 0x45, MARK = 0x38, DATASUM = 0x3A, GCRPAGE = 0x2F, POINTER = 0x30, WANTED = 0x32, GCRPLACE = 0x34, NEXTPAGE = 0x4E, NEXTPLACE = 0x4F,
@@ -2166,7 +2226,7 @@ static void set_a(drive1541 *d, int v)
 
 static int job_failed(drive1541 *d, int error)
 {
-    memset(X.at[2], 0, sizeof X.at[2]);
+    memset(FIRST(2), 0, sizeof X.saved);
     d->cpu.a = (uint8_t)error;
     d->cpu.pc = AT_JOBEND;
     return JUMP;
@@ -2386,15 +2446,15 @@ int dos_is_own(const uint8_t *rom) { return !memcmp(rom, SIGN, sizeof SIGN); }
 
 static void restart(drive1541 *d)
 {
-    memset(X.at[0], 0, sizeof X.at[0]);
+    memset(FIRST(0), 0, sizeof X.saved);
     d->cpu.pc = AT_RESET;
 }
 
 static void run_program(drive1541 *d, int address)
 {
-    memcpy(X.saved, X.at[0], sizeof X.saved);
-    memset(X.at[0], 0, sizeof X.at[0]);
-    memset(X.at[2], 0, sizeof X.at[2]);
+    memcpy(X.saved, FIRST(0), sizeof X.saved);
+    memset(FIRST(0), 0, sizeof X.saved);
+    memset(FIRST(2), 0, sizeof X.saved);
     X.running = 1;
     X.ahead_job = 0;
     V(0x100 + d->cpu.s--) = (AT_BACK - 1) >> 8;
@@ -2402,19 +2462,39 @@ static void run_program(drive1541 *d, int address)
     d->cpu.pc = (uint16_t)address;
 }
 
+/* Lines above that come or go change it. If only their meaning changes, count STATE up. */
 uint32_t dos_state_id(void)
 {
-    return (uint32_t)(__LINE__ * 65599u + sizeof(dos_state) * 251u + offsetof(dos_state, ch));
+    enum { STATE = 2 };
+    return (uint32_t)(__LINE__ * 65599u + sizeof(dos_state) * 251u + offsetof(dos_state, ch) + STATE * 7919u);
+}
+
+/* Snapshots are files: 0 if a number in this one would lead to a place outside of the drive */
+int dos_state_ok(const dos_state *s)
+{
+#define IN(x, from, to) ((x) >= (from) && (x) <= (to))
+    int ok = IN(s->i, 0, (int)sizeof s->gcr) && IN(s->job, -1, AHEAD) && s->bit <= 8 && s->sa < 16 && s->pending <= 16
+          && IN(s->t, 0, 255) && IN(s->s, -1, 255) && IN(s->t2, 0, 255) && IN(s->s2, -1, 255) && IN(s->k, 0, 70000) && IN(s->r, -1, 255)
+          && IN(s->c, 0, 17) && IN(s->dir_entry, -1, 8) && IN(s->free_entry, 0, 7) && IN(s->list_entry, -1, 8) && IN(s->list_len, 0, 42)
+          && IN(s->parts, 0, 6) && IN(s->equals, 0, 5) && IN(s->message_pos, 0, 259) && IN(s->message_end, 0, 259)
+          && IN(s->line_pos, 0, 40) && IN(s->line_end, 0, 40);
+    for (int c = 0; c < 18; c++) {
+        const dos_channel *f = &s->ch[c];
+        ok = ok && f->buffer < 4 && f->pos <= 256 && f->end <= 256 && f->dir_entry < 8 && IN(f->block, -1, SIDES * PER_SIDE - 1)
+          && f->record <= 65535 && (f->length || f->mode != RECORDS);
+    }
+#undef IN
+    return ok;
 }
 
 static int call(drive1541 *d, int function)
 {
     switch (function) {
-    case F_RESET: return reset(d, X.at[0]);
-    case F_MAIN: return main_loop(d, X.at[0]);
-    case F_IRQ: return interrupt(d, X.at[1]);
+    case F_RESET: return reset(d, FIRST(0));
+    case F_MAIN: return main_loop(d, FIRST(0));
+    case F_IRQ: return interrupt(d, FIRST(1));
     case F_BACK:                                /* the program in the RAM is through */
-        memcpy(X.at[0], X.saved, sizeof X.saved);
+        memcpy(FIRST(0), X.saved, sizeof X.saved);
         V(STEPS) = 0;                           /* programs that move the head use it, too */
         d->cpu.pc = AT_MAIN;
         return JUMP;
@@ -2431,19 +2511,19 @@ static int call(drive1541 *d, int function)
         V(TRACK) = V(HEADERS + 2 * (d->cpu.x & 7));
         V(SECTOR) = V(HEADERS + 2 * (d->cpu.x & 7) + 1);
         return give_up(d, 18 + (d->cpu.a & 15), 1);
-    case F_INITIALIZE: return call_initialize(d, X.at[0]);
-    case F_READ: return call_job(d, X.at[0], READ);
-    case F_WRITE: return call_job(d, X.at[0], WRITE);
-    case F_WAIT: return call_wait(d, X.at[0]);
+    case F_INITIALIZE: return call_initialize(d, FIRST(0));
+    case F_READ: return call_job(d, FIRST(0), READ);
+    case F_WRITE: return call_job(d, FIRST(0), WRITE);
+    case F_WAIT: return call_wait(d, FIRST(0));
     case F_DATA1: let_go(d, DATA_OUT); break;
     case F_DATA0: pull(d, DATA_OUT); break;
     case F_CLK1: let_go(d, CLK_OUT); break;
     case F_CLK0: pull(d, CLK_OUT); break;
     case F_BUS: set_a(d, bus(d)); break;
     case F_SECTORS: d->cpu.x = (uint8_t)gcr_zone(d->cpu.a); set_a(d, sectors_on(d->cpu.a)); break;
-    case F_DATA: return call_data(d, X.at[2]);
-    case F_HEADER: return call_header(d, X.at[2]);
-    case F_SYNC: return call_sync(d, X.at[2]);
+    case F_DATA: return call_data(d, FIRST(2));
+    case F_HEADER: return call_header(d, FIRST(2));
+    case F_SYNC: return call_sync(d, FIRST(2));
     case F_SUM: {
         int sum = 0;
         for (int i = 0; i < 256; i++) sum ^= rd(d, (V(POINTER) | V(POINTER + 1) << 8) + i);
@@ -2457,8 +2537,8 @@ static int call(drive1541 *d, int function)
     case F_DECODEBLOCK: call_decode_block(d); break;
     case F_MOTORON: head_port(d, 0, MOTOR); V(STATUS) = 0xA0; V(TIMER) = 60; break;
     case F_MOTOROFF: V(TIMER) = 0xFF; break;     /* after a while */
-    case F_SEEK: return call_seek(d, X.at[2]);
-    case F_REST: return call_rest(d, X.at[2]);
+    case F_SEEK: return call_seek(d, FIRST(2));
+    case F_REST: return call_rest(d, FIRST(2));
     case F_READMODE: wr(d, VIA2 + PCR, d->via2.pcr | 0xE0); wr(d, VIA2 + DDRA, 0); break;
     }
     return NEXT;

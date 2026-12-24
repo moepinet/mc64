@@ -1,0 +1,38 @@
+# orders that write, on a protected disk, see dosdiff.c
+!disk PROTECTED,PR
+o 2 A,S,W
+w 2 HELLO
+c 2
+!protect 1
+o 15 S0:A
+s
+c 15
+o 15 S0:B
+s
+c 15
+o 15 R0:C=A
+s
+c 15
+o 15 N0:OTHER
+s
+c 15
+o 15 I0
+s
+c 15
+o 15 N0:OTHER,ID
+s
+c 15
+o 15 I0
+s
+c 15
+o 2 A
+R 2
+c 2
+!protect 0
+o 15 N0:OTHER
+s
+c 15
+o 0 $
+R 0
+c 0
+!cmp

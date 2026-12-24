@@ -35,7 +35,7 @@ typedef struct dos_channel {
     uint8_t loaded;             /* the current one is in records[], */
     uint8_t offset, last;       /* place in it, its last byte that is not 0, */
     uint8_t written;            /* something new is in it, */
-    uint8_t grown;              /* the file has got more blocks; */
+    uint8_t grown;              /* the directory has to get the number of blocks; */
     uint8_t side_track, side_sector;    /* first side sector; */
     uint32_t record;            /* the number of the record (from 0), */
     int block;                  /* the data block in the buffer (from 0) */
@@ -44,9 +44,9 @@ typedef struct dos_channel {
 /* What the DOS keeps besides the drive's RAM. A snapshot has it, but only the
  * same version of dos.c goes on with it ("at" are lines in there). */
 typedef struct dos_state {
-    int at[3][DOS_LEVELS];      /* where waiting functions go on: DOS, controller, the latter
+    int at[3 * DOS_LEVELS];     /* where waiting functions go on: DOS, controller, the latter
                                  * for a program in the RAM */
-    uint64_t since[3][DOS_LEVELS];
+    uint64_t since[3 * DOS_LEVELS];
     int saved[DOS_LEVELS];      /* the same while a program in the RAM runs */
     int running;
 
@@ -78,10 +78,13 @@ typedef struct dos_state {
     int message_pos, message_end;
     uint8_t line[40];           /* of the directory */
     int line_pos, line_end, listing;
+    uint8_t list_command[42];   /* "$..." and the place in the directory, while other orders come */
+    int list_len, list_sector, list_entry;
     uint8_t failed;             /* the LED flashes */
 } dos_state;
 
 uint32_t dos_state_id(void);
+int dos_state_ok(const dos_state *s);
 
 /* The ROM image, and 1 if an image is ours */
 void dos_make_rom(uint8_t rom[16384]);

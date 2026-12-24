@@ -18,6 +18,7 @@
  *   !disk NAME,ID  new formatted disk      !none   no disk
  *   !protect 0/1   write protection        !cmp    compare the disks
  *   !wait N        N ms                    !err T S E   .d64 error code
+ *   !off           switched off and on again, the disk is still there
  */
 #include <stdio.h>
 #include <stdlib.h>
@@ -37,13 +38,24 @@ typedef struct side {
 } side;
 
 static side S[2];
+static int random_test;
 static int first, verbose, times, bad, orders;
 static FILE *sums;
 static int writing;
 
 /* ---------- bus master ---------- */
 
-static void run(side *s, int us) { while (us-- > 0) drive1541_tick(&s->d); }
+/* The original goes back to a DOS for two drives. Sometimes it looks for a missing file on the second one, which
+ * the 1541 does not have, and reports 74. Then one of its jobs has the code 81 (read from drive 1). */
+static int second_drive;
+
+static void tick(side *s)
+{
+    drive1541_tick(&s->d);
+    for (int b = 0; s == &S[0] && b < 5; b++) if (s->d.ram[b] == 0x81) second_drive = 1;
+}
+
+static void run(side *s, int us) { while (us-- > 0) tick(s); }
 
 static void atn(side *s, int low)
 {
@@ -58,7 +70,7 @@ static int wait_for(side *s, int (*line)(side *), int level, long max)
 {
     for (; max > 0; max--) {
         if (line(s) == level) return 1;
-        drive1541_tick(&s->d);
+        tick(s);
     }
     return 0;
 }
@@ -197,6 +209,7 @@ static void result(const char *text)
         return;
     }
     int same = S[0].st == S[1].st && S[0].n == S[1].n && !memcmp(S[0].out, S[1].out, S[0].n);
+    if (random_test && second_drive) { orders--; return; }
     if (!same && bad++ < 40) {
         printf("%s\n", text);
         show("original", &S[0]);
@@ -286,13 +299,20 @@ static void insert(int k, const char *name, const char *id)
     run(&S[k], 700000);
 }
 
-static void switch_on(int k)
+static void switch_off_on(int k)
 {
-    insert(k, NULL, NULL);
+    int was = second_drive;
     memset(S[k].d.ram, 0, sizeof S[k].d.ram);
     drive1541_reset(&S[k].d);
     atn(&S[k], 0);
     run(&S[k], 2000000);
+    second_drive = was;                         /* not from the test of the memory */
+}
+
+static void switch_on(int k)
+{
+    insert(k, NULL, NULL);
+    switch_off_on(k);
 }
 
 static size_t unescape(const char *in, uint8_t *out)
@@ -318,6 +338,12 @@ static void order(const char *text)
             else if (!strcmp(text, "!none")) insert(k, NULL, NULL);
             else if (sscanf(text, "!protect %d", &a) == 1) S[k].d.write_protect = (uint8_t)a;
             else if (sscanf(text, "!wait %d", &a) == 1) run(&S[k], a * 1000);
+            else if (!strcmp(text, "!off")) {
+                drive1541_insert(&S[k].d, NULL);
+                switch_off_on(k);
+                drive1541_insert(&S[k].d, &S[k].img);
+                run(&S[k], 700000);
+            }
             else if (sscanf(text, "!err %d %d %d", &a, &e, &used) == 3) {
                 drive1541_flush(&S[k].d);
                 d64 n = { 0 };
@@ -389,15 +415,24 @@ static int same_block(const char *text)
     return a && b && !memcmp(a, b, 256);
 }
 
+/* Off and on again. Before that, a file is written, because the original leaves a wrong list of the free blocks on the
+ * disk for some time after a new relative file. */
+static void off_and_on(void)
+{
+    order("o 3 LAST,S,W"); order("c 3"); order("o 15 S0:LAST"); order("s"); order("!off"); order("s");
+}
+
 static void random_orders(int seed, int n)
 {
     char t[200];
     int open[4] = { 0 };
     srand((unsigned)seed);
     order("!disk RANDOM,RN");
-    for (int i = 0; i < n; i++) {
+    random_test = 1;
+    second_drive = 0;
+    for (int i = 0; i < n && !second_drive; i++) {
         int sa = 2 + rnd(2);
-        switch (rnd(16)) {
+        switch (rnd(19)) {
         case 0: case 1: case 2:
             snprintf(t, sizeof t, "o %d %s%s,%c,W", sa, rnd(4) ? "" : "@0:", a_name(), "SPU"[rnd(3)]);
             order(t); order("s");
@@ -425,11 +460,41 @@ static void random_orders(int seed, int n)
             snprintf(t, sizeof t, "w 15 B-P:2,%d", rnd(256)); order(t);
             snprintf(t, sizeof t, "r 2 %d", 1 + rnd(100)); if (same) order(t);
             order("c 2"); break;
+        /* Cases that need many buffers. The original has fewer of them after some errors, for example the copy of a
+         * missing file, and also after some reading from one file while writing to another one. Later it mixes up the
+         * open files then. So the drive is switched off before and after these cases.
+         * 4 and 5 are only used here, each address for one file at a time. */
+        case 16: off_and_on();
+            snprintf(t, sizeof t, "o 4 %s", a_name()); order(t); order("s");
+            snprintf(t, sizeof t, "r 4 %d", 1 + rnd(400)); order(t);
+            switch (rnd(3)) {                   /* no "@" here: the original damages the disk then */
+            case 0: snprintf(t, sizeof t, "o 15 S0:%s", a_name()); order(t); order("s"); break;
+            case 1: snprintf(t, sizeof t, "o 5 %s", a_name()); order(t); snprintf(t, sizeof t, "r 5 %d", 1 + rnd(300)); order(t); break;
+            case 2: snprintf(t, sizeof t, "o 5 %s,%c,W", a_name(), "SPU"[rnd(3)]); order(t); order("s");
+                snprintf(t, sizeof t, "W 5 %d", 1 + rnd(600)); order(t); break;
+            }
+            snprintf(t, sizeof t, "r 4 %d", 1 + rnd(400)); order(t);
+            order("c 5"); order("R 4"); order("c 4"); off_and_on(); break;
+        case 17: case 18: {                     /* relative files, 32 or more bytes in a record */
+            int which = rnd(2), len = which ? 64 : 32, top = which ? 40 : 90, write = rnd(3);
+            off_and_on();
+            snprintf(t, sizeof t, "o 4 REL%d,L,{%02X}", which, len); order(t); order("s");
+            for (int k = 1 + rnd(4); k > 0; k--) {
+                /* read only whole records, and not before CLOSE: the original has errors there */
+                snprintf(t, sizeof t, "w 15 P{64}{%02X}{00}{%02X}", 1 + rnd(top), write ? 1 + rnd(len) : 1);
+                order(t); order("s");
+                order(t); order("s");   /* twice, like programs of the time: the original loses records otherwise */
+                snprintf(t, sizeof t, write ? "W 4 %d" : "r 4 %d", 1 + rnd(rnd(3) ? len : len + 5)); order(t); order("s");
+            }
+            order("c 4"); off_and_on(); break;
+        }
         }
         order("s");
-        if (rnd(5) == 0) order("!cmp");
+        if (rnd(5) == 0 && !second_drive) order("!cmp");
     }
-    order("!cmp");
+    if (!second_drive) order("!cmp");
+    else printf("seed %d ends early: the original looks for a second drive\n", seed);
+    random_test = 0;
     (void)open;
 }
 
