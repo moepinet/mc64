@@ -1,5 +1,10 @@
 """fuzz.py - random C programs: clang for this computer against the 6502 code
-usage: fuzz.py first last"""
+usage: fuzz.py first last          the seeds first to last, both included
+       fuzz.py trace seed ...      where the first difference is
+       fuzz.py small seed          a small program with the same mistake
+
+It ends with 1 if a program differs or cannot be compiled, and counts the programs that say
+nothing about the compiler: clang refuses them, or they run too long."""
 import os
 import random
 import re
@@ -15,12 +20,41 @@ OUT = os.path.join(HERE, "../../../build/c6502")
 TYPES = ["uint8_t", "uint16_t", "int16_t", "uint32_t", "int8_t", "int32_t"]
 WEIGHT = [6, 5, 3, 1, 1, 1]
 BITS = {"uint8_t": 8, "uint16_t": 16, "int16_t": 16, "uint32_t": 32, "int8_t": 8, "int32_t": 32}
+POINTERS = ["uint8_t *", "uint16_t *", "rec *"]        # parameters that point to something of the caller
+FIELDS = [("a", "uint8_t"), ("b", "uint16_t"), ("d", "int16_t")]
+RECORD = "typedef struct { uint8_t a; uint16_t b; uint8_t c[4]; int16_t d; } rec;"
+
+
+def runner():
+    """the program that runs the 6502 code: built when it is missing or older than its source"""
+    out, core = f"{OUT}/run", os.path.join(HERE, "../../../core")
+    sources = [f"{HERE}/run.c", f"{core}/cpu6510.c"]
+    os.makedirs(OUT, exist_ok=True)
+    if not os.path.exists(out) or any(os.path.getmtime(s) > os.path.getmtime(out) for s in sources + [f"{core}/cpu6510.h"]):
+        subprocess.run(["clang", "-O2", "-o", out, *sources], check=True)
+    return out
+
+
+def image(linker, base):
+    """writes the 64 KB and the listing"""
+    m = bytearray(65536)
+    for a, b in linker.memory.items():
+        m[a] = b
+    open(base + ".bin", "wb").write(m)
+    open(base + ".asm", "w").write(linker.listing)
+    return base + ".bin"
 
 
 class Program:
     def __init__(self, seed):
         self.r = random.Random(seed)
         self.functions, self.globals, self.arrays, self.n, self.k = [], [], [], 0, 0
+        self.tables = []                # (name, functions with the same parameters, result, parameters)
+        self.records = []               # structures that can be copied here
+        self.pointers = {}              # type -> addresses that can be passed here
+        self.inner = []                 # functions that main() does not call, and those of them without a call so far
+        self.waiting = []
+        self.alone = []                 # a pair of functions for one pattern, see text(); nobody else calls them
         self.calls = self.called = False
         self.lines = []
 
@@ -61,10 +95,10 @@ class Program:
         if k < 0.38:
             u = self.type()
             return f"({t})({self.expr(u, depth - 1, names)})"
-        if k < 0.46 and self.functions and self.calls and not self.called:
+        if k < 0.46 and self.free() and self.calls and not self.called:
             self.called = True
-            f, ret, params = r.choice(self.functions)
-            return f"({t}){f}({', '.join(self.expr(p, depth - 2, names) for p in params)})"
+            f, ret, params = self.callee(names)
+            return f"({t}){f}({', '.join(self.argument(p, depth - 2, names) for p in params)})"
         u = t if t.startswith("u") or b == 32 else "u" + t              # no signed overflow
         c = "uint16_t" if b < 32 else "uint32_t"
         x, y = self.expr(t, depth - 1, names), self.expr(t, depth - 1, names)
@@ -89,7 +123,38 @@ class Program:
         return f"({t})(({c}){x} {op} ({c}){y})"
 
     def allowed(self, names):
+        """Everything that a called function can change begins with "g": global variables, and
+        local ones whose address is passed. It stays out of an expression with a call."""
         return [n for n in names if n[0][0] != "g"] if self.calls else names
+
+    def argument(self, p, depth, names):
+        if not p.endswith("*"):
+            return self.expr(p, depth, names) if names is not None else self.constant(p)
+        known = self.pointers[p[:-2]]
+        return known[0] if self.r.random() < 0.5 else self.r.choice(known)      # often the same one: the first
+
+    def callee(self, names, result=None):
+        """a function, one out of a table, or one of two"""
+        r = self.r
+        tables = [t for t in self.tables if result in (None, t[2])]
+        if tables and r.random() < 0.4:
+            t, members, ret, params = r.choice(tables)
+            if r.random() < 0.25:
+                x, y = r.sample(members, 2)
+                return f"({self.cond(0, names)} ? {x} : {y})", ret, params
+            return f"{t}[{self.index(len(members), 1, names)}]", ret, params
+        f = r.choice(self.free(result))
+        if f[0] in self.waiting:
+            self.waiting.remove(f[0])
+        return f
+
+    def free(self, result=None):
+        """functions that can be called anywhere"""
+        return [f for f in self.functions if result in (None, f[1]) and f[0] not in self.alone]
+
+    def record(self, names):
+        r = self.r
+        return f"gt[{self.index(3, 1, names)}]" if r.random() < 0.25 else r.choice(self.records)
 
     def full(self):
         """a new full expression: either one call and otherwise only local variables, or no call,
@@ -135,7 +200,14 @@ class Program:
             k = r.random()
             self.full()
             writable = [n for n in names if not n[0].startswith("i")]
-            if k < 0.42 or depth <= 0:
+            if k < 0.05 and len(self.records) > 1:
+                self.calls = False
+                a, b = self.record(names), self.record(names)
+                if r.random() < 0.5:
+                    out.append(f"{pad}{a} = {b};")
+                else:
+                    out.append(f"{pad}{{ rec t_ = {a}; {a} = {b}; {b} = t_; }}")
+            elif k < 0.42 or depth <= 0:
                 p, t = self.place(writable, 1)
                 out.append(f"{pad}{p} = {self.expr(t, 3, names)};")
                 if not re.search(r"f\d\(", p):
@@ -143,6 +215,8 @@ class Program:
                     out.append(f"{pad}TRACE({self.k}, {p})")
             elif k < 0.52:
                 p, t = self.place(writable, 0)
+                if p[0] == "g" and (p, t) not in self.globals:      # a call could change it: C leaves open what is read first
+                    self.calls = False
                 if t.startswith("u"):
                     op = r.choice(["+", "-", "&", "|", "^"])
                     if t == "uint8_t" or op in "&|^":
@@ -195,10 +269,10 @@ class Program:
                     out.append(pad + "default:")
                     out += self.block(depth - 1, names, loops, indent + 1)
                 out.append(pad + "}")
-            elif self.functions:
-                f, ret, params = r.choice(self.functions)
+            elif self.free():
                 self.calls = self.called = True
-                out.append(f"{pad}{f}({', '.join(self.expr(p, 2, names) for p in params)});")
+                f, ret, params = self.callee(names)
+                out.append(f"{pad}{f}({', '.join(self.argument(p, 2, names) for p in params)});")
         return out
 
     def text(self):
@@ -208,10 +282,14 @@ class Program:
                "#define PUT8(x) TRACE(10000 + __LINE__, x)", "#define PUT16(x) TRACE(10000 + __LINE__, x)", "#define PUT32(x) TRACE(10000 + __LINE__, x)",
                "#else", "#define TRACE(k, x)", "#define PUT8(x) OUT(x);", "#define PUT16(x) OUT(x); OUT(x >> 8);",
                "#define PUT32(x) OUT(x); OUT(x >> 8); OUT(x >> 16); OUT(x >> 24);", "#endif", ""]
+        out += [RECORD, "static rec gr, gt[3];", "static uint8_t ab[8];", "static uint16_t aw[8];"]
         for i in range(r.randint(1, 4)):
             t = self.type()
             self.globals.append((f"g{i}", t))
             out.append(f"static {t} g{i};")
+        fields = lambda s: [(f"{s}.{f}", t) for f, t in FIELDS]
+        shared = self.globals + fields("gr")
+        self.arrays += [("ab", "uint8_t", 8), ("aw", "uint16_t", 8), ("gr.c", "uint8_t", 4)]
         for i in range(r.randint(1, 3)):
             t = self.type()
             n = r.choice([4, 8, 10, 16, 100, 256, 300] if BITS[t] < 32 else [4, 8, 10])
@@ -219,34 +297,126 @@ class Program:
             out.append(f"static {t} a{i}[{n}];")
         t = r.choice(["uint8_t", "uint16_t"])
         out.append(f"static const {t} table[8] = {{{', '.join(str(r.getrandbits(BITS[t])) for _ in range(8))}}};")
-        for i in range(r.randint(1, 5)):
-            ret = self.type()
-            params = [(f"p{j}", self.type()) for j in range(r.randint(0, 4))]
-            names = params + self.globals
+        records = ["gr", "gt[0]", "gt[1]", "gt[2]"]
+        pointers = {"uint8_t": ["&ab[1]", "&ab[6]", "&gr.a", "gr.c", "&gt[2].c[3]"], "uint16_t": ["&aw[0]", "&aw[5]", "&gr.b", "&gt[1].b"],
+                    "rec": ["&gr", "&gt[0]", "&gt[2]"]}
+        for t in ("uint8_t", "uint16_t"):
+            pointers[t] += [f"&{g}" for g, u in self.globals if u == t]
+        count = r.randint(2, 6)
+        # In half of the programs two more functions: the first is called only by the second, twice
+        # with the address of the same local variable, and the second is called once. So the second
+        # is put in place of its call, and the first is not.
+        pair = r.random() < 0.5
+        for i in range(count + 2 * pair):
+            first, second = pair and i == count, pair and i == count + 1
+            if self.free() and not first and not second and r.random() < 0.35:     # the same parameters as another one: they can be in one table
+                _, ret, params = r.choice(self.free())
+            else:
+                ret = self.type()
+                params = [self.type() for j in range(r.randint(0, 4))]
+                for _ in range(r.choice([0, 0, 1, 1, 2])):
+                    params.insert(r.randint(0, len(params)), r.choice(POINTERS))
+                if first and not any(p in POINTERS[:2] for p in params):
+                    params.append(r.choice(POINTERS[:2]))
+            names, arrays = list(shared), len(self.arrays)
+            self.records, self.pointers = list(records), {t: list(x) for t, x in pointers.items()}
+            head = []
+            for j, t in enumerate(params):
+                if t == "rec *":
+                    head.append(f"rec *gq{j}")
+                    names += [(f"gq{j}->{f}", u) for f, u in FIELDS]
+                    self.arrays.append((f"gq{j}->c", "uint8_t", 4))
+                    self.records.append(f"(*gq{j})")
+                    self.pointers["rec"].insert(0, f"gq{j}")
+                elif t.endswith("*"):
+                    head.append(f"{t}gp{j}")
+                    names.append((f"gp{j}[0]", t[:-2]))
+                    self.pointers[t[:-2]].append(f"gp{j}")
+                else:
+                    head.append(f"{t} p{j}")
+                    names.insert(0, (f"p{j}", t))
             out.append("")
-            out.append(f"static {ret} f{i}({', '.join(f'{t} {n}' for n, t in params) or 'void'})")
+            out.append(f"static {ret} f{i}({', '.join(head) or 'void'})")
             out.append("{")
             for j in range(r.randint(0, 3)):
                 t = self.type()
                 self.full()
                 out.append(f"    {t} v{j} = {self.expr(t, 2, names)};")
                 names = names + [(f"v{j}", t)]
+            passed = [r.choice(["uint8_t", "uint16_t"]) for _ in range(r.choice([0, 0, 1, 1, 2]))]
+            passed += [p[:-2] for p in self.functions[-1][2] if p in POINTERS[:2]] if second else []
+            for j, t in enumerate(passed):              # local variables whose address is passed on
+                self.full()
+                out.append(f"    {t} gl{j} = {self.expr(t, 2, names)};")
+                names = names + [(f"gl{j}", t)]
+                self.pointers[t].insert(0, f"&gl{j}")
+            if r.random() < 0.35:
+                t = r.choice(["uint8_t", "uint16_t"])
+                out.append(f"    {t} gb[4] = {{{', '.join(self.constant(t) for _ in range(r.randint(1, 4)))}}};")
+                self.arrays.append(("gb", t, 4))
+                self.pointers[t] += ["gb", "&gb[2]"]
+            if r.random() < 0.35:
+                out.append(f"    rec gs = {r.choice(self.records)};")
+                names = names + fields("gs")
+                self.arrays.append(("gs.c", "uint8_t", 4))
+                self.records.append("gs")
+                self.pointers["rec"].insert(0, "&gs")
+                self.pointers["uint8_t"] += ["&gs.a", "&gs.c[1]"]
+                self.pointers["uint16_t"].append("&gs.b")
+            if r.random() < 0.3:
+                t = r.choice(["uint8_t", "uint16_t"])
+                out.append(f"    {t} *gw = {self.argument(t + ' *', 0, names)};")
+                names = names + [("gw[0]", t)]
             for n, t in names:
                 self.k += 1
                 out.append(f"    TRACE({self.k}, {n})")
+            twice = [f for f in self.functions if f[0] in self.waiting and any(p.endswith("*") for p in f[2])]
+            if second or twice and r.random() < 0.7:    # all its calls are here, with the same addresses
+                f, _, ps = self.functions[-1] if second else r.choice(twice)
+                if not second:
+                    self.waiting.remove(f)
+                self.calls = self.called = True
+                same = {p: self.pointers[p[:-2]][0] for p in ps if p.endswith("*")}
+                for _ in range(2):
+                    out.append(f"    {f}({', '.join(same[p] if p in same else self.expr(p, 1, names) for p in ps)});")
             out += self.block(2, names, 0, 1)
             self.full()
-            out.append(f"    return {self.expr(ret, 3, names)};")
+            if r.random() < 0.2 and self.free(ret):     # a call as the last thing
+                self.calls = self.called = True
+                f, _, ps = self.callee(names, ret)
+                out.append(f"    return {f}({', '.join(self.argument(p, 2, names) for p in ps)});")
+            else:
+                out.append(f"    return {self.expr(ret, 3, names)};")
             out.append("}")
-            self.functions.append((f"f{i}", ret, [t for _, t in params]))
-        out += ["", "int main(void)", "{"]
+            self.functions.append((f"f{i}", ret, params))
+            del self.arrays[arrays:]
+            if first or second:
+                self.alone.append(f"f{i}")
+            elif i < count - 1 and r.random() < 0.4:
+                self.inner.append(f"f{i}")
+                self.waiting.append(f"f{i}")
+            same = [f for f, a, b in self.free() if (a, b) == (ret, params)]
+            if len(same) > 1 and not first and not second:
+                name = f"t{len(self.tables)}"
+                out.append(f"static {ret} (*const {name}[{len(same)}])({', '.join(params) or 'void'}) = {{{', '.join(same)}}};")
+                self.tables.append((name, same, ret, params))
+        out += ["", "int main(void)", "{", "    uint8_t m8 = 5;", "    uint16_t m16 = 600;"]
+        self.pointers = {t: list(x) for t, x in pointers.items()}
+        self.pointers["uint8_t"].insert(0, "&m8")
+        self.pointers["uint16_t"].insert(0, "&m16")
         for f, ret, params in self.functions:
-            for _ in range(3):
-                out.append(f"    {{ {ret} x = {f}({', '.join(self.constant(p) for p in params)});")
+            for _ in range(0 if f in self.inner + self.alone[:1] else 1 if f in self.alone else r.choice([1, 1, 2, 3])):
+                out.append(f"    {{ {ret} x = {f}({', '.join(self.argument(p, 0, None) for p in params)});")
                 out.append(f"      PUT{BITS[ret]}(x)")
                 out.append("    }")
-        for g, t in self.globals:
+        for name, same, ret, params in self.tables:
+            out.append(f"    {{ {ret} x = {name}[{r.randrange(len(same))}]({', '.join(self.argument(p, 0, None) for p in params)});")
+            out.append(f"      PUT{BITS[ret]}(x)")
+            out.append("    }")
+        for g, t in self.globals + [("m8", "uint8_t"), ("m16", "uint16_t")]:
             out.append(f"    PUT{BITS[t]}({g})")
+        for s in records:
+            out.append(f"    {{ rec x = {s}; PUT8(x.a) PUT16(x.b) PUT16(x.d) PUT8(x.c[0]) PUT8(x.c[1]) PUT8(x.c[2]) PUT8(x.c[3]) }}")
         for a, t, n in self.arrays:
             out.append(f"    for (uint16_t i = 0; i < {n}; i++) {{ {t} x = {a}[i]; PUT{BITS[t]}(x) }}")
         out.append("    PUT8(table[g0 & 7])")
@@ -260,20 +430,16 @@ def check(name, text, defines=()):
     open(base + ".c", "w").write(text)
     x = subprocess.run(["clang", "-Wno-everything", "-O1", "-fwrapv", "-DHOST", "-Werror=return-type", "-Werror=uninitialized", *(f"-D{d}" for d in defines), "-o", base, base + ".c"], capture_output=True, text=True)
     if x.returncode:
-        return "host"
+        check.refused = x.stderr
+        return "refused"
     try:
         want = subprocess.run([base], capture_output=True, text=True, timeout=10).stdout
     except subprocess.TimeoutExpired:
-        return "host"
+        return "too long"
     build.reset()
     t = build.Target(["main"], range(2, 144), range(0x200, 0x4000), [(0x4000, 0xBFFF)], volatile=[(0xD000, 0xDFFF)])
-    linker = build.compile_c([base + ".c"], t, defines)
-    image = bytearray(65536)
-    for a, b in linker.memory.items():
-        image[a] = b
-    open(base + ".bin", "wb").write(image)
-    open(base + ".asm", "w").write(linker.listing)
-    got = subprocess.run([f"{OUT}/run", base + ".bin", f"{linker.where['main']:x}", "400000000"], capture_output=True, text=True)
+    linker = build.compile_c([base + ".c", f"{HERE}/../lib.c"], t, defines)
+    got = subprocess.run([runner(), image(linker, base), f"{linker.where['main']:x}", "400000000"], capture_output=True, text=True)
     if got.stdout != want:
         a, b = want.split("\n"), got.stdout.split("\n")
         check.first = next((i for i, (x, y) in enumerate(zip(a, b)) if x != y), min(len(a), len(b))), a, b
@@ -289,7 +455,7 @@ def attempt(name, text, defines=()):
 
 
 def kind(x):
-    return x if x in ("DIFFERENT", "host") else x[0] if isinstance(x, tuple) else " ".join(x.split()[:4])
+    return x if x in ("DIFFERENT", "refused", "too long") else x[0] if isinstance(x, tuple) else " ".join(x.split()[:4])
 
 
 def smaller(name, text, want, seconds=50):
@@ -306,7 +472,7 @@ def smaller(name, text, want, seconds=50):
         while i < len(lines):
             block = lines[i:i + n]
             rest = lines[:i] + lines[i + n:]
-            if "main" not in "".join(block) and sum(x.count("{") - x.count("}") for x in block) == 0 and good(rest):
+            if "main" not in "".join(block) and "0xDF01" not in "".join(block) and sum(x.count("{") - x.count("}") for x in block) == 0 and good(rest):
                 lines = rest
             else:
                 i += n
@@ -361,13 +527,22 @@ if __name__ == "__main__":
         print(t[t.index("#endif") + 7:].replace("\n\n", "\n"), attempt(name, t))
         sys.exit()
     good = size = cycles = 0
-    for seed in range(int(sys.argv[1]), int(sys.argv[2])):
+    other = {"refused": [], "too long": []}
+    bad = []
+    for seed in range(int(sys.argv[1]), int(sys.argv[2]) + 1):
         name = f"fuzz{seed}"
         x = attempt(name, Program(seed).text())
         if x[0] == "ok":
             good, size, cycles = good + 1, size + x[1], cycles + x[2]
             for e in ("", ".c", ".bin", ".asm"):
                 os.remove(f"{OUT}/{name}{e}")
-        elif x != "host":
+        elif x in other:
+            other[x].append(seed)
+        else:
+            bad.append(seed)
             print(seed, x, flush=True)
     print("ok", good, "bytes", size, "cycles", cycles)
+    print("different", len(bad), *bad)
+    for k, seeds in other.items():                      # they say nothing about the compiler
+        print(f"not compared, {k}:", len(seeds), *seeds)
+    sys.exit(1 if bad else 0)

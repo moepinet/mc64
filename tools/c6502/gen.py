@@ -495,7 +495,8 @@ class Gen:
                 self.i("clc")
                 self.i("adc", "imm", 1)
             return
-        if not self.easy(y) and op != "-" and self.easy(x):
+        if op != "-" and (not self.easy(y) and self.easy(x) or                      # a variable may be in A already
+                          y[0] == "var" and VARS[y[1]].kind in ("local", "param") and x[0] == "mem" and self.easy(x)):
             x, y = y, x
         if op in "+-" and y[0] == "num" and y[1] & 255 == 0:
             return self.a(x)
@@ -1358,10 +1359,11 @@ class Gen:
         name = "+".join(map(str, sizes))
         params = []
         for i, T in enumerate(sizes):
-            n = f"argument{i}"
+            n = f"argument{i}" + self.context           # an interrupt has its own
             if n not in VARS:
                 VARS[n] = Var(n, (4, 0), "cell")
                 VARS[n].range = limits((4, 0))
+                VARS[n].interrupt = bool(self.context)
             params.append(n)
         t = self.tmp(2)
         self.to(p, 2, t)
@@ -1566,7 +1568,8 @@ class Gen:
                 br("bmi" if yes else "bpl")
                 return True
             if m == num(0x40) and simple(v) and v[0] != "num":
-                self.op("bit", v)
+                o = tuple(self.operand(v))
+                self.o("bit", *o, *(None, 0)[len(o) - 1:], "sign")
                 br("bvs" if yes else "bvc")
                 return True
             if m == num(1) and strip(v)[0] == "bin" and strip(v)[1] == ">>" and strip(v)[3][0] != "num" and range_of(strip(v)[2])[1] < 256 and range_of(strip(v)[2])[0] >= 0 and self.easy_index(strip(strip(v)[3])):
@@ -1741,10 +1744,8 @@ class Gen:
         tag = f"{self.name}.asm{self.labels}."
 
         def where(a):
-            m = re.fullmatch(r"@([^+\s]+)(?:\+(\d+))?", a)
+            m = re.fullmatch(r"@([^+\s-]+)([+-]\d+)?", a)
             if m:
-                if m[1] in VARS:
-                    return m[1], int(m[2] or 0)
                 return m[1], int(m[2] or 0)
             m = re.fullmatch(r"(\$[0-9a-fA-F]+|\d+)(?:\+(\d+))?", a)
             if m:

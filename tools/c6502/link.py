@@ -29,6 +29,32 @@ tax imp:aa | tay imp:a8 | tsx imp:ba | txa imp:8a | txs imp:9a | tya imp:98
 
 # ---------- places for variables ----------
 
+def places(code, target):
+    """Where the lent addresses are free: function -> index of the first instruction"""
+    begin = {}
+    for name, c in code.items():
+        at = [i for i, x in enumerate(c) if x[0] == "jsr" and x[2] == target.lender]
+        if not at:
+            continue
+        back = {x[1] for x in c[:at[0] + 1] if x[0] == "label"}
+        if any(x[1] == "lab" and x[2] in back for x in c[at[0] + 1:] if x[0] != "label"):
+            raise Error(f"{name}: a jump back to before {target.lender}()")
+        begin[name] = at[0] + 1
+    callers = collections.defaultdict(set)
+    for name, c in code.items():
+        for i, x in enumerate(c):
+            if x[0] not in ("label", "start") and isinstance(x[2], str) and x[2] in code and x[2] != name:
+                callers[x[2]].add((name, i))
+    outside = target.entries | {target.lender}
+    inside = {n: 0 for n in code if n not in begin and n not in outside and callers[n]}
+    while True:
+        wrong = [n for n in inside if any(i < {**inside, **begin}.get(m, len(code[m])) for m, i in callers[n])]
+        if not wrong:
+            return {**inside, **begin}
+        for n in wrong:
+            del inside[n]
+
+
 def allocate(opt, target):
     """two variables may share a place if they are never needed at the same time"""
     opt.sharing = True
@@ -69,12 +95,22 @@ def allocate(opt, target):
         for v in areas:
             if own & opt.mask(v):
                 clash(opt.mask(v), closure[name])
-    second = 0
+    not_lent = set()                                    # variables that are needed at other times, too
+    if target.lent:
+        free = places(code, target)
+        for name, c in code.items():
+            for i, x in enumerate(c):
+                if x[0] != "label" and i < free.get(name, len(c)):
+                    not_lent.add(x[1] if x[0] == "start" else x[2])
+    second = quiet = 0
     for v in opt.bit:
         if getattr(VARS[v], "interrupt", False):
             second |= opt.mask(v)
-    for i in range(n):                              # both directions; an interrupt never shares with the rest
-        conflict[i] |= second if not second >> i & 1 else everything & ~second
+        elif target.lent and v not in not_lent:
+            quiet |= opt.mask(v)
+    for i in range(n):                              # both directions; an interrupt shares only with what is needed while there are none
+        if not quiet >> i & 1:
+            conflict[i] |= second if not second >> i & 1 else everything & ~second & ~quiet
     for i in range(n):
         bits = conflict[i]
         while bits:
@@ -84,6 +120,16 @@ def allocate(opt, target):
 
     count = collections.Counter(x[2] for c in code.values() for x in c if x[0] not in ("label", "start") and isinstance(x[2], str) and x[2] in VARS)
     zero, high = list(target.zero_page), list(target.memory)
+    for name in target.no_memory:
+        seen, todo = {name}, [name]
+        while todo:
+            more = opt.direct[todo.pop()] - seen
+            seen |= more
+            todo += more
+        for n in seen:
+            for x in code[n]:
+                if x[0] not in ("label", "start") and isinstance(x[2], str) and x[2] in VARS and VARS[x[2]].at is None:
+                    raise Error(f"{n} is part of {name} and needs memory for {x[2]}")
     place, taken = {}, collections.defaultdict(int)     # address -> bits of the variables there, -1: a fixed one
     for v in VARS.values():
         if v.at is not None:
@@ -120,7 +166,7 @@ def allocate(opt, target):
         known = set(spots)
         spots = [place[w] for w, _ in friends[v].most_common() if w in place and place[w] in known] + spots
         for a in spots:
-            if any(a + j not in known or v in pointer and a + j > 255 for j in range(size)):
+            if any(a + j not in known or v in pointer and a + j > 255 or v in not_lent and a + j in target.lent for j in range(size)):
                 continue
             if a < 256 <= a + size:
                 continue
@@ -264,6 +310,45 @@ def outline(code, keep, minimum=4):
         if not tail:
             body = body[:-1] + [("jmp", *body[-1][1:])] if body[-1][0] == "jsr" else body + [("rts", "imp", None, 0)]
         code[label] = [("label", label)] + body
+
+
+def shorter_jumps(code):
+    """after everything else: a branch over an RTS goes to another RTS nearby; BIT hides an instruction of two bytes"""
+    for name, c in code.items():
+        if any(x[0] in ("jsr", "jmp") and x[1] == "back" for x in c):
+            continue
+        again = True
+        while again:
+            again = False
+            at, places = 0, []
+            for x in c:
+                places.append(at)
+                at += 0 if x[0] == "label" else length(x)
+            for i in range(len(c) - 2):
+                b, r, l = c[i:i + 3]
+                if b[0] in INV and r[0] == "rts" and l == ("label", b[2]):
+                    near = [j for j in range(len(c)) if c[j][0] == "rts" and j != i + 1 and abs(places[j] - places[i]) < 118]
+                    if near:
+                        j = min(near, key=lambda j: abs(places[j] - places[i]))
+                        label = f"{name}.rts{sum(x[0] == 'label' for x in c)}"
+                        c = c[:j] + [("label", label)] + c[j:]
+                        k = i + (j < i)
+                        c[k:k + 2] = [(INV[b[0]], "lab", label, 0)]
+                        again = True
+                        break
+                if b[0] == "bra" and r[0] == "label" and r[1] != b[2] and i + 3 < len(c) and l[0] in ("lda", "ldx", "ldy") and l[1] == "imm" and \
+                        c[i + 3] == ("label", b[2]) and isinstance(l[2], int) and not 0xD0 <= l[2] <= 0xDF and skipped(c, i + 3):
+                    c[i] = (".byte", "byte", (0x2C,), 0)
+                    again = True
+                    break
+        code[name] = c
+
+
+def skipped(c, i):
+    """nobody needs the flags at the label"""
+    while i < len(c) and c[i][0] in ("label", "sta", "stx", "sty"):
+        i += 1
+    return i < len(c) and (c[i][0] in ("lda", "ldx", "ldy", "and", "ora", "eor", "tax", "tay", "jsr", "txa", "tya") or c[i][0] == "jmp" and c[i][1] == "lab")
 
 
 # ---------- places for functions ----------

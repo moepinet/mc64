@@ -31,7 +31,9 @@ class Optimizer:
         self.volatile = target.volatile
         self.late = False
         self.last = False
-        self.promised = set()                           # functions that return with Z and N of their result
+        self.entered = set()                            # labels with a jump from another piece of code (see branches)
+        self.held = {}
+        self.promised = set(target.promised)            # functions that return with Z and N of their result
 
     def is_volatile(self, x):
         if isinstance(x[2], int):
@@ -51,11 +53,16 @@ class Optimizer:
         if mn in ("jsr", "jmp"):
             if mode == "lab" and (x[2] in FUNCS or x[2] in self.target.routines):
                 need = self.inputs(x[2])
-                return need, ALL if mn == "jsr" else 0
+                changes = self.changing.get(x[2], (ALL, None))[0]
+                return (need, changes) if mn == "jsr" else (need | self.outputs(name) & ~changes, 0)
+            if mn == "jmp" and x[2] in self.target.ends:
+                return 0, 0
             return ALL, ALL if mn == "jsr" else 0
         if mn == "rts":
             return self.outputs(name), 0
         n, c = EFFECTS[mn]
+        if len(x) > 4 and x[4] == "sign":               # BIT, but only for N
+            n = 0
         if mode == "x":
             n |= X
         elif mode in ("y", "iny"):
@@ -64,6 +71,48 @@ class Optimizer:
             n |= A
             c |= A
         return n, c
+
+    changing = {}                   # function: registers that it may change, addresses that it may change (None: any)
+
+    def what_changes(self, code):
+        """Late, when all variables have addresses and no function gets more registers"""
+        home = {x[1]: n for n, c in code.items() for x in c if x[0] == "label"}
+        own, calls = {}, {n: set() for n in code}
+        for n, c in code.items():
+            regs, places = 0, set()
+            for x in c:
+                if x[0] == "label":
+                    continue
+                if x[0] == ".byte":
+                    regs, places = ALL, None
+                elif x[0] in ("jsr", "jmp") and not (x[1] == "lab" and x[2] in home):
+                    regs, places = ALL, None
+                elif x[0] in ("jsr", "jmp") or x[0] in INV or x[0] == "bra":
+                    if home.get(x[2], n) != n:
+                        calls[n].add(home[x[2]])
+                elif x[0] in ("rts", "rti", "brk"):
+                    if x[0] != "rts":
+                        regs, places = ALL, None
+                else:
+                    regs |= self.registers(x, n)[1]
+                    if places is not None and (x[0] in STORES or x[0] in ("inc", "dec", "asl", "lsr", "rol", "ror") and x[1] != "acc"):
+                        if x[1] == "mem" and isinstance(x[2], int):
+                            places.add(x[2] + x[3])
+                        else:
+                            places = None
+            own[n] = regs, places
+        out = {}
+        for n in code:
+            seen, todo, regs, places = {n}, [n], 0, set()
+            while todo:
+                a = todo.pop()
+                regs |= own[a][0]
+                places = None if places is None or own[a][1] is None else places | own[a][1]
+                for b in calls[a] - seen:
+                    seen.add(b)
+                    todo.append(b)
+            out[n] = regs, places
+        return out
 
     def inputs(self, name):
         if name in self.target.routines:
@@ -85,7 +134,8 @@ class Optimizer:
         if name in self.raw:
             return ALL
         ret = FUNCS[name].ret if name in FUNCS else None
-        return 0 if not ret or ret[0] > 2 else (A | Z if name in self.promised else A) if ret[0] == 1 else A | X
+        flags = C if self.target.carry else 0
+        return flags if not ret or ret[0] > 2 else flags | (A | Z if name in self.promised else A) if ret[0] == 1 else flags | A | X
 
     def promise(self):
         """Which functions have set the flags for their result at the end anyway? A test after the call is not necessary then."""
@@ -183,6 +233,13 @@ class Optimizer:
                         code[i] = t
                         changed = True
                         continue
+                    if t and x[0] == "jmp" and t[1] in ("imp", "acc") and t[0] in QUIET | {"cli", "sei"}:
+                        j = code.index(t, where[x[2]])
+                        if j + 1 < len(code) and code[j + 1][0] == "rts":
+                            code[i:i + 1] = code[j:j + 2]
+                            where = {y[1]: k for k, y in enumerate(code) if y[0] == "label"}
+                            changed = True
+                            continue
                     if t and t[0] in INV and x[0] in INV and t[2] in where and (t[0] == x[0]) and t[2] != x[2]:
                         code[i] = (x[0], "lab", t[2], 0)
                         changed = True
@@ -215,6 +272,7 @@ class Optimizer:
         live = [ALL] * len(code) if self.last else self.flow(name, code)
         where = {x[1] for x in code if x[0] == "label"}
         taken = {x[2] for x in code if x[0] not in ("label", "start") and x[1] in ("lab", "lo", "hi") and x[0] not in INV and x[0] != "jmp"}
+        taken |= self.entered
         self.known = {}                                 # label: what all jumps to it have in common
         for turn in range(60):
             before = {n: s[1:] for n, s in self.known.items()}
@@ -229,19 +287,29 @@ class Optimizer:
         if self.known is None:
             return
         regs, zn, carry = state
-        now = self.new.get(label)
+        now, same = self.new.get(label), self.same
         if now:
             regs = {r: now[1][r] & regs[r] for r in regs}
-            zn, carry = zn if zn == now[2] else None, carry if carry == now[3] else None
+            zn, carry, same = zn if zn == now[2] else None, carry if carry == now[3] else None, same if same == now[4] else None
             count = now[0] + 1
         else:
             regs, count = {r: frozenset(v) for r, v in regs.items()}, 1
-        self.new[label] = count, regs, zn, carry
+        self.new[label] = count, regs, zn, carry, same
+
+    @staticmethod
+    def unnamed(regs, r, i):
+        """what the instruction number i copies gets a name"""
+        for q in regs:
+            regs[q] = regs[q] - {("v", i)}
+        regs[r] = {("v", i)}
 
     def track_once(self, name, code, live, where, taken):
         out, regs, zn, changed = [], {"a": set(), "x": set(), "y": set()}, None, False
+        code = list(code)                               # index_in_y() changes it, and this turn may not be the last one
         carry, falls = None, True
+        surely = None                                   # this branch would be taken, as the opposite one was not
         self.new, self.exits = {}, []
+        self.same = None                                # C, Z and N come from this comparison
 
         def kill(pred):
             for r in regs:
@@ -261,6 +329,7 @@ class Optimizer:
             if mn == "label":
                 if self.known is None or x[1] == name or x[1] in taken or x[1] in self.target.entries or x[1] in self.target.entry_points.values():
                     regs, zn, carry = {"a": set(), "x": set(), "y": set()}, None, None
+                    self.same = None
                 else:
                     if falls:
                         self.arrive(x[1], (regs, zn, carry))
@@ -270,31 +339,53 @@ class Optimizer:
                     if s and now:
                         regs = {r: set(s[1][r] & now[1][r]) for r in regs}
                         zn, carry = s[2] if s[2] == now[2] else None, s[3] if s[3] == now[3] else None
+                        self.same = s[4] if s[4] == now[4] else None
                     elif s or now:
                         s = s or now
-                        regs, zn, carry = {r: set(s[1][r]) for r in regs}, s[2], s[3]
+                        regs, zn, carry, self.same = {r: set(s[1][r]) for r in regs}, s[2], s[3], s[4]
                     else:
-                        regs, zn, carry = {"a": set(), "x": set(), "y": set()}, None, None
-                falls = True
+                        regs, zn, carry, self.same = {"a": set(), "x": set(), "y": set()}, None, None, None
+                falls, surely = True, None
                 out.append(x)
                 i += 1
                 continue
+            if surely and mn not in INV and mn != "jmp" and (mn == "start" or self.registers(x, name)[1] & (V if surely[:2] == "bv" else Z)):
+                surely = None
             if mn == "start":
                 out.append(x)
                 i += 1
                 continue
             k = key(x)
+            self.held[i] = frozenset(regs["a"])
             if mn in QUIET and not live[i] & self.registers(x, name)[1] and not (x[1] in ("mem", "x", "y", "iny") and
                                                                               (x[1] == "iny" or self.is_volatile(x))):
                 changed = True
                 i += 1
                 continue
             flags = live[i] & Z
+            if mn in ("cmp", "cpx", "cpy") and k and self.same == (mn, k):
+                changed = True
+                i += 1
+                continue
+            if mn == "bit" and x[1] == "mem" and self.same == ("bit", ("m", *x[2:4])) and not self.is_volatile(x) and not live[i] & Z:
+                changed = True                          # N and V are still there
+                i += 1
+                continue
+            if mn not in INV and mn != "jmp" and (self.registers(x, name)[1] & (C | Z) or mn in STORES and self.same and self.same[1][0] == "m" and
+                                                  (x[1] != "mem" or self.same[1][1:] == x[2:4])):
+                self.same = (mn, k) if mn in ("cmp", "cpx", "cpy") and k else ("bit", ("m", *x[2:4])) if mn == "bit" and x[1] == "mem" else None
             if mn not in ("bne", "beq") and self.registers(x, name)[1] & X:
                 kill(lambda q: q[0] == "x")
+            if mn == "lda" and x[1] == "mem" and not live[i] & A and i + 1 < len(code) and code[i + 1][0] in ("bmi", "bpl") and \
+                    not live[i + 1] & Z and not (k and k in regs["a"]) and regs["a"]:
+                out.append(("bit", *x[1:4], "sign"))    # what is in A stays there
+                zn, changed = None, True
+                i += 1
+                continue
             if mn in ("lda", "ldx", "ldy"):
                 r = mn[2]
-                if k and k in regs[r] and (zn == r or not flags):
+                if k and k in regs[r] and (zn == r or not flags) and (self.late or x[:3] != ("lda", "imm", 0) or
+                                                                      code[i + 1:i + 2] != [("rol", "acc", None, 0)]):      # from_carry() looks for it
                     changed = True
                     i += 1
                     continue
@@ -320,6 +411,10 @@ class Optimizer:
                         continue
                 else:
                     regs[r], zn = {k} if k else set(), r
+            if mn in ("txa", "tya") and zn == mn[1] and not live[i] & A:
+                changed = True
+                i += 1
+                continue
             if mn in ("tax", "tay") and zn == "a" and not live[i] & (X if mn == "tax" else Y):
                 changed = True                          # only for the flags, and they are right
                 i += 1
@@ -329,12 +424,20 @@ class Optimizer:
                     changed = True
                     i += 1
                     continue
+                if not regs["a"]:
+                    self.unnamed(regs, "a", i)
+                if mn == "tax" and regs["a"] & regs["y"] and not flags and self.index_in_y(code, i - 1, live):
+                    changed = True
+                    i += 1
+                    continue
                 regs[mn[2]], zn = set(regs["a"]), mn[2]
             elif mn in ("txa", "tya"):
                 if regs["a"] & regs[mn[1]] and (not flags or zn in ("a", mn[1])):
                     changed = True
                     i += 1
                     continue
+                if not regs[mn[1]]:
+                    self.unnamed(regs, mn[1], i)
                 regs["a"], zn = set(regs[mn[1]]), "a"
             elif mn in STORES:
                 r = mn[2]
@@ -342,6 +445,11 @@ class Optimizer:
                     changed = True
                     i += 1
                     continue
+                if mn == "sta" and x[1] == "mem" and not live[i] & A:
+                    for q in "xy":
+                        if regs["a"] & regs[q]:         # then A may not be necessary at all
+                            x, mn, r, changed = ("st" + q, *x[1:]), "st" + q, q, True
+                            break
                 far = lambda q: q[0] == "x" and (x[1] == "iny" or q[1] == x[2] or isinstance(q[1], int) or isinstance(x[2], int))
                 if k and k[0] == "m":
                     kill(lambda q: q == k or far(q))
@@ -396,7 +504,7 @@ class Optimizer:
                     changed = True
                     i += 1
                     continue
-                zn, carry = None, None
+                zn, carry = None, carry if mn == "bit" else None
                 if x[1] == "imm" and i + 1 < len(code) and code[i + 1][0] in ("bne", "beq"):
                     same = {**regs, r: regs[r] | {("i", x[2])}}
                     out += [x, code[i + 1]]
@@ -425,16 +533,19 @@ class Optimizer:
                 continue
             elif mn == "bne":
                 self.arrive(x[2], (regs, zn, carry))
+                surely = "beq"
                 if zn:
                     regs[zn].add(("i", 0))
             elif mn == "beq":
                 self.arrive(x[2], ({**regs, zn: regs[zn] | {("i", 0)}} if zn else regs, zn, carry))
+                surely = "bne"
             elif mn in INV:
                 self.arrive(x[2], (regs, zn, carry))
+                surely = INV[mn]
             elif mn == "jmp":
                 if self.last and x[1] == "lab" and x[2] in where:       # a branch is shorter if we know that it is taken
                     known = [q[1] for q in regs[zn] if q[0] == "i"] if zn else []
-                    b = {"clc": "bcc", "sec": "bcs", None: None}[carry] or known and ("bne" if known[0] else "beq")
+                    b = {"clc": "bcc", "sec": "bcs", None: None}[carry] or known and ("bne" if known[0] else "beq") or surely
                     if b:
                         self.arrive(x[2], (regs, zn, carry))
                         out.append(("bra", "lab", x[2], b))
@@ -450,7 +561,11 @@ class Optimizer:
                 self.exits.append(zn == "a")
                 falls = False
             elif mn == "jsr":
-                regs, zn, carry = {"a": set(), "x": set(), "y": set()}, "a" if x[2] in self.promised else None, None
+                changes, places = self.changing.get(x[2], (ALL, None)) if x[1] == "lab" else (ALL, None)
+                for r, bit in (("a", A), ("x", X), ("y", Y)):
+                    regs[r] = set() if changes & bit else {k for k in regs[r] if k[0] in "iv" or
+                                                           k[0] == "m" and places is not None and k[1] + k[2] not in places}
+                zn, carry = "a" if x[2] in self.promised else None, None
             elif mn == "plp":
                 zn, carry = None, None
             out.append(x)
@@ -499,13 +614,24 @@ class Optimizer:
             return 0, self.mask(n, x[3])
         return self.mask(n, x[3]), 0
 
+    @staticmethod
+    def in_tables(c):
+        """functions in the tables that these instructions use"""
+        import passes
+        from ir import DATA
+        return {f for x in c if x[0] not in ("label", "start") and len(x) > 2 and isinstance(x[2], str) and x[2] in DATA for f in passes.behind(x[2])}
+
     def graph(self):
         """who calls whom, and which variables that touches"""
         code = self.code
         self.direct = {n: {x[2] for x in c if x[0] in ("jsr", "jmp", "lo", "hi") + tuple(INV) and x[1] == "lab" and x[2] in code and x[2] != n} for n, c in code.items()}
+        for n, c in code.items():
+            if any(x[0] == "rti" for x in c):           # PHA, PHA, PHP, RTI: a jump with a table of functions
+                self.direct[n] |= self.in_tables(c) & set(code)
         taken = {f.name for f in FUNCS.values() if f.address_taken and f.name in code}
         for n, c in code.items():
-            if any(x[0] == "jsr" and x[2].startswith("CALLF") for x in c if x[0] == "jsr" and isinstance(x[2], str)):
+            # also as the last thing of a function, where the call has become a jump
+            if any(x[2].startswith("CALLF") for x in c if x[0] in ("jsr", "jmp") and x[1] == "lab" and isinstance(x[2], str)):
                 self.direct[n] |= taken
         own = {}
         for n, c in code.items():
@@ -664,6 +790,9 @@ class Optimizer:
         self.code, self.late = code, True
         for turn in range(10):
             again = False
+            now = self.what_changes(code)
+            assert not self.changing or all(not now[n][0] & ~r for n, (r, p) in self.changing.items()), "a function changes more registers now"
+            self.changing = now
             for n in code:
                 c = self.tidy(n, code[n])
                 c, ch = self.track(n, c)
@@ -675,7 +804,11 @@ class Optimizer:
 
     def branches(self, code):
         """after everything else: jumps that could be branches"""
-        self.last = True
+        self.last, self.changing = True, self.what_changes(code)
+        home = {x[1]: n for n, c in code.items() for x in c if x[0] == "label"}
+        # the end of a function can be in a shared piece, which jumps back into the function
+        self.entered = {x[2] for n, c in code.items() for x in c
+                        if x[0] not in ("label", "start") and len(x) > 2 and x[1] in ("lab", "lo", "hi") and home.get(x[2]) != n}
         for n, c in code.items():
             if c[0][0] == "label" and not any(x[0] == ".byte" for x in c):
                 code[n], _ = self.track(n, c)
@@ -725,6 +858,9 @@ class Optimizer:
                 elif x[0] in ("txa", "tya") and y[0] == "sta" and y[1] == "mem" and not live[i + 1] & (A | Z):
                     out.append(("st" + x[0][1], *y[1:]))
                     i += 2
+                elif x[0] in CHANGES and x[1] == "mem" and y[0] == "bit" and y[1:4] == x[1:4] and len(y) > 4 and not self.is_volatile(x):
+                    out.append(x)                       # N is there already
+                    i += 2
                 elif x[0] == "lda" and x[1] in ("imm", "mem") and y[0] in ("tax", "tay") and not live[i + 1] & A:
                     out.append(("ld" + y[0][2], *x[1:]))
                     i += 2
@@ -732,12 +868,21 @@ class Optimizer:
                     out += [("ld" + z[0][2], *x[1:]), ("st" + z[0][2], *y[1:])]
                     i += 3
                 elif (x[0] == "lda" and x[1] in ("imm", "mem") or x[0] in ("txa", "tya")) and (y[0], z[0]) in (("clc", "adc"), ("sec", "sbc")) and \
-                        z[1:3] == ("imm", 1) and not live[i + 2] & C and self.one_more(c, i, live, out):
+                        z[1:3] == ("imm", 1) and not live[i + 2] & (C | V) and self.one_more(c, i, live, out):   # counting leaves V as it is
                     i += 4 if c[i + 3][0] in ("tax", "tay") and not live[i + 3] & A else 3
+                elif x[:3] == ("lda", "imm", 0) and y[:2] == ("rol", "acc") and (used := self.from_carry(c, i, live, out)):
+                    i += used
+                elif x[0] == "cmp" and x[1:3] == ("imm", 1) and y[0] in ("bcc", "bcs") and not live[i + 1] & (C | Z) and out and \
+                        out[-1][0] in ("lda", "and", "ora", "eor", "txa", "tya"):
+                    out.append(({"bcc": "beq", "bcs": "bne"}[y[0]], *y[1:]))
+                    i += 2
+                elif x[0] == "tya" and y[0] == "tax" and self.index_in_y(c, i, live):
+                    out.append(x)
+                    i += 2
                 elif x[0] in INV and y[0] in INV and x[2] == y[2] and INV[x[0]] == y[0]:
                     out.append(("jmp", "lab", x[2], 0))
                     i += 2
-                elif x[0] in ("inc", "dec") and x[1] == "mem" and y[0] in ("lda", "ldx", "ldy") and y[1:] == x[1:] and not self.is_volatile(x) and \
+                elif x[0] in CHANGES and x[1] == "mem" and y[0] in ("lda", "ldx", "ldy") and y[1:] == x[1:] and not self.is_volatile(x) and \
                         not live[i + 1] & {"a": A, "x": X, "y": Y}[y[0][2]]:
                     out.append(x)                       # the flags are right already
                     i += 2
@@ -750,6 +895,35 @@ class Optimizer:
                 changed = True
             self.code[n] = out
         return changed
+
+    @staticmethod
+    def index_in_y(c, i, live):
+        """TYA, TAX, and then X is only an index: Y can do that, too"""
+        j, at = i + 2, []
+        while j < len(c) and live[j - 1] & X:
+            x = c[j]
+            if x[0] in ("label", "jsr", "jmp", "rts", "start", "tay", "ldy", "iny", "dey", "txa", "stx", "inx", "dex", "cpx", "txs", "ldx", "tax", "tsx") or x[0] in INV or x[0] == "bra":
+                return False
+            if x[1] == "x":
+                if x[0] not in ("lda", "sta", "adc", "sbc", "and", "ora", "eor", "cmp"):
+                    return False
+                at.append(j)
+            j += 1
+        if j >= len(c) or live[j - 1] & X or not at:
+            return False
+        for j in at:
+            c[j] = (c[j][0], "y", *c[j][2:])
+        return True
+
+    def from_carry(self, c, i, live, out):
+        """A = carry, and then a branch if A is 0 or not"""
+        turn = c[i + 2][:3] == ("eor", "imm", 1)
+        copy = c[i + 2 + turn][0] in ("tax", "tay") and not live[i + 2 + turn] & (X if c[i + 2 + turn][0] == "tax" else Y)     # only for the flags
+        b = c[i + 2 + turn + copy] if i + 2 + turn + copy < len(c) else ("label", "")
+        if b[0] not in ("beq", "bne") or live[i + 2 + turn + copy] & (A | Z):
+            return False
+        out.append(("bcs" if (b[0] == "bne") != turn else "bcc", *b[1:]))
+        return 3 + turn + copy
 
     def one_more(self, c, i, live, out):
         """A = value + 1 or - 1, perhaps on the way to X or Y: counted there"""
@@ -783,6 +957,8 @@ class Optimizer:
                 lives = self.liveness()
                 c, best = self.code[name], None
                 regs = self.flow(name, c)
+                self.held = {}                          # what A has before each instruction
+                self.track(name, c)
                 info = [None if x[0] in ("label", "start") else self.registers(x, name) for x in c]
                 uses = collections.defaultdict(list)
                 for i, x in enumerate(c):
@@ -799,7 +975,7 @@ class Optimizer:
                     changing = 0
                     for i, x in enumerate(c):
                         if info[i] and lives[name][i] & bit and i not in at:
-                            changing |= info[i][1]
+                            changing |= info[i][1] & (~{"tax": X, "tay": Y}.get(x[0], 0) if ("m", v, 0) in self.held.get(i, ()) else ALL)
                     for r, R in (("x", X), ("y", Y)):
                         if changing & R:
                             continue
@@ -815,12 +991,24 @@ class Optimizer:
     def replace(self, c, v, r, R, at, regs, lives, bit):
         """(bytes saved, new code) or None"""
         other = "y" if r == "x" else "x"
-        out, gain = [], 0
+        out, gain, other_mode = [], 0, None
         for i, x in enumerate(c):
+            if i == other_mode:
+                x = (x[0], "y", *x[2:])
+            if x[0] == "ta" + r and ("m", v, 0) in self.held.get(i, ()) and lives[i] & bit:
+                if regs[i] & Z:
+                    return None
+                gain += 1                               # the register has it already
+                continue
             if i not in at:
                 out.append(x)
                 continue
             mn = x[0]
+            if mn == "ldx" and r == "y" and i + 1 < len(c) and c[i + 1][1] == "x" and i + 1 not in at and not regs[i + 1] & X and \
+                    c[i + 1][0] in ("lda", "sta", "adc", "sbc", "and", "ora", "eor", "cmp"):
+                other_mode = i + 1
+                gain += 2
+                continue
             if mn == "ld" + r:
                 if regs[i] & Z:
                     if regs[i] & C:

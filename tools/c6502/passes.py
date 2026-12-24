@@ -2,6 +2,7 @@
 interrupts and for constant parameters, functions in place of calls, and the values that each
 variable can have"""
 import collections
+import re
 
 import ir
 from ir import DATA, FUNCS, VARS, Function, Var, all_trees, binary, cast, limits, num, pure, range_of, sequence, within
@@ -57,6 +58,8 @@ def calls_in_text(f):
                 w = line.split() if isinstance(line, str) else []
                 if len(w) > 1 and w[1] in FUNCS:
                     yield w[1]
+                elif len(w) > 1 and w[1][0] == "@":     # a table of functions
+                    yield from behind(re.split(r"[-+,]", w[1][1:])[0])
 
 
 def behind(name, seen=()):
@@ -86,6 +89,7 @@ def entrances():
         call = ("call", f.name, args)
         g.body = ("block", [("return", call)] if f.ret else [("expr", call), ("return", None)])
         g.address_taken, f.address_taken = True, False
+        g.type = ("func", f.type[1], [])
         FUNCS[g.name] = g
         change = lambda e: ("sym", g.name, e[2]) if e[0] == "sym" and e[1] == f.name else e
         for h in FUNCS.values():
@@ -119,7 +123,7 @@ def assigned(f):
         if s[0] == "asm":
             for line in s[1]:
                 if isinstance(line, str) and "@" in line:
-                    out[line.split("@")[1].split("+")[0].split(",")[0].split(")")[0].strip()] += 1
+                    out[re.split(r"[-+,)]", line.split("@")[1])[0].strip()] += 1
     return out
 
 
@@ -146,8 +150,8 @@ def copy_body(f, fn, tag, constants=None):
             return ("var", new[e[1]])
         if e[0] == "sym" and e[1] in new:
             return ("sym", new[e[1]], e[2])
-        if e[0] == "inl":
-            return ("inl", e[1], new.get(e[2], e[2]), f"{e[3]}'{number}")
+        if e[0] == "inl":                               # it can come twice, see parameters()
+            return ("inl", e[1], new.get(e[2], e[2]), e[3] if e[3].endswith(f"'{number}") else f"{e[3]}'{number}")
         return e
 
     def line(s):
@@ -179,27 +183,158 @@ def clone(f, name, constants=None):
     return g
 
 
+def through(f):
+    """does it call through a pointer?"""
+    return any(t[0] == "icall" for t in all_trees(f))
+
+
+def context(roots, taken):
+    """what runs when these functions are called, and whether a call through a pointer is among it.
+    Such a call can reach every function whose address is taken."""
+    seen, todo, pointers = [], list(roots), False
+    while todo:
+        n = todo.pop(0)
+        if n in seen:
+            continue
+        f = FUNCS[n]
+        if f.body is None:
+            raise ir.Error(f"function {n} has no code")
+        seen.append(n)
+        todo += [t[1] for t in all_trees(f) if t[0] == "call"] + list(calls_in_text(f))
+        if not pointers and through(f):
+            pointers = True
+            todo += taken
+    return seen, pointers
+
+
 def separate(main, interrupt):
     """functions that both use: the interrupt gets its own ones, with its own variables"""
-    a, b = reachable(main), reachable(interrupt)
-    both = [n for n in b if n in a]
-    names = {}
-    for n in both:
-        if FUNCS[n].address_taken:
-            continue
-        names[n] = n + "_i"
+    taken = [n for n in reachable(list(main) + list(interrupt)) if FUNCS[n].address_taken]
+    a, main_calls = context(main, taken)
+    b, interrupt_calls = context(interrupt, taken)
+    names = {n: n + "_i" for n in b if n in a}
     copies = {n: clone(FUNCS[n], names[n]) for n in names}
+    tables, twice = {}, interrupt_calls and main_calls
+    if twice:
+        # Both sides call through pointers. An address says which copy runs, so the interrupt needs
+        # its own addresses: its own copies of the constant tables, too.
+        for n in names:
+            copies[n].address_taken = FUNCS[n].address_taken
+        for d in DATA:
+            if any(f in names for f in behind(d)):
+                tables[d] = d + "_i"
+        for d, e in tables.items():
+            DATA[e] = [(x[0], names.get(x[1], tables.get(x[1], x[1])), x[2]) if isinstance(x, tuple) else x for x in DATA[d]]
+    elif interrupt_calls:
+        # Only the interrupt calls through pointers: every address means the interrupt's copy.
+        for n in names:
+            copies[n].address_taken = FUNCS[n].address_taken
+        change = lambda e: ("sym", names[e[1]], e[2]) if e[0] == "sym" and e[1] in names else e
+        for h in FUNCS.values():
+            if h.body is not None:
+                h.body = rewrite_statement(h.body, change)
+        for d in DATA:
+            DATA[d] = [(x[0], names.get(x[1], x[1]), x[2]) if isinstance(x, tuple) else x for x in DATA[d]]
 
     def one(e):
-        return ("call", names.get(e[1], e[1]), e[2]) if e[0] == "call" else e
+        if e[0] == "call":
+            return ("call", names.get(e[1], e[1]), e[2])
+        if e[0] == "sym" and twice:
+            return ("sym", names.get(e[1], tables.get(e[1], e[1])), e[2])
+        if e[0] == "var" and e[1] in cells:
+            return ("var", cells[e[1]])
+        return e
+    cells = {}                                      # the parameters of a call through a pointer
+    for v in [v for v in VARS.values() if v.kind == "cell" and v.name.startswith("argument")]:
+        cells[v.name] = v.name + "_i"
+        VARS[v.name + "_i"] = w = Var(v.name + "_i", v.T, "cell")
+        w.range, w.interrupt = v.range, True
+    second = []
     for n in b:
         f = copies.get(n, FUNCS[n])
         if n not in a or n in copies:
             f.body = rewrite_statement(f.body, one)
             f.interrupt = True
+            second.append(f)
+    if twice:
+        own_addresses(second, interrupt, set(tables.values()))
     for v in VARS.values():
         if v.fn in FUNCS and FUNCS[v.fn].interrupt:
             v.interrupt = True
+
+
+def own_addresses(fs, roots, tables):
+    """The main program and the interrupt both call through pointers, and each has its own copy of
+    the functions. That is only right if the interrupt calls no address but those that it takes
+    itself, and if none of them gets to the main program. We follow the addresses through local
+    variables and parameters; whatever else happens to them is refused."""
+    names = {f.name for f in fs}
+    values, dirty = collections.defaultdict(list), set()
+    for f in fs:
+        if f.name in roots:
+            dirty |= set(f.params)
+        text = " ".join(x for s in all_statements(f.body) if s[0] == "asm" for x in s[1] if isinstance(x, str))
+        dirty |= {n for n in VARS if "@" + n in text}
+        for t in all_trees(f):
+            if t[0] == "asg" and t[1][0] == "var":
+                values[t[1][1]].append(t[2])
+            elif t[0] in ("opasg", "incdec"):
+                lv = t[2] if t[0] == "opasg" else t[1]
+                if lv[0] == "var":
+                    dirty.add(lv[1])
+            elif t[0] == "call":
+                for p, x in zip(FUNCS[t[1]].params, t[2]):
+                    values[p].append(x)
+    local = {n for n, v in VARS.items() if v.fn in names and v.kind in ("local", "param") and not v.area and not v.volatile} - dirty
+
+    def address(e, known, every):
+        """is this the address of a function or of a table, or read from such a table?"""
+        k = e[0]
+        if k == "sym":
+            return e[1] in names or e[1] in tables
+        if k == "var":
+            return e[1] in known
+        if k == "mem":
+            return e[2][0] == 2 and address(e[1], known, every)
+        if k == "bin":
+            return e[1] in "+-" and (address(e[2], known, every) or address(e[3], known, every))
+        if k == "cast":
+            return e[1][0] >= 2 and address(e[2], known, every)
+        if k == "cond":
+            return (all if every else any)(address(x, known, every) for x in e[2:4])
+        if k in ("seq", "asg"):
+            return address(e[2], known, every)
+        return False
+    sure = set(local)                               # variables that hold nothing but such addresses
+    while True:
+        bad = {n for n in sure if not all(address(x, sure, True) for x in values[n])}
+        if not bad:
+            break
+        sure -= bad
+    maybe = set()                                   # variables that can hold one
+    while True:
+        new = {n for n in values if n not in maybe and any(address(x, maybe, False) for x in values[n])}
+        if not new:
+            break
+        maybe |= new
+    for f in fs:
+        why = None
+        for t in all_trees(f):
+            if t[0] == "icall" and not address(t[1], sure, True):
+                why = "calls through a pointer that the main program may have set"
+            elif t[0] == "icall" and any(address(x, maybe, False) for x in t[2]):
+                why = "passes the address of a function through a pointer"
+            elif t[0] == "asg" and not (t[1][0] == "var" and t[1][1] in local) and address(t[2], maybe, False):
+                why = "stores the address of a function where the main program can find it"
+            elif t[0] == "copy" and address(t[2], maybe, False):
+                why = "copies a table of functions"
+            if why:
+                break
+        if not why and any(s[0] == "return" and s[1] is not None and address(s[1], maybe, False) for s in all_statements(f.body)):
+            why = "returns the address of a function"
+        if why:
+            raise ir.Error(f"{getattr(f, 'origin', f.name).split('@')[0]} runs in the interrupt and {why}: the main program calls through pointers, too, "
+                           "and the two have different copies of the functions")
 
 
 def specialize(special, roots):
@@ -236,8 +371,9 @@ def weight(f):
 
 
 def recursive(names):
-    """functions that can come to themselves again"""
-    direct = {n: set(calls(FUNCS[n])) for n in names}
+    """functions that can come to themselves again, also through a pointer"""
+    taken = {n for n in names if FUNCS[n].address_taken}
+    direct = {n: set(calls(FUNCS[n])) | {m for t in all_trees(FUNCS[n]) if t[0] == "icall" for m in pointed(t[1], taken)} for n in names}
     out = set()
     for n in names:
         seen, todo = set(), list(direct[n])
@@ -250,6 +386,25 @@ def recursive(names):
                 seen.add(m)
                 todo += direct.get(m, ())
     return out
+
+
+def pointed(e, taken):
+    """the functions that this pointer can be: those of a constant table if it is read from one,
+    otherwise every function whose address is taken"""
+    k = e[0]
+    if k == "sym" and e[1] in FUNCS:
+        return {e[1]}
+    if k == "mem":
+        a = e[1][2] if e[1][0] == "bin" and e[1][1] == "+" else e[1]
+        if a[0] == "sym" and a[1] in DATA:
+            return set(behind(a[1]))
+    if k == "cast":
+        return pointed(e[2], taken)
+    if k == "cond":
+        return pointed(e[2], taken) | pointed(e[3], taken)
+    if k == "seq":
+        return pointed(e[2], taken)
+    return taken
 
 
 def single(body):
@@ -281,7 +436,7 @@ def inline(roots, no, small=10):
             if n in roots or n in loops or f.address_taken or f.keep or getattr(f, "origin", n) in no:
                 continue
             s = single(f.body)
-            if count[n] == 1 or s and weight(f) <= small:
+            if count[n] == 1 and not (f.ret and any(x[0] == "asm" for x in all_statements(f.body))) or s and weight(f) <= small:
                 chosen[n] = s
         # only functions that do not call others to put in place, then again
         chosen = {n: s for n, s in chosen.items() if not any(c in chosen for c in calls(FUNCS[n]))}
@@ -344,7 +499,7 @@ def parameters(roots):
                     if t[0] == "call":
                         for i, x in enumerate(t[2]):
                             old = args[t[1]][i]
-                            args[t[1]][i] = x if old in (None, x) and x[0] in ("num", "sym") else False
+                            args[t[1]][i] = x if old in (None, x) and (x[0] == "num" or x[0] == "sym" and not moves(x[1])) else False
             for t in used_calls(FUNCS[n].body):
                 needed[t] = True
         drop, lose, always = {}, set(), {}
@@ -369,12 +524,17 @@ def parameters(roots):
         if not drop and not lose:
             return
 
+        done = {}
+
         def one(e):
-            if e[0] != "call":
+            # A tree that becomes its only part (a condition that is known now, a cast that is not
+            # needed) is handed to us again: a call must lose its arguments only once.
+            if e[0] != "call" or done.get(id(e)) is e:
                 return e
             n = e[1]
             keep = [x for i, x in enumerate(e[2]) if (n, i) not in drop]
             out = ("call", n, keep)
+            done[id(out)] = out
             lost = [x for i, x in enumerate(e[2]) if (n, i) in drop and not pure(x)]
             if n in always:
                 return ("seq", lost + [out], always[n])
@@ -392,6 +552,12 @@ def parameters(roots):
             f.ret = None
             f.body = rewrite_statement(f.body, lambda e: e, lambda s: s if s[0] != "return" or s[1] is None else
                                        ("return", None) if pure(s[1]) else ("block", [("expr", effect(s[1])), ("return", None)]))
+
+
+def moves(name):
+    """A local variable gets a new name when its function is copied or put in place of a call.
+    Its address must not be written into another function."""
+    return name in VARS and VARS[name].kind != "static"
 
 
 def effect(e):
@@ -460,6 +626,12 @@ def wider(r, old, T, turn):
     if turn > 6 and hi > old[1]:
         hi = min([T[1]] + [s for s in STEPS if s >= hi] if turn < 24 else [T[1]])
     return max(lo, T[0]), min(hi, T[1])
+
+
+def ends_with_asm(s):
+    while s[0] == "block" and s[1]:
+        s = s[1][-1]
+    return s[0] == "asm"
 
 
 def ranges(names, roots):
@@ -566,6 +738,8 @@ def ranges(names, roots):
     for n in names:
         returns = []
         walk(FUNCS[n].body, {})
+        if FUNCS[n].ret and (not returns or ends_with_asm(FUNCS[n].body)):      # the result is what the asm() leaves in A and X
+            returns.append(lambda n=n: limits(FUNCS[n].ret))
         results[n] = returns
         if n in roots or FUNCS[n].address_taken:
             for p in FUNCS[n].params:
@@ -650,6 +824,8 @@ def library(names):
                         if v.fn == g.name:
                             v.interrupt = True
                 name += "_i"
+            if len(FUNCS[name].params) != 3:            # parameters() has taken one out for the calls so far
+                raise ir.Error(f"{name} has lost a parameter before all its calls were known")
             return ("call", name, [cast(VARS[p].T, x) for p, x in zip(FUNCS[name].params, e[1:])])
         f.body = rewrite_statement(f.body, one)
 

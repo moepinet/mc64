@@ -20,6 +20,11 @@ class Target:
         self.raw, self.fast = set(raw), set(fast)
         self.helpers, self.routines, self.recursive = set(), {}, set()
         self.returning = set()
+        self.ends = set()               # addresses: whoever jumps there does not need the registers any more
+        self.promised = set()           # raw functions that return with Z and N of A
+        self.carry = False              # functions also return C, as asm() has left it
+        self.lent, self.lender = set(), None    # addresses that are only free after a call of this function, until its caller ends; there are no interrupts then
+        self.no_memory = set()          # these functions, and what they call, must do with registers and fixed addresses
         self.scratch = set()            # global variables that nobody needs after a function called from outside has ended
         self.seed = int(os.environ.get("C6502_SEED", 0))
         self.entries = set(self.roots) | set(self.interrupt)
@@ -52,6 +57,10 @@ def compile_c(files, target, defines=(), include=(), startup=None, show=None):
     code = {}
     for n in names:
         code[n] = gen.Gen(FUNCS[n], target).code
+    for n in [n for n in code if getattr(FUNCS[n], "origin", n) in f.inline_yes]:       # a few instructions of assembler text in place of the call
+        body = [x for x in code.pop(n) if x[0] != "start"][1:]
+        for m, c in code.items():
+            code[m] = [y for x in c for y in (body[:-1] if x[:3] == ("jsr", "lab", n) else body if x[:3] == ("jmp", "lab", n) else [x])]
     code.update(runtime.routines(sorted(target.helpers, reverse=True)))
     for n, c in runtime.routines(sorted(target.helpers, reverse=True)).items():
         base = n[:-2] if n.endswith("_i") else n
@@ -67,6 +76,8 @@ def compile_c(files, target, defines=(), include=(), startup=None, show=None):
     keep = {n for n in code if getattr(FUNCS.get(n), "origin", n) in f.no_outline or n in target.raw} | set(target.fast)
     made = link.outline(code, keep) if not os.environ.get("C6502_PLAIN") else 0
     o.branches(code)
+    if not os.environ.get("C6502_PLAIN"):
+        link.shorter_jumps(code)
     data = used_data(code)
     for n in data:
         code[n] = [("label", n), (".byte", "byte", resolve_data(DATA[n], place), 0)]
@@ -109,6 +120,10 @@ def save(code, target):
     o.number()
     o.graph()
     lives = o.liveness()
+    # A pointer to a variable keeps pointing to the same cell, whichever call is the active one.
+    # Arrays that are only read and written by index can go to the stack like other variables.
+    fixed = {x[2] for c in code.values() for x in c if x[0] not in ("label", "save", "restore") and x[1] in ("lo", "hi")}
+    plain = lambda n: n.split(".")[-1].split("'")[0]
     for name, c in code.items():
         own = [n for n in o.bit if VARS[n].kind in ("local", "param") and (VARS[n].fn == name or n in FUNCS[name].params if name in FUNCS else False)]
         ends = [i for i, x in enumerate(c) if x[0] == "restore"]
@@ -120,8 +135,10 @@ def save(code, target):
                 cells = [(n, j) for n in own for j in range(link.size_of(VARS[n])) if live & o.mask(n, j)]
                 if len(cells) > 60:
                     raise Error(f"{name} calls itself and has too many variables for the stack")
-                if any(VARS[n].area for n, _ in cells):
-                    raise Error(f"{name} calls itself and has an array")
+                for n in dict(cells):
+                    if n in fixed:
+                        raise Error(f"{name} calls itself, and the address of its variable {plain(n)} is used. Every call would need "
+                                    "its own one, and there is no stack for variables: make it static, or keep it in the caller")
                 for n, j in cells:
                     out += [("lda", "mem", n, j), ("pha", "imp", None, 0)]
             elif x[0] == "restore":

@@ -19,6 +19,7 @@ typedef unsigned long uint32_t; typedef long int32_t; typedef unsigned int size_
 """
 VOID = ("void",)
 INT, UINT, CHAR = ("int", 2, 1), ("int", 2, 0), ("int", 1, 0)
+BOOL = ("int", 1, 0, "bool")            # a byte that is 0 or 1: every value that goes into it is compared with 0
 
 
 def preprocess(files, defines=(), include=()):
@@ -54,7 +55,7 @@ class Front:
         self.fn, self.strings, self.count = None, {}, {}
         self.taken, self.whole = set(), set()
         self.nodes, self.special = {}, {}
-        self.inline_no, self.no_outline, self.scratch = set(), set(), set()
+        self.inline_no, self.inline_yes, self.no_outline, self.scratch = set(), set(), set(), set()
         self.run()
 
     # ---------- declarations ----------
@@ -69,6 +70,8 @@ class Front:
                     self.special[w[1]] = w[2:]
                 elif w[0] == "noinline":
                     self.inline_no |= set(w[1:])
+                elif w[0] == "inline":
+                    self.inline_yes |= set(w[1:])
                 elif w[0] == "scratch":
                     self.scratch |= set(w[1:])
                 elif w[0] == "fast":
@@ -94,21 +97,36 @@ class Front:
             self.function(d)
 
     def find_taken(self, tree):
-        """names whose address is taken with &"""
+        """names whose address is taken with &, and the function where that happens: another
+        function may have a variable of the same name"""
         front = self
 
         class Visit(A.NodeVisitor):
+            fn = None
+
+            def visit_FuncDef(self, n):
+                self.fn = n.decl.name
+                self.generic_visit(n)
+                self.fn = None
+
             def visit_UnaryOp(self, n):
                 if n.op == "&":
                     x = n.expr
                     while isinstance(x, A.StructRef) and x.type == "." or isinstance(x, A.ArrayRef):
                         x = x.name
                     if isinstance(x, A.ID):
-                        front.taken.add(x.name)
+                        front.taken.add((self.fn, x.name))
                         if isinstance(n.expr, A.ID) or isinstance(n.expr, A.StructRef):
-                            front.whole.add(x.name)
+                            front.whole.add((self.fn, x.name))
                 self.generic_visit(n)
         Visit().visit(tree)
+
+    def is_taken(self, name, kind, names=None):
+        """is the address of this variable taken? A global one: in any function."""
+        names = self.taken if names is None else names
+        if kind == "global":
+            return any(n == name for _, n in names)
+        return (self.fn.name, name) in names
 
     def lookup(self, stack, name):
         for s in reversed(stack):
@@ -155,7 +173,7 @@ class Front:
             if "char" in names:
                 return ("int", 1, int("signed" in names))
             if "_Bool" in names:
-                return CHAR
+                return BOOL
             if "long" in names:
                 return ("int", 4, int(signed))
             if set(names) <= {"int", "short", "signed", "unsigned"}:
@@ -232,12 +250,12 @@ class Front:
         if t[0] == "array" and constant and static and not self.is_split(t[1]) or t[0] == "array" and constant and d.init is not None and self.all_constant(d.init):
             self.scopes[-1][d.name] = ("obj", Place("mem", ("sym", name, 0), t))
             DATA[name] = self.image(t, d.init) if d.init is not None else [0] * self.sizeof(t)
-            if t[1][0] in ("int", "ptr") and self.sizeof(t[1]) == 2 and d.name not in self.taken and self.only_indexed(d.name):
+            if t[1][0] in ("int", "ptr") and self.sizeof(t[1]) == 2 and not self.is_taken(d.name, kind) and self.only_indexed(d.name):
                 p = self.scopes[-1][d.name][1]                      # low bytes, then high bytes
                 p.stride = t[2]
                 DATA[name] = DATA[name][::2] + DATA[name][1::2]
             return []
-        p = self.make(name, t, static, volatile, d.name in self.taken, d.name in self.whole, d.name)
+        p = self.make(name, t, static, volatile, self.is_taken(d.name, kind), self.is_taken(d.name, kind, self.whole), d.name)
         self.scopes[-1][d.name] = ("obj", p)
         if d.init is None:
             return []
@@ -264,6 +282,9 @@ class Front:
                 self.make(f"{name}.{field}", ft, static, volatile)
             return Place("parts", name, t)
         if t[0] == "array" and self.is_split(t[1]):
+            for field, ft, _ in self.structs[t[1][1]][0]:
+                if ft[0] not in ("int", "ptr"):         # one array per byte: there is no layout for these
+                    raise Error(f"#pragma split {t[1][1]}: the member {field} is an array or a structure, only numbers and pointers can be split")
             self.arrays[t[1]] = (name, t[2])
             for field, ft, _ in self.structs[t[1][1]][0]:
                 VARS[f"{name}.{field}"] = Var(f"{name}.{field}", U8, kind, fn, volatile, self.sizeof(ft) * t[2])
@@ -315,9 +336,13 @@ class Front:
                 self.image(None, x)
             if not isinstance(n, A.InitList) and not (isinstance(n, A.Constant)):
                 e, _ = self.value(n)
-                if e[0] not in ("num", "sym"):
+                if e[0] not in ("num", "sym") or self.moves(e):
                     raise Error("not constant")
             return []
+        if t[0] in ("array", "struct") and not isinstance(n, A.InitList) and not (isinstance(n, A.Constant) and n.type == "string"):
+            if self.zero(n):                            # {0} for all of it
+                return [0] * self.sizeof(t)
+            raise Error(f"{n.coord}: the values of an array or a structure have to be in braces of their own")
         if t[0] == "array":
             if isinstance(n, A.Constant):
                 b = self.string(n)[:t[2]]
@@ -340,15 +365,31 @@ class Front:
             return out
         e, et = self.value(n)
         e = self.convert(e, et, t)
+        if self.moves(e):
+            raise Error(f"{n.coord}: the address of a local variable is not constant")
         if e[0] == "sym":
             return [("lo", e[1], e[2]), ("hi", e[1], e[2])]
         if e[0] != "num":
             raise Error(f"{n.coord}: not constant")
         return [e[1] >> 8 * i & 255 for i in range(self.sizeof(t))]
 
+    @staticmethod
+    def moves(e):
+        """The address of a local variable: it changes when the function is copied or put in
+        place of a call, so it cannot be part of a constant table."""
+        return e[0] == "sym" and e[1] in VARS and VARS[e[1]].kind != "static"
+
     def initialize(self, p, n, zeros=False):
         t = p.type
+        if t[0] in ("array", "struct") and isinstance(n, A.Constant) and n.type != "string":
+            if not self.zero(n):
+                raise Error(f"{n.coord}: the values of an array or a structure have to be in braces of their own")
+            n = A.InitList([])                          # {0} for all of it
         if t[0] == "array":
+            if p.kind == "mem" and p.stride != 1 and isinstance(n, A.InitList):
+                # low and high bytes are apart: there is no address to fill from, so one by one
+                rest = [A.Constant("int", "0")] * (t[2] - len(n.exprs))
+                return [s for i, x in enumerate(n.exprs + rest) for s in self.initialize(self.element(p, num(i)), x)]
             if isinstance(n, A.InitList) and self.zero(n):
                 return [("expr", ("fill", self.address(p), num(0), num(self.sizeof(t))))]
             if p.stride == 1 and self.all_constant(n):
@@ -366,8 +407,9 @@ class Front:
             return out
         if t[0] == "struct" and isinstance(n, A.InitList):
             out = []
-            for i, (field, _, _) in enumerate(self.structs[t[1]][0]):
-                x = n.exprs[i] if i < len(n.exprs) else A.Constant("int", "0")
+            for i, (field, ft, _) in enumerate(self.structs[t[1]][0]):
+                # a member without a value is zero, all of it
+                x = n.exprs[i] if i < len(n.exprs) else A.InitList([]) if ft[0] in ("array", "struct") else A.Constant("int", "0")
                 out += self.initialize(self.member(p, field), x)
             return out
         if t[0] == "struct":
@@ -387,7 +429,7 @@ class Front:
         for p, t in zip(self.parameters(d.decl.type), f.type[2]):
             name = self.unique(f"{f.name}.{p.name}")
             VARS[name] = Var(name, self.T(t), "param", f.name)
-            if p.name in self.taken:                    # its address is needed: a copy in memory
+            if self.is_taken(p.name, "param"):          # its address is needed: a copy in memory
                 q = self.make(name + "'", t, False, taken=True)
                 start.append(("expr", self.assign(q, ("var", name))))
             else:
@@ -654,17 +696,51 @@ class Front:
         return ("asg", ("mem", p.at, self.T(p.type), p.stride), e)
 
     def copy(self, p, q):
-        if p.kind == "mem" and q.kind == "mem":
+        """a structure to another one, or an array in it: all its bytes"""
+        if p.kind == "mem" and q.kind == "mem" and p.stride == q.stride == 1:
             return ("copy", p.at, q.at, num(self.sizeof(p.type)))
+        if p.type[0] != "struct":
+            raise Error(f"the array {p.at} has no bytes in a row and cannot be copied as a whole")
+        first = []
+        p, q = self.once(p, None, first), self.once(q, p, first)
+        return ("seq", first + self.members(p, q), num(0))
+
+    def members(self, p, q):
         out = []
         for field, ft, _ in self.structs[p.type[1]][0]:
             a, b = self.member(p, field), self.member(q, field)
-            out.append(self.copy(a, b) if ft[0] == "struct" else self.assign(a, self.read(b)[0]))
-        return ("seq", out, num(0))
+            if ft[0] == "struct" and not (a.kind == b.kind == "mem"):
+                out += self.members(a, b)
+            elif ft[0] in ("struct", "array"):          # an array as a value would be its address
+                out.append(self.copy(a, b))
+            else:
+                out.append(self.assign(a, self.read(b)[0]))
+        return out
+
+    def once(self, p, to, first):
+        """A copy member by member names the address of the structure for each member. C works it
+        out once: so it goes to a variable before, if it has effects or reads something that the
+        copy changes. to: where the copy goes if p is its source."""
+        e = p.at if p.kind == "mem" else getattr(p, "index", None) if p.kind == "split" else None
+        if e is None:
+            return p
+        inside = lambda t: t[0] in ("var", "sym") and to.kind != "mem" and (t[1] + ".").startswith(to.at + ".")
+        if pure(e) and not any(t[0] == "mem" or to is not None and inside(t) for t in ir.subtrees(e)):
+            return p
+        if p.kind == "split":
+            raise Error(f"#pragma split {p.type[1]}: a copy with an index that has effects or reads memory is not supported, put the index into a variable first")
+        if self.fn is None:
+            raise Error(f"a copy of a structure ({p.type[1]}) outside of a function needs a constant address")
+        name = self.unique(f"{self.fn.name}.at")
+        VARS[name] = Var(name, U16, "local", self.fn.name)
+        first.append(("asg", ("var", name), e))
+        return Place("mem", ("var", name), p.type, p.volatile)
 
     def convert(self, e, a, b):
         if b == VOID:
             return e
+        if b == BOOL:
+            return e if a == BOOL else truth(e)
         return cast(self.T(b), e)
 
     def promoted(self, n):
@@ -810,6 +886,8 @@ class Front:
         if op in ("++", "--", "p++", "p--"):
             p = self.place(n.expr)
             lv, t = self.read(p)
+            if t == BOOL:
+                raise Error(f"{n.coord}: ++ and -- of a _Bool are not supported")
             step = self.sizeof(t[1]) if t[0] == "ptr" and not self.is_split(t[1]) else 1
             return ("incdec", lv, step if "+" in op else -step, op[0] == "p"), t
         if op == "!":
@@ -842,6 +920,10 @@ class Front:
             wide = self.common(wide, et)
             e = self.convert(e, et, wide)
         T = self.T(wide)
+        if t == BOOL:                                   # the result is compared with 0, so the place is named twice
+            if p.kind != "var" and not pure(p.at):
+                raise Error(f"{n.coord}: {n.op} of a _Bool at an address that has effects is not supported")
+            return self.assign(p, truth(binary(op, lv, e, T))), t
         if e[0] == "num" and op in "+-" and e[1] in (1, -1):
             return ("incdec", lv, e[1] if op == "+" else -e[1], False), t
         return ("opasg", op, lv, e, T), t
