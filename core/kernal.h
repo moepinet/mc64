@@ -24,7 +24,8 @@ enum {
      * with a function that talks to a drive, READY waits after a reset */
     KC_PAUSE, KC_BUSY, KC_READY,
     /* start and interrupts */
-    KC_RESET, KC_RESET2, KC_WARM, KC_CARTRIDGE, KC_RESTOR, KC_VECTOR, KC_RAMTAS, KC_IOINIT, KC_CINT, KC_TIMER,
+    KC_RESET, KC_RESET2, KC_WARM, KC_CARTRIDGE, KC_RESTOR, KC_VECTOR, KC_RAMTAS, KC_MEMORY,
+    KC_IOINIT, KC_CINT, KC_TIMER,
     KC_INTERRUPT, KC_FAKE, KC_NMI, KC_CLOCK, KC_CURSOR,
     /* screen */
     KC_SCREENINIT, KC_COLORINIT, KC_CLEAR, KC_HOME, KC_LOCATE, KC_DEVICES, KC_VICREGS, KC_PLOT, KC_PLOTSET,
@@ -37,10 +38,12 @@ enum {
     KC_TURN, KC_TAKEN, KC_ATNHI, KC_CLKHI, KC_CLKLO, KC_DATHI, KC_DATLO, KC_BUSIN, KC_WAIT1MS,
     /* files */
     KC_GETIN, KC_CHRIN, KC_CHROUT, KC_CHKIN, KC_CHKOUT, KC_CLRCHN, KC_CLOSE, KC_CLALL, KC_OPEN, KC_SENDNAME,
-    KC_CLOSEFILE, KC_LOAD, KC_LOAD2, KC_LOADFILE, KC_NOTAPE, KC_LOADED, KC_SAVE, KC_SAVE2, KC_SAVEFILE,
+    KC_CLOSEFILE, KC_LOAD, KC_LOAD2, KC_LOADFILE, KC_TAPELOAD, KC_LOADED, KC_SAVE, KC_SAVE2, KC_SAVEFILE,
     KC_SEARCHING, KC_FILENAME, KC_LOADING, KC_SAVING, KC_ERROR,
     KC_SETNAM, KC_SETLFS, KC_READST, KC_SETMSG, KC_ORST, KC_SETTMO, KC_MEMTOP, KC_MEMTOPSET, KC_MEMBOT,
-    KC_COPYPTR, KC_ATEND, KC_INCPTR
+    KC_COPYPTR, KC_ATEND, KC_INCPTR,
+    /* not called from the ROM */
+    KC_TAPESAVE, KC_TAPEOPEN, KC_TAPECLOSE, KC_TAPEGET, KC_TAPEPUT, KC_RS232GET, KC_RS232PUT
 };
 
 /* Addresses in our ROM that the functions continue at */
@@ -56,14 +59,15 @@ enum {
 
 /* What a function has to remember while it waits. A snapshot keeps it, but only
  * the same version of kernal.c goes on with it ("at" are lines in there):
- * kernal_state_id. Without it a waiting function starts again. */
+ * kernal_state_id. Without it a waiting function ends with an error. */
 typedef struct kernal_state {
     uint64_t until;         /* the last function takes until this cycle */
-    uint64_t since;         /* begin of a pause on the bus */
-    int job;                /* function that waits for the drive, 0 = none */
-    int at[4];              /* where it goes on: job, file, command, byte */
+    uint64_t since;         /* begin of a pause */
+    int job;                /* function that waits, 0 = none */
+    int at[4];              /* where it goes on: job, file, command or block, byte */
     int bit, last;
     uint8_t a, sa, out, in;
+    uint8_t stack;          /* stack pointer at its begin */
     int pos;
 } kernal_state;
 

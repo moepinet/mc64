@@ -361,6 +361,7 @@ void drive1541_load_state(drive1541 *d, const uint8_t *in)
     d->cpu.read = mem_read; d->cpu.write = mem_write; d->cpu.ctx = d;
     d->via1.port_in = via1_port; d->via1.ctx = d;
     d->via2.port_in = via2_port; d->via2.ctx = d;
+    if (d->own_dos && !dos_state_ok(&d->dos)) drive1541_reset(d);       /* a damaged file: the drive starts again */
 }
 
 void drive1541_tick(drive1541 *d)

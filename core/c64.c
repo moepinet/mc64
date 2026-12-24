@@ -18,6 +18,7 @@
 #include <time.h>
 
 #include "d64.h"
+#include "datasette.h"
 #include "builtin_rom.h"
 #include "demo_rom.h"
 #include "drive1541.h"
@@ -35,7 +36,8 @@ static void port_update(c64 *m)
 static uint8_t port_read(const c64 *m)
 {
     /* Inputs: bits 0-2 pulled up, bit 4 (cassette switch) = 1 = no key pressed */
-    return (uint8_t)((m->port_data & m->port_ddr) | ((uint8_t)~m->port_ddr & 0x17));
+    uint8_t in = m->tape && m->tape->button != TAPE_STOP ? 0x07 : 0x17;
+    return (uint8_t)((m->port_data & m->port_ddr) | ((uint8_t)~m->port_ddr & in));
 }
 
 /* ---------- Memory as seen by the VIC-II ---------- */
@@ -187,8 +189,8 @@ static uint8_t cia1_port(void *ctx, int port, uint8_t pa, uint8_t pb)
 static uint8_t cia2_port(void *ctx, int port, uint8_t pa, uint8_t pb)
 {
     (void)pb;
-    if (port == 1) return 0xFF;
     c64 *m = ctx;
+    if (port == 1) return (uint8_t)~m->user_low;
     int clk_low = (pa & 0x10) || (m->drive && drive1541_clk_out(m->drive));
     int data_low = (pa & 0x20) || (m->drive && drive1541_data_out(m->drive));
     return (uint8_t)(0x3F | (clk_low ? 0 : 0x40) | (data_low ? 0 : 0x80));
@@ -857,6 +859,7 @@ int c64_snapshot_save(const c64 *m, uint8_t *out, size_t len)
     if (kernal_is_own(m->kernal)) {             /* what our KERNAL is waiting for, in its place */
         put32(copy->kernal, kernal_state_id());
         memcpy(copy->kernal + 8, &m->k, sizeof m->k);
+        memcpy(copy->kernal + 8 + sizeof m->k, &m->k_outer, sizeof m->k_outer);
     }
     copy->cpu.read = NULL; copy->cpu.write = NULL; copy->cpu.ctx = NULL;
     copy->vic.mem = NULL; copy->vic.ctx = NULL; copy->vic.color_ram = NULL;
@@ -934,14 +937,20 @@ int c64_snapshot_load(c64 *m, const uint8_t *in, size_t len)
     c64 *s = (c64 *)malloc(sizeof *s);
     if (!s) return -1;
     memcpy(s, in + off, SNAP_STATE);
-    kernal_state k = { 0 };
-    if (kernal_is_own(m->kernal) && get32(s->kernal) == kernal_state_id()) memcpy(&k, s->kernal + 8, sizeof k);
+    kernal_state k = { 0 }, k_outer = { 0 };
+    if (kernal_is_own(m->kernal) && get32(s->kernal) == kernal_state_id()) {
+        memcpy(&k, s->kernal + 8, sizeof k);
+        memcpy(&k_outer, s->kernal + 8 + sizeof k, sizeof k_outer);
+        if (k.bit & ~15) k.bit = 0;             /* in a damaged file */
+        if (k_outer.bit & ~15) k_outer.bit = 0;
+    }
     memcpy(s->basic, m->basic, sizeof s->basic);
     memcpy(s->kernal, m->kernal, sizeof s->kernal);
     memcpy(s->chargen, m->chargen, sizeof s->chargen);
     s->disk = m->disk;
     memcpy((uint8_t *)s + SNAP_STATE, (const uint8_t *)m + SNAP_STATE, sizeof *s - SNAP_STATE);     /* what is plugged in */
     s->k = k;
+    s->k_outer = k_outer;
     memcpy(m, s, sizeof *m);
     free(s);
     m->cpu.read = bus_read; m->cpu.write = bus_write; m->cpu.ctx = m;
@@ -972,6 +981,10 @@ void c64_tick(c64 *m)
         cia_tod_pulse(&m->cia1);
         cia_tod_pulse(&m->cia2);
     }
+    if (m->tape) {
+        uint8_t out = (uint8_t)(m->port_data & m->port_ddr);     /* the motor runs while bit 5 is low */
+        if (datasette_tick(m->tape, m->port_ddr & 0x20 && !(out & 0x20), out & 0x08)) cia_flag(&m->cia1);
+    }
     if (m->drive) drive_cycle(m);
     else if (m->spare_wait && m->disk) spare_cycle(m);
     cpu_set_irq(&m->cpu, C64_IRQ_CIA1, m->cia1.irq);
@@ -987,6 +1000,12 @@ void c64_key(c64 *m, int key, int down)
     if (key < 0 || key > 63) return;
     uint8_t bit = (uint8_t)(1 << (key & 7));
     if (down) m->keys[key >> 3] |= bit; else m->keys[key >> 3] &= (uint8_t)~bit;
+}
+
+void c64_rxd(c64 *m, int level)
+{
+    if (!level && !(m->user_low & 1)) cia_flag(&m->cia2);
+    m->user_low = (uint8_t)((m->user_low & ~1) | !level);
 }
 
 void c64_restore(c64 *m, int down)

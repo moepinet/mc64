@@ -196,6 +196,13 @@ static void real_dos(int which)
     sc = type_wait(h, "verify \"prog\",8\r", 60);
     const char *vf = strstr(sc, "VERIFYING");
     check(vf && strstr(vf, "\nOK"), "real DOS: VERIFY OK");
+    /* an interrupt routine calls a function (JSR $FFCC, JMP $EA31) while LOAD waits */
+    type_wait(h, "poke49152,32:poke49153,204:poke49154,255:poke49155,76:poke49156,49:poke49157,234\r", 5);
+    type_wait(h, "poke56333,127:poke788,0:poke789,192:poke56333,129\r", 5);
+    sc = type_wait(h, "load \"prog\",8\r", 60);
+    const char *ld = strstr(sc, "LOADING");
+    check(ld && strstr(ld, "READY.") && !strstr(ld, "ERROR"), "real DOS: CLRCHN from an interrupt during LOAD");
+    type_wait(h, "poke56333,127:poke788,49:poke789,234:poke56333,129\r", 5);
     /* The original ROMs have a race here: the drive answers TALK with a CLK pulse of
      * 67 cycles, and the C64 looks every 27 cycles. If the VIC stops it for 43 cycles
      * in this moment, it misses the pulse and waits forever. So not at any time. */

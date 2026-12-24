@@ -82,16 +82,18 @@ typedef struct c64 {
 
     /* not in the state of a snapshot (k has a place of its own in it) */
     struct drive1541 *drive;   /* real 1541 on the serial bus (owned by the caller) or NULL */
+    struct datasette *tape;    /* datasette with TAP images (owned by the caller) or NULL */
     struct drive1541 *spare;   /* the same, switched on, but not connected (c64_attach_spare) */
     uint32_t spare_wait;       /* cycles until it is ready for the next step, */
     uint8_t spare_new;         /* which is to read the disk's ID and BAM */
     uint8_t spare_stale;       /* the image has changed since the spare drive got it */
     uint8_t spare_loaded;      /* programs have put something into its memory */
-    kernal_state k;            /* our own KERNAL while it waits (kernal.h) */
+    kernal_state k, k_outer;   /* our own KERNAL while it waits (kernal.h); k_outer waits for k */
     uint8_t stick[2];          /* joysticks without the mouse buttons */
     uint8_t mouse_port;        /* mouse in control port 1 or 2, 0 = none */
     uint8_t mouse_x, mouse_y, mouse_buttons;
     uint8_t pot[2];            /* POTX, POTY as measured last */
+    uint8_t user_low;          /* user port: lines PB0-PB7 that somebody pulls to 0 */
 } c64;
 
 void c64_init(c64 *m);
@@ -130,6 +132,8 @@ void c64_run(c64 *m, uint64_t cycles);
 /* Keys (C64K_...), RESTORE (triggers NMI), joystick port 1 or 2 */
 void c64_key(c64 *m, int key, int down);
 void c64_restore(c64 *m, int down);
+/* Level at the RS-232 input of the user port: PB0 and FLAG of CIA 2 */
+void c64_rxd(c64 *m, int level);
 void c64_joystick(c64 *m, int port, uint8_t bits);
 
 /* Mouse (Commodore 1351) in control port 1 or 2, 0 = pulled out. It puts the lowest

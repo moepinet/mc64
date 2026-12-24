@@ -203,14 +203,16 @@ irq1:   .call CURSOR
 * = $f49e
         .call LOAD
 * = $f4a5
+        sta $93                         ; 0 = LOAD, else VERIFY
+* = $f4a7                               ; there are programs that jump here
         .call LOAD2
         rts
 * = $f4c4
         .call LOADFILE
         rts
-* = $f533                               ; c64_tape_trap() comes first if there is a tape
+* = $f533                               ; c64_tape_trap() comes first if there is a T64 file
         nop
-        .call NOTAPE
+        .call TAPELOAD
         rts
 * = $f5a9
         .call LOADED
@@ -287,6 +289,9 @@ irq1:   .call CURSOR
 * = $f6e4
         .call SETTIM
         rts
+* = $f6ea                               ; "POKE 808,234": STOP key off
+        .call NOSTOP
+        rts
 * = $f6ed
         .call STOP                      ; returns by itself
 * = $f6ef                               ; "POKE 808,239": STOP key off
@@ -315,6 +320,9 @@ irq1:   .call CURSOR
         .word $fe66,$f4a5,$f5ed                         ; not used, LOAD, SAVE
 * = $fd50
         .call RAMTAS
+        rts
+* = $fd8c                               ; X/Y = end of the memory; cartridges start here,
+        .call MEMORY                    ; because the memory test takes two seconds
         rts
 * = $fda3
         .call IOINIT

@@ -1,0 +1,25 @@
+# programs and data files on one tape, in direct mode
+type \cOPEN1,1,1,"DATA":PRINT#1,"X":CLOSE1\n
+until PLAY ON TAPE
+record
+ready
+type 10 PRINT"HI"\n
+type 15 REM THE QUICK BROWN FOX JUMPS OVER THE LAZY DOG, TWICE\n
+type SAVE"PROG"\n
+ready
+stop
+rewind
+type \cOPEN1,1,0,"DATA"\n
+until PLAY ON TAPE
+play
+ready
+type GET#1,A$:PRINTA$;ST:CLOSE1\n
+ready
+stop
+rewind
+type \cLOAD"PROG"\n
+until PLAY ON TAPE
+play
+until FOUND
+ready
+screen

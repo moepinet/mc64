@@ -1,0 +1,60 @@
+# The program on the tape contains the vector of the interrupt ($0314). The original
+# reads the tape with this interrupt, so LOAD ends there and the motor runs on: fast
+# loaders start like this. The program at $02A7 is started by the vector $0302, notes
+# the motor, ST and the screen at $C000, and puts everything back.
+new
+poke 2A7 A9 83 8D 02 03 A9 A4 8D 03 03 A5 01 29 20 8D 00 C0 AD 91 02 8D 05 C0 A5 90 8D 01 C0 AD 11 D0 29 7F 8D 02 C0
+poke 2CC EE 03 C0 A5 01 09 20 85 01 A9 1B 8D 11 D0 A9 7F 8D 0D DC A9 81 8D 0D DC 6C 02 03
+type \cPOKE43,167:POKE44,2:POKE45,22:POKE46,3:SAVE"V",1,1\n
+until PLAY ON TAPE
+record
+until SAVING V
+poke 302 A7 02
+wait 40
+# the original has saved its own vector, so both get our tape
+copy
+reset
+poke C000 FF FF FF 00 40 FF
+type LOAD"V",1,1\n
+until PLAY ON TAPE
+play
+ready 60
+stop
+screen
+mem C000 C005
+mem 2A7 315
+# the vector of the program leads to a routine of its own, which ends LOAD after 192 interrupts
+reset
+new
+poke 2A7 A9 83 8D 02 03 A9 A4 8D 03 03 A5 01 29 20 8D 00 C0 AD 91 02 8D 05 C0 A5 90 8D 01 C0 AD 11 D0 29 7F 8D 02 C0
+poke 2CC EE 03 C0 A5 01 09 20 85 01 A9 1B 8D 11 D0 A9 7F 8D 0D DC A9 81 8D 0D DC 6C 02 03
+poke C02C EE 04 C0 D0 05 A9 EA 8D 15 03 4C 31 EA
+poke C000 FF FF FF 00 40 FF
+type \cPOKE43,167:POKE44,2:POKE45,22:POKE46,3:SAVE"W",1,1\n
+until PLAY ON TAPE
+record
+until SAVING W
+poke 302 A7 02 
+poke 314 2C C0
+wait 40
+copy
+reset
+poke C02C EE 04 C0 D0 05 A9 EA 8D 15 03 4C 31 EA
+poke C000 FF FF FF 00 40 FF
+type LOAD"W",1,1\n
+until PLAY ON TAPE
+play
+ready 60
+stop
+screen
+mem C000 C005
+mem 2A7 315
+# VERIFY does not store the vector
+rewind
+type VERIFY"W",1,1\n
+until PLAY ON TAPE
+play
+ready 60
+stop
+type PRINT"DONE"\n
+ready

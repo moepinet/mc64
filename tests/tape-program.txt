@@ -1,0 +1,35 @@
+# LOAD and SAVE in a program, STOP while it waits for a key
+type 10 PRINT"HI":END:REM THE QUICK BROWN FOX JUMPS OVER THE LAZY DOG, TWICE\n
+type \cSAVE"PROG"\n
+until PLAY ON TAPE
+record
+ready
+stop
+rewind
+type NEW\n
+type 10 PRINT"A":LOAD"PROG",1:REM THE QUICK BROWN FOX JUMPS OVER THE LAZY DOG, TWICE\n
+type \cRUN\n
+until PLAY ON TAPE
+play
+ready
+screen
+stop
+rewind
+type NEW\n
+type 10 SAVE"P":PRINT"DONE"\n
+type \cRUN\n
+until PLAY ON TAPE
+record
+ready
+screen
+stop
+type \cPRINT"X";:SAVE"P"\n
+until PLAY ON TAPE
+press STOP 100
+ready
+type \cPRINT"X";:LOAD"P"\n
+until PLAY ON TAPE
+play
+wait 1
+press STOP 100
+ready

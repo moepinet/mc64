@@ -1,0 +1,149 @@
+# Records of relative files: after the last one, missing ones, a position in a missing one
+!disk X,XX
+o 4 REL,L,{40}
+w 15 P{64}{23}{00}{01}
+s
+w 4 LAST
+s
+c 4
+o 4 REL
+w 15 P{64}{23}{00}{01}
+s
+r 4 20
+s
+w 15 P{64}{24}{00}{01}
+s
+w 15 P{64}{24}{00}{2E}
+s
+w 15 P{64}{24}{00}{2F}
+s
+w 15 P{64}{24}{00}{30}
+s
+w 15 P{64}{24}{00}{01}
+s
+r 4 3
+s
+w 15 P{64}{25}{00}{01}
+s
+r 4 3
+s
+w 15 P{64}{22}{00}{01}
+s
+r 4 20
+s
+r 4 20
+s
+r 4 20
+s
+r 4 20
+s
+c 4
+!cmp
+o 4 REL
+w 15 P{64}{24}{00}{01}
+s
+w 4 PART
+s
+c 4
+!cmp
+
+# the last record of a file with one and with several blocks: the error comes with the next byte only
+!disk X,XX
+o 4 R,L,{FE}
+w 15 P{64}{01}{00}{01}
+w 4 LAST
+s
+c 4
+o 4 R
+w 15 P{64}{01}{00}{01}
+s
+r 4 20
+s
+r 4 20
+s
+c 4
+!cmp
+!disk X,XX
+o 4 R,L,{FE}
+w 15 P{64}{05}{00}{01}
+w 4 LAST
+s
+c 4
+o 4 R
+w 15 P{64}{05}{00}{01}
+s
+r 4 20
+s
+r 4 20
+s
+c 4
+!cmp
+!disk X,XX
+o 4 R,L,{7F}
+w 15 P{64}{04}{00}{01}
+w 4 LAST
+s
+c 4
+o 4 R
+w 15 P{64}{04}{00}{01}
+s
+r 4 20
+s
+r 4 20
+s
+c 4
+!cmp
+!disk X,XX
+o 4 R,L,{32}
+w 15 P{64}{19}{00}{01}
+w 4 LAST
+s
+c 4
+o 4 R
+w 15 P{64}{19}{00}{01}
+s
+r 4 20
+s
+r 4 20
+s
+c 4
+!cmp
+!disk X,XX
+o 4 R,L,{C8}
+w 15 P{64}{02}{00}{01}
+w 4 LAST
+s
+c 4
+o 4 R
+w 15 P{64}{02}{00}{01}
+s
+r 4 20
+s
+r 4 20
+s
+c 4
+!cmp
+
+# a position in the middle of a record that does not exist: written from its start
+!disk X,XX
+o 4 REL,L,{20}
+w 15 P{64}{0D}{00}{05}
+s
+w 4 NEW
+s
+w 15 P{64}{1E}{00}{03}
+s
+w 15 P{64}{1E}{00}{40}
+s
+w 4 NEW
+s
+w 15 P{64}{0D}{00}{01}
+s
+r 4 20
+s
+w 15 P{64}{1E}{00}{01}
+s
+r 4 20
+s
+c 4
+!cmp
