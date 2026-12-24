@@ -351,7 +351,11 @@ The core is portable C (C11) without dependencies; the app comes later in Swift/
     license, with our changes for the C64; all known entry addresses are kept. The notice
     is in `rom/LICENSE-MICROSOFT.txt` and on the apps' About pages.
   - **KERNAL**: C functions (`core/kernal.c`) behind an opcode no program uses; the ROM
-    has only entry points, tables and the way into the interrupts. No tape signals, no RS-232.
+    has only entry points, tables and the way into the interrupts. The tape recorder
+    (`core/datasette.c`) and RS-232 came on 2026-12-23; the apps have no controls for them.
+  - **As machine code** (`tools/c6502`, `tools/rom6502`, 2026-12-23/24): our C compiler
+    translates the KERNAL, with tape and RS-232, and the DOS into normal 6502 ROMs. The
+    apps do not use them, and they have not been tried on a real C64.
   - Compared with the original ROMs: `tests/basicdiff.c` (350 fixed and 6000 random lines,
     files, STOP) and `tests/romdiff.c` (screen editor, keyboard, files, real 1541).
     16 game files start and look the same. `make test` runs without original ROMs.
