@@ -724,7 +724,7 @@ static void take_slot(uint8_t c, uint8_t mode)
     choose(c);
     MODE(c) = mode;
     CH(c).fresh = CH(c).finished = CH(c).changed = CH(c).replace = CH(c).grown = CH(c).last = 0;
-    CH(c).last_track = CH(c).first_track = 0;
+    CH(c).last_track = CH(c).first_track = CH(c).dir_sector = 0;
     CH(c).blocks = CH(c).record = 0;
 }
 
@@ -839,29 +839,13 @@ static void write_side(void) { disk(d, 0, WRITE, AUX, X.aux_track, X.aux_sector)
 
 /* ---------- Directory ---------- */
 
-static int dir_next(drive1541 *d, int *at)
+static int in_use(drive1541 *d)
 {
-    X.result = 0;
-    if (X.dir_entry == 7) {
-        if (X.aux_track != DIRTRACK || X.aux_sector != X.dir_sector) disk(d, 0, READ, AUX, DIRTRACK, X.dir_sector);
-        if (X.result) goto bad;
-        X.dir_entry = 0;
-        if (!X.aux[0]) { X.dir_end = 1; return NEXT; }
-        X.dir_sector = X.aux[1];
-        X.aux_sector = 0;
-    } else X.dir_entry++;
-    if (X.aux_track != DIRTRACK || X.aux_sector != X.dir_sector) disk(d, 0, READ, AUX, DIRTRACK, X.dir_sector);
-    if (X.result) {
-bad:    fail_at(d, X.result);
-        X.dir_end = 1;
-        return NEXT;
-    }
-    set_entry();
-    if (!X.free_sector && !entry(d)[2]) {
-        X.free_sector = X.dir_sector;
-        X.free_entry = X.dir_entry;
-    }
-    return NEXT;
+    uint8_t found = 0;
+    for (X.f = 5; X.f; X.f--)
+        if (MODE(0) && CH(0).dir_sector == X.dir_sector && CH(0).dir_entry == (uint8_t)X.dir_entry)
+            found |= MODE(0) == WRITING && !CH(0).replace ? 2 : 1;
+    return found;
 }
 
 /* ---------- Relative files ---------- */

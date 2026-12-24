@@ -55,7 +55,7 @@ def source():
     t = body + bus
     t = replace(t, "if (V(CHANGED)) X.mounted = X.last_track = X.ahead_job = 0;", "if (V(CHANGED)) { X.mounted = X.last_track = 0; X.aux_track = 0; drop_ahead(); }")
     t = replace(t, "if (b >= 0 && (b > 3 || X.used[b]))", "if (b >= 0 && (b > 3 || !is_there(b)))")
-    t = replace(t, "        X.ch[X.c].mode = LISTING;\n        X.ch[X.c].finished = 0;", "        take_slot(X.c, LISTING);")
+    t = replace(t, "        X.ch[X.c].mode = LISTING;\n        X.ch[X.c].finished = X.ch[X.c].dir_sector = 0;", "        take_slot(X.c, LISTING);")
     t = replace(t, "    if (V(COMMAND) == '#') {", "    if (V(COMMAND) == '#') {\n        X.pinned = 0;")
     t = replace(t, "X.byte = X.message[X.message_pos];", "X.byte = X.direct ? X.message_pos == X.message_end - 1 ? CR : X.from[X.message_pos] : X.message[X.message_pos];")
     t = replace(t, "    X.message_pos = X.message_end = 0;\n", "    X.message_pos = X.message_end = 0;\n    X.direct = 0;\n")
@@ -68,7 +68,8 @@ def source():
                 "for (int i = X.ch[c].offset; i < 256; i++) contents(d, X.ch[c].record_buffer)[i] = 0;")
     t = replace(t, "static uint8_t *entry(drive1541 *d) { return X.aux + 32 * X.dir_entry; }", "#define entry(d) the_entry")
     t = replace(t, "    X.dir_entry = X.free_entry;\n", "    X.dir_entry = X.free_entry;\n    set_entry();\n")
-    t = replace(t, "    take(d, DIRTRACK, 1);\n    memset(X.aux, 0, 256);", "    take(d, DIRTRACK, 1);\n    need_aux();\n    memset(X.aux, 0, 256);")
+    t = replace(t, "    if (!X.free_sector && !entry(d)[2]) {", "    set_entry();\n    if (!X.free_sector && !entry(d)[2]) {")
+    t = replace(t, "    if (!X.result) {\n        memset(X.aux, 0, 256);", "    if (!X.result) {\n        need_aux();\n        memset(X.aux, 0, 256);")
     t = replace(t, "X.under_atn = 1;", "X.atn = 0x80;")
     t = replace(t, "X.under_atn = 0;", "X.atn = 0;")
     t = replace(t, "static int run_pending(drive1541 *d, int *at)\n{\n    BEGIN;", "static int run_pending(drive1541 *d, int *at)\n{\n    BEGIN;\n    X.pinned = 0;")
@@ -117,10 +118,9 @@ def source():
         for a, b in pairs:
             f = replace(f, a, b, max(f.count(a), 1))
         t = t[:i] + f + t[j:]
-    inside("split", ("    const uint8_t *c = &V(COMMAND);\n", ""), ("c[", "TEXT["), ("int i = from", "uint8_t i = from"), ("int n = 0", "uint8_t n = 0"),
-           ("int end", "uint8_t end"), ("for (int k", "for (uint8_t k"), ("int from", "uint8_t from"))
+    inside("split", ("int from", "uint8_t from"), ("int ok", "uint8_t ok"), ("int c = V(COMMAND + i)", "uint8_t c = TEXT[i]"), ("V(COMMAND + i - 1)", "TEXT[(uint8_t)(i - 1)]"))
     inside("numbers", ("int from, int *to, int max", "uint8_t from, uint8_t *to, uint8_t max"), ("int n = 0", "uint8_t n = 0"), ("for (int i", "for (uint8_t i"),
-           ("int c = V(COMMAND + i)", "uint8_t c = TEXT[i]"), ("int v = 0", "uint8_t v = 0"), ("V(COMMAND + i)", "TEXT[i]"))
+           ("int c = V(COMMAND + i)", "uint8_t c = TEXT[i]"), ("V(COMMAND + i)", "TEXT[i]"))
     inside("find_colon", ("static int", "static uint8_t"), ("return -1", "return 255"), ("int i", "uint8_t i"), ("V(COMMAND + i)", "TEXT[i]"))
     t = t.replace("find_colon(d) < 0", "find_colon(d) == 255")
     inside("block_command", ("int n[4] = { 0 }, count, colon", "uint8_t n[4] = { 0 }, count, colon"), ("int what", "uint8_t what"), ("colon >= 0", "colon != 255"),
@@ -148,6 +148,7 @@ def source():
     t = replace(t, "    if (X.c == 15 || MODE(X.c) != RECORDS)", "    choose(X.c);\n    if (MODE(X.c) != RECORDS)")
     # places in side sectors
     t = t.replace("SIDE_BLOCKS + 2 * (X.k % PER_SIDE)", "place_of(X.k)").replace("SIDE_BLOCKS + 2 * (n % PER_SIDE)", "place_of(n)")
+    t = re.sub(r"\((X\.count|X\.ch\[c\]\.blocks|CH\(c\)\.blocks) - 1\) / PER_SIDE", r"side_of(\1 - 1)", t)
     t = t.replace("X.k / PER_SIDE", "side_of(X.k)").replace("n / PER_SIDE", "side_of(n)").replace("X.k % PER_SIDE == 0", "place_of(X.k) == SIDE_BLOCKS")
     t = re.sub(r"if \(X\.result\) fail_at\(d, X\.result\);\n\s*else ", "if (!failed()) ", t)
     t = re.sub(r"if \(X\.result\) fail_at\(d, X\.result\);", "failed();", t)

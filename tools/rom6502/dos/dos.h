@@ -61,5 +61,7 @@ typedef struct dos_state {
     uint8_t message_pos, message_end;   /* end 0: 256 */
     uint8_t line[32];
     uint8_t line_pos, line_end, listing, failed;
+    uint8_t list_command[42], list_len, list_sector;
+    int8_t list_entry;
 } dos_state;
 #endif

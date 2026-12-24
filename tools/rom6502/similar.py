@@ -20,7 +20,7 @@ def listing(name):
     for l in open(name):
         m = re.match(r"([A-Za-z_][\w.']*):", l)
         if m:
-            function = m[1] if "." not in m[1] else function
+            function = m[1].split(".")[0]
             continue
         m = re.match(r"  ([0-9A-F]{4})  (\S+) ?([^;]*)", l)
         if not m:

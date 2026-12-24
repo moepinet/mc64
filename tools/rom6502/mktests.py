@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
-"""mktests.py - builds romdiff, basicdiff, c64cli and speed with the machine code
-KERNAL in place of our normal one, in build/rom6502. Needs build.py first."""
+"""mktests.py - builds romdiff, basicdiff, tapediff, rs232diff, c64cli and speed with the
+machine code KERNAL in place of our normal one, in build/rom6502. Needs build.py first."""
 import json, os, subprocess, glob
 HERE = os.path.dirname(os.path.abspath(__file__))
 os.chdir(HERE + "/../..")
@@ -16,7 +16,7 @@ def change(text, *pairs):
         assert text.count(a) == 1, a
         text = text.replace(a, b)
     return text
-# the cells for its variables (free without tape and RS-232) are different, of course
+# the cells for its variables (free without the tape) are different, of course
 cells = " || ".join(f"a == {a}" for a in json.load(open(OUT + "memory.json")) + [0xA4])   # $A4: the last byte from a drive, CR if nothing came
 # the key hook test: the start takes a different time, so the timers would be in a different phase
 hook = "        memcpy(&M[k]->ram[0xC410], hook, sizeof hook);"
@@ -30,5 +30,6 @@ core = [c for c in glob.glob("core/*.c") if "builtin_rom" not in c] + [OUT + "bu
 cc = ["clang", "-O2", "-std=c11", "-w", "-Icore", "-Itools"]
 jobs = [subprocess.Popen(cc + ["-o", OUT + name] + files + core + ["-lm", "-lz"]) for name, files in
         (("romdiff", [OUT + "romdiff.c"]), ("basicdiff", [OUT + "basicdiff.c"]), ("speed", ["tools/rom6502/speed.c"]),
+         ("tapediff", ["tests/tapediff.c"]), ("rs232diff", ["tests/rs232diff.c"]),
          ("c64cli", ["tools/c64cli.c", "tools/png.c"]))]
 raise SystemExit(max([j.wait() for j in jobs]))
